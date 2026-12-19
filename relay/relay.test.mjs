@@ -220,6 +220,25 @@ test("拒绝文本及超长包，双向共用包数、字节和拨数上限", as
   await Promise.all([p.v.expect(4003), p.h.expect(4003)]);
 });
 
+test("到期拒绝重拨；到点清账只关这一房，不影响仍在期限内的房", async () => {
+  const r = await create();
+  const { h, v } = await pair(r);
+  const good = await create();
+  const live = await pair(good);
+  // 仅把测试库中这一笔期限拨到过去。下一次开房会重排最近的闹钟，由 workerd 真正触发 alarm。
+  await db.exec("UPDATE rooms SET until= ? WHERE room=?", Date.now() - 1, r.room);
+  assert.equal((await dial(r, "h")).status, 410);
+  await create();
+  await Promise.all([h.expect(4003), v.expect(4003)]);
+  assert.deepEqual(await db.exec("SELECT count(*) AS n FROM rooms WHERE room=?", r.room), [{ n: 0 }]);
+  // 不重拨，验证到期前已在线的另一房仍能原线收发。
+  await send(live.h, live.v, Uint8Array.of(1));
+  await send(live.v, live.h, Uint8Array.of(2));
+  live.h.ws.close(4003);
+  await live.v.expect(4003);
+  assert.equal((await dial(good, "h")).status, 410);
+});
+
 test("并发建房只拿足剩余名额，撤销不归还名额", async () => {
   const [{ n }] = await db.exec("SELECT count(*) AS n FROM rooms");
   const statuses = await Promise.all(
