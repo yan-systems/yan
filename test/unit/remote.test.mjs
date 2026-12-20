@@ -1,15 +1,9 @@
 // 原页由真实总线接待，手机用 Web Crypto 独立解帧。只模拟页面提交的结构与寄件裁决，不读日常对话。
 import test from "node:test";
 import assert from "node:assert/strict";
-import http from "node:http";
-import { once } from "node:events";
-import { fork } from "node:child_process";
-import { fileURLToPath } from "node:url";
-import { createInterface } from "node:readline";
-import fs from "node:fs";
 import path from "node:path";
 import { snapshot, patch } from "../../server/remote/view.js";
-import { station } from "./remote-peer.mjs";
+import { bridge } from "./remote-bridge.mjs";
 
 function page(...nodes) {
   return {
@@ -54,93 +48,8 @@ test("正文结构：字没变也须传排版；不接收任意标签、属性�
   assert.throws(() => snapshot({ ...page(), tree: ["messages", ["markdown", "旁注"]] }));
 });
 
-async function bridge(t, enable = true) {
-  const site = await station();
-  const dir = fileURLToPath(new URL("../.tmp/", import.meta.url));
-  fs.mkdirSync(dir, { recursive: true });
-  const tmp = fs.mkdtempSync(path.join(dir, "remote-")),
-    root = path.join(tmp, "A", ".yan");
-  fs.mkdirSync(root, { recursive: true });
-  const env = {
-    ...process.env,
-    YAN_PORT: "0",
-    YAN_HOME: root,
-    YAN_BUILTIN_SKILLS: "",
-    YAN_RELAY_PORT: enable ? new URL(site.origin).port : ""
-  };
-  const child = fork(fileURLToPath(new URL("../helpers/listening-bridge.cjs", import.meta.url)), [], {
-    env,
-    stdio: ["ignore", "ignore", "inherit", "ipc"]
-  });
-  const exited = once(child, "exit"),
-    controller = new AbortController(),
-    signal = AbortSignal.any([controller.signal, AbortSignal.timeout(15000)]);
-  t.after(async () => {
-    controller.abort();
-    site.close();
-    child.kill();
-    await exited;
-    fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 3 });
-  });
-  const [port] = await once(child, "message", { signal });
-  function request(url, body, headers = {}) {
-    return new Promise((resolve, reject) => {
-      const req = http.request(
-        { host: "127.0.0.1", port, path: url, method: body ? "POST" : "GET", headers: { Host: "127.0.0.1:0", ...headers }, signal },
-        resolve
-      );
-      req.on("error", reject);
-      req.end(body ? JSON.stringify(body) : undefined);
-    });
-  }
-  async function post(url, body, expected = 202, headers) {
-    const res = await request(url, body, headers);
-    let text = "";
-    for await (const chunk of res) text += chunk;
-    assert.equal(res.statusCode, expected, text);
-    return JSON.parse(text);
-  }
-  let job = 0;
-  async function tab(name) {
-    const stream = await request("/api/bus?page=" + name);
-    assert.equal(stream.statusCode, 200);
-    const lines = createInterface({ input: stream });
-    lines.on("error", () => lines.close());
-    const iterator = lines[Symbol.asyncIterator]();
-    async function read(id, type) {
-      for (;;) {
-        const { value, done } = await iterator.next();
-        assert.ok(!done, "事件流提早结束");
-        if (!value.startsWith("data: ")) continue;
-        const e = JSON.parse(value.slice(6));
-        assert.equal(e.id, id, "不应多投、跨页投或丢失次序");
-        assert.equal(e.t, type);
-        return e;
-      }
-    }
-    // 短请求的回执和长作业的事件可以交错。调用方只在已读完前一批事件后发短请求。
-    async function call(action, data = {}, status = 200) {
-      const id = String(++job);
-      await post("/api/bus/send", {
-        page: name,
-        id,
-        path: "/api/remote/" + action,
-        body: JSON.stringify({ root, conversation: "river", ...data })
-      });
-      assert.equal((await read(id, "head")).status, status);
-      const next = async () => JSON.parse((await read(id, "data")).text);
-      if (action === "open" && status === 200) return { next, id };
-      const answer = await next();
-      await read(id, "end");
-      return answer;
-    }
-    return { call, read, stream, name };
-  }
-  return { site, tab, root, tmp, post };
-}
-
 test("原页总线：默认不开站，页面不能自选站址", async t => {
-  const { tab, root, post } = await bridge(t, false);
+  const { tab, root, post } = await bridge(t, { enable: false });
   const a = await tab("desktop01");
   assert.match((await a.call("open", { origin: "http://127.0.0.1:1" }, 400)).error, /尚未启用/);
   await post("/api/remote/open", { root, conversation: "river" }, 400);
@@ -241,4 +150,97 @@ test("总线同号换流，旧邀请随原页撤销，新流不能续用", async
   assert.equal((await p.read()).t, "stop");
   assert.equal(await p.closed, 4003);
   await replacement.call("close", { session }, 400);
+});
+
+test("末段窗口：保住完整正文块，先验全树，裁掉上文也不放宽白名单", () => {
+  const code = ["code-block", ["pre", ["code", '"\\\n🌊'.repeat(1200)]]];
+  const table = ["table", ["tbody", ["tr", ["td", "石桥"]]]];
+  const old = ["blockquote", ["p", "最早的句子".repeat(20000)]];
+  const full = page(old, table, code);
+  assert.throws(() => snapshot(full));
+  const text = snapshot(full, true);
+  assert.ok(Buffer.byteLength(JSON.stringify(text)) <= 250000);
+  const out = JSON.parse(text);
+  assert.equal(out.cut, "head");
+  assert.deepEqual(out.tree, ["messages", ["assistant", ["assistant-block", ["markdown", table, code]]]]);
+  assert.equal(snapshot(page(code), true), snapshot(page(code)));
+  assert.throws(() => snapshot(page(["trail", "不该读"], old, code), true));
+  assert.throws(() => snapshot(page(["p", "字"], ["p", "x".repeat(260000)]), "true"));
+  const blank = JSON.parse(snapshot(page(table, old), true));
+  assert.deepEqual(blank, { width: 860, theme: "light", tree: ["messages"], cut: "block" });
+});
+
+test("末段窗口：节点、转义和单块临界值，流式追加不逐帧挤掉开头", () => {
+  const blocks = Array.from({ length: 5000 }, (_, i) => ["p", String(i)]);
+  const before = snapshot(page(...blocks), true);
+  const out = JSON.parse(before);
+  assert.equal(out.cut, "head");
+  const kept = out.tree[1][1][1].slice(1);
+  assert.ok(kept.length > 3000 && kept.length < 4096);
+  assert.deepEqual(kept, blocks.slice(-kept.length));
+  const after = snapshot(page(...blocks, ["p", "新段"]), true);
+  const change = patch(2, 1, before, after);
+  assert.equal(apply(before, change), after);
+  assert.ok(change.insert.length < 50);
+  const huge = ["p", "旧".repeat(100000)];
+  const recent = ["p", "桥".repeat(80000)];
+  assert.ok(snapshot(page(huge, recent), true).includes(recent[1]), "末块接近硬上限也不能被留白挤掉");
+  const quoted = ["p", '"'.repeat(64000)];
+  assert.equal(JSON.parse(snapshot(page(quoted), true)).cut, "block");
+});
+
+test("真实桥接：限幅后换线仍取最新完整块；超大末块清旧帧并暂停收信", async t => {
+  const { site, tab } = await bridge(t);
+  const a = await tab("longpage1");
+  const { next } = await a.call("open");
+  const { session, ...invite } = await next();
+  assert.equal((await next()).state, "waiting");
+  const publish = (version, view, status) => a.call("view", { session, version, view, tail: true }, status);
+  const old = ["p", "长对话".repeat(60000)];
+  const last = ["blockquote", ["p", "傍晚"]];
+  assert.equal((await publish(1, page(old, last))).cut, "head");
+  const p = await site.join(invite);
+  assert.equal((await next()).state, "online");
+  const first = await p.read();
+  const text = apply("", first);
+  assert.equal(text, snapshot(page(old, last), true));
+  assert.ok(text.includes("傍晚") && !text.includes("长对话"));
+  await p.send({ t: "drawn", n: first.n });
+  await publish(2, page(["iframe"], old, last), 400);
+  assert.equal((await publish(2, page(last, old))).cut, "block");
+  const blank = await p.read();
+  assert.deepEqual(JSON.parse(apply(text, blank)).tree, ["messages"]);
+  const msg = { t: "post", id: "1".repeat(64), text: "一封信" };
+  await p.send(msg);
+  assert.equal((await p.read()).status, "busy");
+  await p.send({ t: "drawn", n: blank.n });
+  await p.send(msg);
+  assert.equal((await p.read()).status, "busy");
+  assert.deepEqual(await publish(3, page(last)), { ok: true });
+  const restored = await p.read();
+  assert.deepEqual(JSON.parse(apply(apply(text, blank), restored)), page(last));
+  // 清屏后恢复的那一帧尚未画好，不能沿用清屏前的确认。
+  await p.send(msg);
+  assert.equal((await p.read()).status, "busy");
+  await p.send({ t: "drawn", n: restored.n });
+  await p.send(msg);
+  assert.deepEqual(await next(), msg);
+  await a.call("receipt", { session, id: msg.id, status: "draft" });
+  assert.equal((await p.read()).status, "draft");
+  p.drop();
+  assert.equal((await next()).state, "offline");
+  const fresh = page(old, ["h2", "下文"]);
+  await publish(4, fresh);
+  const q = await site.join(invite);
+  assert.equal((await next()).state, "waiting");
+  assert.equal((await next()).state, "online");
+  const full = await q.read();
+  assert.equal(full.base, 0);
+  assert.equal(apply("", full), snapshot(fresh, true));
+  await q.send({ t: "drawn", n: full.n });
+  const again = { ...msg, id: "2".repeat(64) };
+  await q.send(again);
+  assert.deepEqual(await next(), again);
+  await a.call("receipt", { session, id: again.id, status: "ok" });
+  assert.equal((await q.read()).status, "ok");
 });

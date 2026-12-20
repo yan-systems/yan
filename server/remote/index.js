@@ -2,7 +2,7 @@
 // 桥接不读对话文件、不碰租约，收到的唯一动作是请原页寄一段纯文本。
 "use strict";
 const { randomBytes, createHash } = require("node:crypto");
-const { snapshot, patch } = require("./view.js");
+const { project, patch } = require("./view.js");
 const { connect } = require("./link.js");
 
 const validId = id => typeof id === "string" && /^[a-f0-9]{64}$/.test(id);
@@ -25,8 +25,9 @@ module.exports = function remote({ route, ownerOf, origin, dial = connect }) {
     let line,
       online = false,
       pending = null,
-      latest = "",
-      sent = "",
+      latest,
+      sent,
+      readable = false,
       version = 0,
       n = 0,
       base = 0;
@@ -50,7 +51,8 @@ module.exports = function remote({ route, ownerOf, origin, dial = connect }) {
     function state(state) {
       if (!live()) return;
       online = state === "online";
-      sent = "";
+      sent = undefined;
+      readable = false;
       base = n = 0;
       clearTimeout(deadline);
       emit({ t: "state", state });
@@ -58,8 +60,8 @@ module.exports = function remote({ route, ownerOf, origin, dial = connect }) {
     }
     // 最多一帧在路上；等手机画完，只补到最新一帧。重接后不能引用上条线的基帧。
     function flush() {
-      if (!online || !live() || n !== base || latest === sent) return;
-      const delta = patch(++n, base, sent, latest);
+      if (!online || !live() || n !== base || !latest || latest.text === sent?.text) return;
+      const delta = patch(++n, base, sent?.text || "", latest.text);
       sent = latest;
       // 手机冻结时可能来不及确认。换线重发整帧，不因手机挂起就撤掉电脑的分享。
       deadline = setTimeout(() => line.reconnect(), 30000);
@@ -67,9 +69,10 @@ module.exports = function remote({ route, ownerOf, origin, dial = connect }) {
     }
     function publish(body) {
       if (!Number.isSafeInteger(body.version) || body.version <= version) throw Error("正文版本已过时");
-      latest = snapshot(body.view);
+      latest = project(body.view, body.tail);
       version = body.version;
       flush();
+      return { ok: true, cut: latest.cut };
     }
     function ack(id, status) {
       tell({ t: "ack", id, status });
@@ -85,6 +88,7 @@ module.exports = function remote({ route, ownerOf, origin, dial = connect }) {
       if (q.t === "ping" && validId(q.check)) return tell({ t: "pong", check: q.check });
       if (q.t === "drawn" && q.n === n && n > base) {
         base = n;
+        readable = sent.cut !== "block";
         clearTimeout(deadline);
         return flush();
       }
@@ -95,7 +99,8 @@ module.exports = function remote({ route, ownerOf, origin, dial = connect }) {
       if (q.t !== "post" || typeof text !== "string" || !text.trim() || Buffer.byteLength(text) > 4096) return;
       const sig = createHash("sha256").update(text, "utf16le").digest("hex");
       if (old) return ack(id, old.sig === sig ? old.status : "conflict");
-      if (!base || pending) return ack(id, "busy");
+      // 手机已画的、正在传的、排队等发的，任一为末块超限都暂不接新信。查旧信不受影响。
+      if (!readable || sent?.cut === "block" || latest?.cut === "block" || pending) return ack(id, "busy");
       if (receipts.size >= 100) return ack(id, "limit");
       // 先占号再交原页。未获原页确认，哪怕手机重接也只查不重投。
       receipts.set(id, { sig, status: "pending" });
@@ -131,8 +136,7 @@ module.exports = function remote({ route, ownerOf, origin, dial = connect }) {
         share.conversation !== body.conversation
       )
         throw Error("分享已结束或不属于本页");
-      action(share, body);
-      return { ok: true };
+      return action(share, body) ?? { ok: true };
     };
   }
   return {
@@ -142,7 +146,7 @@ module.exports = function remote({ route, ownerOf, origin, dial = connect }) {
       "POST /api/remote/view": route(
         owned((s, body) => s.publish(body)),
         undefined,
-        { limit: 300000 }
+        { limit: 1024 * 1024 }
       ),
       "POST /api/remote/receipt": route(
         owned((s, body) => s.settle(body)),

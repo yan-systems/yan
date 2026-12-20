@@ -6,6 +6,7 @@ import { createRequire } from "node:module";
 import { createServer } from "node:net";
 import test from "node:test";
 import { connect } from "../server/remote/link.js";
+import { bridge } from "../test/unit/remote-bridge.mjs";
 import { phone } from "../test/unit/remote-peer.mjs";
 import { start } from "./local.mjs";
 
@@ -118,4 +119,67 @@ test("真实转接站：电脑开房、手机同源入席、双向密文、换�
   assert.deepEqual(await last.read(), { t: "stop" });
   assert.equal(await last.closed, 4003);
   await gone();
+});
+
+test("原页总线到真实站：长帧、续接核账和取消分享", { timeout: 30000 }, async t => {
+  const mf = start(await freePort());
+  const sockets = new Set();
+  t.after(async () => {
+    for (const ws of sockets) ws.terminate();
+    await mf.dispose();
+  });
+  const { origin } = await mf.ready;
+  const { tab, post } = await bridge(t, { origin });
+  const page = await tab("original01");
+  const { next, id } = await page.call("open");
+  const invite = await next();
+  assert.equal(invite.t, "invite");
+  const { room, session, view, ticket } = invite;
+  const seat = key(),
+    resume = key();
+  function dial() {
+    const ws = new Socket(origin.replace(/^http/, "ws") + "/v/" + room, ["yan1", view, seat], { origin });
+    sockets.add(ws);
+    ws.once("close", () => sockets.delete(ws));
+    return mobile(ws);
+  }
+  assert.equal((await next()).state, "waiting");
+  const text = "晚潮".repeat(39000);
+  const tree = ["messages", ["assistant", ["assistant-block", ["markdown", ["p", "早潮".repeat(40000)], ["blockquote", ["p", text]]]]]];
+  const answer = await page.call("view", { session, version: 1, tail: true, view: { theme: "dark", width: 860, tree } });
+  assert.equal(answer.cut, "head");
+  const first = await phone(await dial(), room, ticket, resume);
+  assert.equal((await next()).state, "online");
+  const frame = await first.read();
+  assert.equal(frame.base, 0);
+  const body = JSON.parse(frame.insert);
+  assert.equal(body.cut, "head");
+  assert.deepEqual(body.tree, ["messages", ["assistant", ["assistant-block", ["markdown", ["blockquote", ["p", text]]]]]]);
+  await first.send({ t: "drawn", n: frame.n });
+  const msg = { t: "post", id: key(), text: "落日还有几分？" };
+  await first.send(msg);
+  assert.deepEqual(await next(), msg);
+  // 人还在等回执时同席换线。电脑原页仍只处理这一封来信。
+  const fresh = await dial();
+  assert.equal(await first.closed, 4001);
+  assert.equal((await next()).state, "offline");
+  const second = await phone(fresh, room, undefined, resume);
+  assert.ok(second.resumed);
+  assert.equal((await next()).state, "waiting");
+  assert.equal((await next()).state, "online");
+  assert.deepEqual(await second.read(), frame);
+  await second.send({ t: "drawn", n: frame.n });
+  await second.send({ t: "query", id: msg.id });
+  assert.equal((await second.read()).status, "pending");
+  await page.call("receipt", { session, id: msg.id, status: "ok" });
+  assert.deepEqual(await second.read(), { t: "ack", id: msg.id, status: "ok" });
+  await second.send(msg);
+  assert.equal((await second.read()).status, "ok");
+  // 取消长请求而不是直接调接线的 close。既查本机撤权，也查站端换线后的旧票。
+  await post("/api/bus/cancel", { page: page.name, id }, 200);
+  await page.read(id, "drop");
+  assert.deepEqual(await second.read(), { t: "stop" });
+  assert.equal(await second.closed, 4003);
+  await assert.rejects(dial(), /Unexpected server response: 410/);
+  await page.call("close", { session }, 400);
 });
