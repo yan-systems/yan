@@ -69,7 +69,7 @@ module.exports = function remote({ route, ownerOf, origin, dial = connect }) {
     }
     function publish(body) {
       if (!Number.isSafeInteger(body.version) || body.version <= version) throw Error("正文版本已过时");
-      latest = project(body.view, body.tail);
+      latest = project(body.view, body.tail, body.cut);
       version = body.version;
       flush();
       return { ok: true, cut: latest.cut };
