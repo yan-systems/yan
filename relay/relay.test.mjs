@@ -220,6 +220,37 @@ test("拒绝文本及超长包，双向共用包数、字节和拨数上限", as
   await Promise.all([p.v.expect(4003), p.h.expect(4003)]);
 });
 
+for (const [limit, packets, bytes, side] of [
+  ["包数", 4096, 4096, "h"],
+  ["字节", 32, 8388607, "v"]
+]) {
+  test(`${limit}超支后双票失效，不退开房名额，别房原线仍可用`, async () => {
+    const r = await create(),
+      lines = await pair(r),
+      live = await pair(await create());
+    // 留足拨数，免得 429 掩盖旧票仍可用；字节还剩一个时，也不能在超支后改发小包。
+    await db.exec("UPDATE rooms SET packets=?,bytes=? WHERE room=?", packets, bytes, r.room);
+    lines[side].ws.send(Uint8Array.of(1, 2));
+    await Promise.all([lines.h.expect(4003), lines.v.expect(4003)]);
+    await send(live.h, live.v, Uint8Array.of(3));
+    await send(live.v, live.h, Uint8Array.of(4));
+    live.h.ws.close(4003);
+    await live.v.expect(4003);
+
+    const h = await dial(r, "h"),
+      v = await dial(r, "v", seat(), { Origin: site });
+    for (const res of [h, v]) {
+      res.webSocket?.accept();
+      res.webSocket?.close();
+    }
+    assert.deepEqual([h.status, v.status], [410, 410]);
+    assert.deepEqual(
+      await db.exec("SELECT desk IS NULL AND view IS NULL AS revoked,until,packets,bytes,joins FROM rooms WHERE room=?", r.room),
+      [{ revoked: 1, until: r.until, packets, bytes, joins: 2 }]
+    );
+  });
+}
+
 test("到期拒绝重拨；到点清账只关这一房，不影响仍在期限内的房", async () => {
   const r = await create();
   const { h, v } = await pair(r);

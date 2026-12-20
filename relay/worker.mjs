@@ -78,6 +78,11 @@ export class Station extends DurableObject {
     return this.ctx.getWebSockets(room + side).find(socket => socket.deserializeAttachment()?.alive);
   }
 
+  revoke(room) {
+    // 只清双票，房间记录仍占用名额直到原期限。
+    this.sql.exec("UPDATE rooms SET desk = NULL, view = NULL WHERE room = ?", room);
+  }
+
   retire(socket, code = 4000) {
     if (!socket) return;
     // 先作废：换线后迟来的收包、关闭（包括 4003）都不能碰新线。
@@ -135,6 +140,8 @@ export class Station extends DurableObject {
       a.room
     );
     if (!spent.toArray().length) {
+      // 总量超支由站端直接撤房，不能指望已作废的线在关闭回调里清票。
+      this.revoke(a.room);
       this.retire(socket, 4003);
       this.retire(peer, 4003);
       return;
@@ -154,9 +161,9 @@ export class Station extends DurableObject {
       const current = this.current(a.room, a.side);
       // 有的运行时在回调前已把关闭的线从活线表里摘掉。
       if (!current || current === socket) {
-        const revoke = a.side === "h" && code === 4003;
-        if (revoke) this.sql.exec("UPDATE rooms SET desk = NULL, view = NULL WHERE room = ?", a.room);
-        this.retire(this.current(a.room, other(a.side)), revoke ? 4003 : 4000);
+        const byDesk = a.side === "h" && code === 4003;
+        if (byDesk) this.revoke(a.room);
+        this.retire(this.current(a.room, other(a.side)), byDesk ? 4003 : 4000);
       }
     }
     this.retire(socket, code);
