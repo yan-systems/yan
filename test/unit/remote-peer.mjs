@@ -47,10 +47,10 @@ function wire(socket, head) {
   const line = {
     pair: () => write(1, Buffer.from("pair")),
     send: data => write(2, new Uint8Array(data)),
-    async read() {
+    async read(timed = true) {
       while (!queue.length) {
         if (socket.destroyed || line.code) throw Error("已断线");
-        await once(events, "data", { signal: AbortSignal.timeout(5000) });
+        await once(events, "data", timed ? { signal: AbortSignal.timeout(5000) } : undefined);
       }
       return queue.shift();
     },
@@ -111,10 +111,20 @@ export async function phone(line, room, ticket, resumeKey, joinKey) {
 
 // const s = await station(); 把 s.origin 交给电脑，拿到邀请后 await s.join({room, ticket})。
 // p.drop() 后仍以原邀请调用 s.join，模拟同页续接；结束时 s.close()。
-export async function station() {
+export async function station(assets) {
   const rooms = new Map(),
     sockets = new Set();
   const server = createServer((req, res) => {
+    if (assets?.has(req.url) && req.method === "GET") {
+      const type = req.url.endsWith(".css") ? "text/css" : req.url.endsWith(".mjs") ? "text/javascript" : "text/html";
+      return res
+        .writeHead(200, {
+          "Content-Type": type + ";charset=utf-8",
+          "Cache-Control": "no-store",
+          "Content-Security-Policy": "default-src 'self'; connect-src 'self' ws://127.0.0.1:*; object-src 'none'"
+        })
+        .end(assets.get(req.url));
+    }
     if (req.method !== "POST" || req.url !== "/rooms" || +req.headers["content-length"] !== 0) return res.writeHead(400).end();
     const room = random().slice(0, 32),
       desk = random(),
@@ -124,11 +134,16 @@ export async function station() {
     res.writeHead(201, { "Content-Type": "application/json" }).end(JSON.stringify({ room, desk, view, until }));
   });
   server.on("upgrade", (req, socket, head) => {
-    const r = rooms.get(/^\/h\/([a-f0-9]{32})$/.exec(req.url)?.[1]);
+    const match = /^\/([hv])\/([a-f0-9]{32})$/.exec(req.url);
+    const r = rooms.get(match?.[2]);
+    const mobile = match?.[1] === "v";
+    if (mobile && (!assets || req.headers.origin !== `http://127.0.0.1:${server.address().port}`)) return socket.destroy();
     const parts = (req.headers["sec-websocket-protocol"] || "").split(/,\s*/);
-    if (!r || parts.length !== 3 || parts[0] !== "yan1" || parts[1] !== r.desk || !/^[0-9a-f]{64}$/.test(parts[2])) return socket.destroy();
-    if (r.seat && r.seat !== parts[2]) return socket.destroy();
-    r.seat = parts[2];
+    if (!r || parts.length !== 3 || parts[0] !== "yan1" || parts[1] !== (mobile ? r.view : r.desk) || !/^[0-9a-f]{64}$/.test(parts[2]))
+      return socket.destroy();
+    const slot = mobile ? "mobile" : "seat";
+    if (r[slot] && r[slot] !== parts[2]) return socket.destroy();
+    r[slot] = parts[2];
     const accept = createHash("sha1")
       .update(req.headers["sec-websocket-key"] + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11")
       .digest("base64");
@@ -145,6 +160,27 @@ export async function station() {
     );
     sockets.add(socket);
     socket.once("close", () => sockets.delete(socket));
+    if (mobile) {
+      const reader = wire(socket, head);
+      r.handset = reader;
+      // 两个真浏览器走同一站时只搬密文。任一方断开时同时换线。
+      next(match[2]).then(
+        host => {
+          const pipe = async (a, b) => {
+            try {
+              for (;;) b.send(await a.read(false));
+            } catch {
+              b.close(a.code === 4003 ? 4003 : 4000);
+            }
+          };
+          pipe(host, reader);
+          pipe(reader, host);
+          host.pair();
+        },
+        () => reader.drop()
+      );
+      return;
+    }
     r.lines.push(wire(socket, head));
     r.events.emit("line");
   });
@@ -159,6 +195,7 @@ export async function station() {
   return {
     origin: `http://127.0.0.1:${server.address().port}`,
     next,
+    disconnect: room => rooms.get(room).handset.drop(),
     async join({ room, ticket, view }, { joinKey } = {}) {
       const line = await next(room);
       const r = rooms.get(room);

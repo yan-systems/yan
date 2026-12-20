@@ -1,0 +1,17 @@
+/* 只约束正文容器。用本机字排满可用宽度，不超过原页栏宽。位置由绘制器按原段托住。 */
+.reader-scroll {
+  overflow: auto;
+  overflow-anchor: none;
+  min-height: 0;
+  background: var(--paper);
+  color: var(--ink);
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+.reader-scroll > #messages {
+  display: flow-root;
+  margin-inline: auto;
+}
+.reader-scroll > #messages > .message:last-child {
+  margin-bottom: 0;
+}
