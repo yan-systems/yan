@@ -20,11 +20,12 @@ async function preparing(task) {
   }
 }
 // 开工前：工作目录立起来，再向桥接认领这段对话——两页同时开工，桥接按先来后到只放一页（见 claimConversation）
-/** @param {Conversation} c */
-async function prepareTurn(c, { fresh = false } = {}) {
+/** @param {Conversation} c @param {{ fresh?: boolean, beforeClaim?: () => boolean, quiet?: boolean }} [options] */
+async function prepareTurn(c, { fresh = false, beforeClaim, quiet = false } = {}) {
   const scope = bootstrap.store;
   if (!(await ensureWorkReady(c)) || bootstrap.store !== scope) return false;
-  if (!(await claimTurn(c)) || bootstrap.store !== scope) return false;
+  if (beforeClaim && !beforeClaim()) return false;
+  if (!(await claimTurn(c, { quiet })) || bootstrap.store !== scope) return false;
   return !conversationRunning(c.id) && (fresh || store.conversations.includes(c));
 }
 // 任何开工入口都认这一道：正文、新对话、旁注、续帮手与回报。目录准备由各入口按需做；
@@ -125,6 +126,89 @@ async function sendOrStop() {
     setSendPreparing(false);
   }
 }
+// 看台来信只起新问，不走会收稿、补言或叫停的 sendOrStop。分享归属由原页核，案上与认领在这里核。
+/**
+ * @param {Conversation} c
+ * @param {string} text
+ * @param {() => boolean} live
+ * @returns {Promise<"ok"|"busy"|"draft"|"denied"|"unknown">}
+ */
+async function receiveRemoteLetter(c, text, live) {
+  if (!c || typeof text !== "string" || !text.trim() || new TextEncoder().encode(text).length > 4096) return "denied";
+  try {
+    const scope = bootstrap.store,
+      profile = activeProfile(c),
+      last = c.messages.at(-1),
+      at = c.messages.length;
+    const blocked = () => {
+      if (!live() || scope !== bootstrap.store || view !== "chat" || currentConversation() !== c) return "denied";
+      if (
+        busyHere(c.id) ||
+        runningElsewhere(c.id) ||
+        rewindingOver(c) ||
+        leaseClaims.has(c.id) ||
+        last?.status === "streaming" ||
+        replySettlements.has(last)
+      )
+        return "busy";
+      if (c.messages.length !== at || c.messages.at(-1) !== last) return "denied";
+      // 聚焦中的框可能还没跟上共享稿，反过来刚键入的字也未必已入册。空白同样是电脑上的稿。
+      const draft = draftRecord(c.id);
+      if (
+        editingMessageId ||
+        $("#chatInput").value ||
+        pendingAttachments.length ||
+        pendingQuote ||
+        draft.text ||
+        draft.attachments.length ||
+        draft.quote ||
+        tailDraft(c.id) ||
+        oldTailDraft(c.id)
+      )
+        return "draft";
+      // 本机断线时可暂存，来信却不能把「免认领」当成领到了。
+      if (!chatsOnline() || !profile || activeProfile(c) !== profile || quotaBlocked(profile)) return "denied";
+      return null;
+    };
+    const result = await preparing(async () => {
+      const reason = blocked();
+      if (reason) return reason;
+      let giveBack = false;
+      const beforeClaim = () => {
+        if (blocked()) return false;
+        giveBack = !leaseHold.has(c.id);
+        return true;
+      };
+      try {
+        const ready = await prepareTurn(c, { beforeClaim, quiet: true });
+        const stop = blocked();
+        if (stop) return stop;
+        if (!ready || !leaseHold.has(c.id)) return "denied";
+        // startTurn 在首次等待前就把这一问入册。只认本封对应的对象，不拿「调用过」或作答结束当回执。
+        const user = composerMessage({ content: text, attachments: [], quote: null });
+        void startTurn(c, user, profile, { follow: false, keepComposer: true }).catch(() => {});
+        if (c.messages[at] !== user) return "unknown";
+        giveBack = false;
+        return "ok";
+      } finally {
+        // 另一答可能已接手。只为本次新领的租约催一次报到，由它按作业和待写记录松手。
+        // 有认领排队时 syncLeases 只等不报；让排队者先领完、建好作业，再报最新清单。
+        if (giveBack && scope === bootstrap.store) {
+          const lease = leaseScopes.get(c.id);
+          const release = () => {
+            if (!lease || scope !== bootstrap.store || leaseScopes.get(c.id) !== lease) return;
+            if (leaseClaims.size) void Promise.all([...leaseClaims.values()]).then(() => setTimeout(release, 0));
+            else void syncLeases();
+          };
+          release();
+        }
+      }
+    });
+    return result || "busy";
+  } catch {
+    return "unknown";
+  }
+}
 // 案上此刻的东西：话、附件、引文（换对话时 restoreDraft 会把附件、引文整个换成另一份，这里拿住的仍是这一份）
 function composerSnapshot(input) {
   return { content: input.value.trim(), attachments: [...pendingAttachments], quote: pendingQuote };
@@ -187,15 +271,17 @@ function takeComposer(input, key = draftKey(), snapshot = composerSnapshot(input
  * @param {Message} user
  * @param {Profile} profile
  */
-async function startTurn(c, user, profile, { follow = true } = {}) {
+async function startTurn(c, user, profile, { follow = true, keepComposer = false } = {}) {
   const assistant = newAssistant(profile);
   c.messages.push(user, assistant);
   c.updatedAt = now();
   c.profileId = profile.id;
   saveStore();
   // 亲手发的问滚到底；回报唤起的、补言另起的不是这一刻发的，正往上翻着读的人不拽下去
-  if (currentId === c.id) render(follow || followBottom);
-  else renderHistory();
+  // 整页 render 会 restoreDraft；看台来信只重画正文，侧栏随 streamReply 刷新。
+  if (currentId !== c.id) renderHistory();
+  else if (keepComposer) renderConversation(follow || followBottom);
+  else render(follow || followBottom);
   // 头一问一发出就拟题，与作答并行：侧栏里立刻是个像样的名字，不用等一答写完；没拟成的，那一答收尾时再试
   if (isHumanQuestion(user) && c.messages.filter(isHumanQuestion).length === 1) void maybeAutoTitle(c, profile);
   await streamReply(c, assistant, profile);
