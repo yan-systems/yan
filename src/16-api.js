@@ -498,6 +498,8 @@ async function readSse(response, assistant, { onFrame = null, live = true } = {}
   // 与 vLLM 拆 DeepSeek 的规矩一样：这一轮正文里先出现一个裸的 </think>、前面没有 <think>，它之前的都是思考（bare）。
   // 挪走的思考不进历史，免得下一轮模型照着正文里的思考接着往正文里想
   const roundStart = assistant.content.length;
+  // 有些协议把正常结束的拒绝原文放在独立的 refusal 字段，不能当空白成功或断线继续请求。
+  let refusalSeen = false;
   const think = { mode: "probe", held: "", last: "", bare: true, tail: "", beforeTail: assistant.content[roundStart - 1] || "" };
   const ingest = text => {
     // 刚收住思考：结束标签后的空行可能分几块到，正文从头一个字起
@@ -624,7 +626,7 @@ async function readSse(response, assistant, { onFrame = null, live = true } = {}
     });
     flushThink();
     if (!ended) throw Error("接口未发送结束标志，连接已中断");
-    const fault = finishFault(finishReason);
+    const fault = finishFault(refusalSeen ? "refusal" : finishReason);
     if (fault) throw fault;
   } catch (error) {
     flushThink();
@@ -632,6 +634,7 @@ async function readSse(response, assistant, { onFrame = null, live = true } = {}
     inkReveal.delete(assistant.id);
     // 半途出错（流里的报错事件）：把还开着的连接收掉，别让桥接那头替一个没人读的流继续转发
     reader.cancel().catch(() => {});
+    if (refusalSeen && error.name !== "AbortError") error.finish = "refusal";
     throw error;
   }
   async function pump() {
@@ -691,6 +694,11 @@ async function readSse(response, assistant, { onFrame = null, live = true } = {}
           }
           if (text) {
             ingest(text);
+            refresh();
+          }
+          if (typeof delta?.refusal === "string" && delta.refusal) {
+            refusalSeen = true;
+            ingest(delta.refusal);
             refresh();
           }
           // Anthropic、ChatGPT 订阅的思考块（带签名，或被遮蔽的只有密文）：这一轮带工具调用时要原样回传，记在消息上
