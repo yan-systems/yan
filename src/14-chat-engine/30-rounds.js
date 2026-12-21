@@ -126,7 +126,15 @@ async function runRoundsBody(target, history, run) {
     const roundStart = target.content.length,
       thoughtStart = String(target.reasoning || "").length;
     if (!resumed) tally.replyStart = roundStart;
-    let roundOpen = false;
+    let roundOpen = false,
+      billedThoughtStart = thoughtStart;
+    // 流中才回上下文不足、压缩后重发仍属同一逻辑轮，但两次已开的请求都要记账。
+    const settleOpenedRequest = () => {
+      if (!roundOpen) return;
+      settleRound(roundStart, billedThoughtStart);
+      roundOpen = false;
+      billedThoughtStart = String(target.reasoning || "").length;
+    };
     // 每一轮自己一个中止器：补言只停这一轮的流，整答的 signal 留给「停止」
     const round = new AbortController(),
       stopRound = () => round.abort();
@@ -149,10 +157,11 @@ async function runRoundsBody(target, history, run) {
           if (retrying) status();
           retrying = false;
         },
-        run.onFrame || null
+        run.onFrame || null,
+        settleOpenedRequest
       ).finally(() => {
         // 先结算，再改历史或开下一轮；下一次 readReply 会清掉当前的 usage。
-        if (roundOpen) settleRound(roundStart, thoughtStart);
+        settleOpenedRequest();
       });
       // 每轮都要有新正文或工具调用；之前的进度说明不能让工具之后的空回复冒充收尾
       if (!target.content.slice(roundStart).trim() && !target.toolCalls?.some(call => call.name))
@@ -395,7 +404,17 @@ function trimReply(target) {
  * @param {Profile} profile
  * @param {Message|SubAgent} target 主消息或帮手（拟题 / 压缩的临时对象也按 Message 的样子造）
  */
-async function readReply(profile, history, signal, overrides, target, retried = false, onOpen = null, onFrame = null) {
+async function readReply(
+  profile,
+  history,
+  signal,
+  overrides,
+  target,
+  retried = false,
+  onOpen = null,
+  onFrame = null,
+  onOpenedRetry = null
+) {
   target.thinkingBlocks = null;
   target.usage = null;
   // 撮要预判与发送读数都按实际会送出的前文来算；重装前文或压过往来后，再清一遍去图与签名。
@@ -417,13 +436,13 @@ async function readReply(profile, history, signal, overrides, target, retried = 
       const level = nearestReasoning(profile, overrides.reasoning);
       toast(t`此模型的思考档位为 ${profileReasoningLevels(profile).map(reasoningLabel).join(" / ")}，已改用「${reasoningLabel(level)}」`);
       renderModelTriggers();
-      return readReply(profile, history, signal, overrides, target, true, onOpen, onFrame);
+      return readReply(profile, history, signal, overrides, target, true, onOpen, onFrame, onOpenedRetry);
     }
     // 接口回说放不下：压掉这一答较早的往来再发一回；已无可压的，原样报错。429 是限流（「tokens per min」也带 token 与 limit），不算
     const overflow = response.status !== 429 && contextOverflow(message);
     if (overflow) learnContextWindow(profile, message);
     if (overflow && (await keepInWindow(profile, history, signal, overrides, { overflow: true, target })))
-      return readReply(profile, history, signal, overrides, target, true, onOpen, onFrame);
+      return readReply(profile, history, signal, overrides, target, true, onOpen, onFrame, onOpenedRetry);
     // 送回的思绪不收（见 thoughtEcho）、附了工具交回的图被拒（多半是看不了图的模型）：去掉再发一回
     if (
       !retried &&
@@ -433,7 +452,7 @@ async function readReply(profile, history, signal, overrides, target, retried = 
       response.status !== 429 &&
       (dropThoughtEcho(history, profile, message, overrides) || dropToolImages(history, profile, message, overrides))
     )
-      return readReply(profile, history, signal, overrides, target, true, onOpen, onFrame);
+      return readReply(profile, history, signal, overrides, target, true, onOpen, onFrame, onOpenedRetry);
     throw Error(message);
   }
   onOpen?.();
@@ -458,10 +477,14 @@ async function readReply(profile, history, signal, overrides, target, retried = 
       !retried &&
       target.content.length === wrote &&
       !target.toolCalls?.length &&
-      (contextLength || contextOverflow(error.message)) &&
-      (await keepInWindow(profile, history, signal, overrides, { overflow: true, target }))
-    )
-      return readReply(profile, history, signal, overrides, target, true, onOpen, onFrame);
+      (contextLength || contextOverflow(error.message))
+    ) {
+      // 这一次已经开流、可能有实数，必须在压缩改变历史/递归 readReply 清空 usage 之前记账。
+      // 即使压缩没成功（或用户停止），它也只记这一次，外层 finally 不会重复结算。
+      onOpenedRetry?.();
+      if (await keepInWindow(profile, history, signal, overrides, { overflow: true, target }))
+        return readReply(profile, history, signal, overrides, target, true, onOpen, onFrame, onOpenedRetry);
+    }
     // 开了口才断的（掉线、上游掐线、静默超时、写到输出上限）：记一笔，runRounds 据此接着写而不是整答作废；被拦下的不接
     if (!contextLength && !REFUSED_FINISH.test(error.finish || "")) error.midStream = true;
     throw error;
