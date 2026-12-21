@@ -349,10 +349,12 @@ function inlineThinkView(message) {
 }
 /** @param {Message} message */
 function assistantNoteHtml(message) {
+  // 旧记录把保留正文的提示也存进了错误字段，渲染时不要再重复它。
+  const error = message.error === "页面刷新或连接中断，已写的部分都在" ? "页面刷新或连接中断" : message.error;
   return message.status === "error"
     ? `<div class="message-error">${escapeHtml(message.error ? tr(message.error) : t("请求失败"))}</div>`
     : message.status === "interrupted"
-      ? `<div class="resume-note">${message.error ? `${escapeHtml(tr(message.error).replace(/[。.\s]+$/, ""))}${LANG === "en" ? ". " : "。"}` : t("连接中断，")}${t(`已写的部分都在，可由此续写。`)}</div>`
+      ? `<div class="resume-note">${error ? `${escapeHtml(tr(error).replace(/[。.\s]+$/, ""))}${LANG === "en" ? ". " : "。"}` : t("连接中断，")}${message.content || message.reasoning || message.steps?.length ? t(`已写的部分都在，可由此续写。`) : t(`可由此续写。`)}</div>`
       : "";
 }
 /** @param {Message} message */

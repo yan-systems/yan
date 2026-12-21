@@ -20,6 +20,8 @@ function renderSendButtons() {
     ended = conversationDry(currentConversation()),
     has = composerHasContent(),
     stop = (running || crew) && !has;
+  // 跟读别处作答时，行迹可看；补言、请示、续派只能在真正作答的页面操作。
+  document.documentElement.toggleAttribute("data-following-conversation", elsewhere);
   document.querySelectorAll(".send-trigger").forEach(b => {
     sealGlyph(b, stop);
     b.title = sendPreparing

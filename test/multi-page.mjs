@@ -21,7 +21,10 @@ const conversation = (id, title, content, status) => ({
 const save = c => post("/api/chats/save", { root: "", savedAt: Date.now(), conversation: c });
 // 那一处在两段对话里作答
 await save(conversation("multi-1", "别处作答中", "写到一半", "streaming"));
-await save(conversation("multi-2", "别处半途走了", "也写到一半", "streaming"));
+await save(conversation("multi-2", "别处半途走了", "", "streaming"));
+const legacy = conversation("multi-3", "旧中断记录", "已经写了", "interrupted");
+legacy.messages[1].error = "页面刷新或连接中断，已写的部分都在";
+await save(legacy);
 let leased = ["multi-1", "multi-2"];
 const lease = () => post("/api/chats/lease", { owner: OTHER, ids: leased });
 await lease();
@@ -76,5 +79,15 @@ check("an answer the other page left unfinished is settled as interrupted once i
 check(
   "and sending here works again",
   (await evalJs(`document.querySelector("#chatSend").title`)) !== "另一个页面正在这段对话里作答，这里跟着看"
+);
+await evalJs(`document.querySelector('[data-conversation="multi-2"] .history-open').click(); true`);
+check(
+  "pre-token interrupted reply has one accurate continuation message",
+  (await evalJs(`document.querySelector('.resume-note')?.textContent`)) === "页面刷新或连接中断。可由此续写。"
+);
+await evalJs(`document.querySelector('[data-conversation="multi-3"] .history-open').click(); true`);
+check(
+  "older interrupted records show the retained-text notice only once",
+  (await evalJs(`document.querySelector('.resume-note')?.textContent`)) === "页面刷新或连接中断。已写的部分都在，可由此续写。"
 );
 await close();
