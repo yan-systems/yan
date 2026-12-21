@@ -34,6 +34,7 @@ test("existing private draft is not overwritten when another ordinary conflict a
   assert.deepEqual(got[own], retained);
   const extra = Object.keys(got).find(key => key !== own && f.tailKeyOf(key) === "a");
   assert.ok(extra);
+  assert.ok(extra.startsWith("tail:conflict-"));
   assert.deepEqual(got[extra], mine);
 });
 
@@ -53,4 +54,16 @@ test("another tab's same-content private draft is not mistaken for this tab's ow
   const got = merge({ a: draft("before"), [foreign]: mine }, { a: mine, [foreign]: mine }, { a: theirs, [foreign]: mine });
   assert.deepEqual(got[f.tailKey("a")], mine);
   assert.deepEqual(got[foreign], mine);
+});
+
+test("unbased config merging keeps the different local draft as a private copy", () => {
+  const f = load(["mergeConfig", "store", "tailKey"]);
+  f.store.drafts = { a: draft("local unknown base"), same: draft("same"), local: draft("local only") };
+  f.mergeConfig(meta({ a: draft("disk independent"), same: draft("same", 2), remote: draft("disk only") }));
+  assert.equal(f.store.drafts.a.text, "disk independent");
+  assert.equal(f.store.drafts[f.tailKey("a")].text, "local unknown base");
+  assert.equal(f.store.drafts.same.text, "same");
+  assert.equal(f.store.drafts[f.tailKey("same")], undefined);
+  assert.equal(f.store.drafts.local.text, "local only");
+  assert.equal(f.store.drafts.remote.text, "disk only");
 });

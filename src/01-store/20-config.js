@@ -345,7 +345,7 @@ function preserveDraftConflicts(drafts, base, mine, theirs) {
     drafts[key] = theirs[key];
     // 同一份本页已留的副本不重复生格。别页的同文稿并不保证本页能取回，不能把它当本页已有的副本。
     const own = tailKey(key),
-      conflictPrefix = `${TAIL_DRAFT_PREFIX}${TAB_ID}-conflict-`;
+      conflictPrefix = `${TAIL_DRAFT_PREFIX}conflict-${TAB_ID}-`;
     if (
       Object.entries(drafts).some(
         ([at, value]) =>
@@ -531,7 +531,7 @@ function mergeConfig(config) {
       )
     ]
   });
-  store.drafts = { ...store.drafts, ...disk.drafts };
+  store.drafts = preserveDraftConflicts({ ...store.drafts, ...disk.drafts }, {}, store.drafts, disk.drafts);
   if (!profiles().some(p => p.id === store.settings.activeProfileId)) store.settings.activeProfileId = profiles()[0]?.id || "";
 }
 // 没有可用的共同基准（旧版缓存、浏览器只丢了基准、头一回碰到另一个存储根）时，
