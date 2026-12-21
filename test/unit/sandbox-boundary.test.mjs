@@ -310,3 +310,27 @@ test("许多 cmd 调用与引号：判引号里的重定向不按调用数乘引
     assert.ok(elapsed < 1000, `${tier}: ${command.length} 字符耗时 ${elapsed.toFixed(1)}ms`);
   }
 });
+
+test("调用枚举复用不混用取词选项、命令或档位", () => {
+  const cases = [
+    ["darwin", "echo ok | xargs rg word", [false, false, false]],
+    ["darwin", "echo ok | xargs curl https://fixture.invalid/", [true, false, false]],
+    ["darwin", 'echo ok; rm -r "${HOME}/fixture"', [true, true, false]],
+    ["win32", 'cmd /c echo "a b"', [false, false, false]],
+    ["win32", 'cmd /c echo "x>C:\\Windows\\temp\\fixture.txt"', [true, true, true]],
+    ["win32", 'cmd /c echo "x > C:\\Windows\\temp\\fixture.txt"', [false, false, false]]
+  ];
+  // 同一档内部的默认枚举、xargs 以及 homeWordSpans 各自保留语义；
+  // 在不同档、不同输入及不同 shell 间来回筛，结果不可受上一次影响。
+  for (const ordered of [cases, [...cases].reverse(), cases]) {
+    for (const [platform, command, expected] of ordered) {
+      const workdir = platform === "win32" ? "E:/Projects/Work Tree" : "/home/test/work tree";
+      const options = { platform, workdir };
+      assert.deepEqual(
+        [screenCommand(command, workdir, options), screenAutoReview(command, options), screenLoose(command, options)].map(Boolean),
+        expected,
+        command
+      );
+    }
+  }
+});

@@ -2472,12 +2472,19 @@ function homeWordSpans(scanned) {
   }
   return words;
 }
+const invocationCache = new WeakMap();
 /**
  * @param {ReturnType<typeof shellText>} scanned
  * @param {{ keepHomeWords?: boolean, parseXargs?: boolean }} [options] 取词开关按名字给，不按位置传布尔值：
  *   调用方各有各的意图（外联分类要把 xargs 后面的程序认成指令、递归删那边要保住花括号变量），合到一处时都并进这个对象。
  */
 function commandInvocations(scanned, { keepHomeWords = false, parseXargs = false } = {}) {
+  // shellText 每次返回独立、已扫描完的视图。仅复用同一视图同一组选项，调用方只读枚举结果；
+  // 不复用其它命令或不同取词视图，不缓存各档的授权结论。
+  const key = (keepHomeWords ? 1 : 0) | (parseXargs ? 2 : 0);
+  let cached = invocationCache.get(scanned);
+  if (!cached) invocationCache.set(scanned, (cached = []));
+  if (cached[key]) return cached[key];
   // 只在取删除操作数时把花括号变量当一个词；另留执行范围的扫描，不抹掉内层指令。
   const words = keepHomeWords ? homeWordSpans(scanned) : scanned.quotes,
     argScan = words === scanned.quotes ? scanned : { ...scanned, quotes: words };
@@ -2618,7 +2625,7 @@ function commandInvocations(scanned, { keepHomeWords = false, parseXargs = false
       }
     }
   }
-  return calls;
+  return (cached[key] = calls);
 }
 /**
  * 只记源参数这一次出现的位置，不能按字符串全局豁免：
