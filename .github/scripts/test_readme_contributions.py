@@ -295,6 +295,19 @@ class ApiRetryTests(unittest.TestCase):
             self.assertEqual(len(calls), 2)
             sleep.assert_called_once_with(feed.SECONDARY_WAIT)
 
+    def test_waits_out_a_bare_403_whatever_its_message(self):
+        # Any 403/429 without retry-after or a spent budget is a secondary
+        # refusal: abuse detection's wording does not always contain "rate
+        # limit", and GitHub asks clients to wait at least a minute.
+        for body in ('{"message": "You have triggered an abuse detection mechanism. '
+                     'Please wait a few minutes before you try again."}',
+                     '{"message": "Forbidden"}'):
+            outcome, calls, sleep, log = self.call_api(
+                http_error(403, body), '{"total_count": 1, "items": []}')
+            self.assertEqual(outcome, {"total_count": 1, "items": []})
+            self.assertEqual(len(calls), 2)
+            sleep.assert_called_once_with(feed.SECONDARY_WAIT)
+
     def test_retries_upstream_errors_with_backoff(self):
         outcome, calls, sleep, log = self.call_api(
             http_error(502, "Bad Gateway"),
