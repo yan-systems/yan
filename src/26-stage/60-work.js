@@ -2351,11 +2351,11 @@ async function workDeletePath(targetPath, isDir) {
     tabs = new Set(work.tabs.filter(tab => matches(tab.path)));
   try {
     await bridge("/api/archive/remove", { root: scope, path: targetPath, kind: isDir ? "dir" : "file" }, AbortSignal.timeout(8000));
+    // 工作根换过了（即使换回来）：旧回执不该撤新工作区里重新打开的稿、页签或树。
+    if (work.rootRev !== rootRev || work.root !== scope) return;
     for (const { path, draft, text, sig } of drafts) {
       if (workDrafts.get(path) === draft && draft.text === text && draft.sig === sig) workDrafts.delete(path);
     }
-    // 工作根换过了（即使换回来）：旧回执不该撤新工作区里的页签或树。
-    if (work.rootRev !== rootRev || work.root !== scope) return;
     if (isDir) {
       for (const path of [...work.expanded]) if (workPathMatchesPrefix(path, targetPath, true)) work.expanded.delete(path);
       for (const path of [...work.branches.keys()]) if (workPathMatchesPrefix(path, targetPath, true)) work.branches.delete(path);

@@ -89,3 +89,22 @@ test("工作区删除在确认时换了工作根代次，不能发旧请求", as
   await f.workDeletePath("E:/fixture/report.txt", false);
   assert.equal(calls, 0);
 });
+
+test("工作区删除回执跨过换根，保留后来重新打开的旧稿", async () => {
+  const key = "E:/fixture/report.txt";
+  const f = load([
+    "workDeletePath",
+    "setup: (path, confirm, request) => { work.root = 'E:/fixture'; work.tabs = []; work.active = -1; workDrafts.set(path, {base:'old',text:'draft',sig:'sig',saving:false}); workCloseViewer = () => {}; workRefresh = async () => {}; askConfirm = confirm; bridge = request; }",
+    "change: () => { work.rootRev++; }",
+    "hasDraft: path => workDrafts.has(path)"
+  ]);
+  f.setup(
+    key,
+    async () => true,
+    async () => {
+      f.change();
+    }
+  );
+  await f.workDeletePath(key, false);
+  assert.equal(f.hasDraft(key), true);
+});
