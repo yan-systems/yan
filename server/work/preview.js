@@ -57,7 +57,9 @@ const isHtml = file => /\.html?$/i.test(file);
 // 判的是这一级本身：path.win32 把 \\主机\共享\子目录 的 root 认作 \\主机\共享\，与路径本身不同；盘符根、
 // POSIX 根另由调用处 realRoot === path.parse(realRoot).root 挡。
 const isShareRoot = file => {
-  const text = String(file || "");
+  // 扩展路径 \\?\UNC\主机\共享 先归一成 \\主机\共享：path.win32 对它的 root 只认出 \\?\UNC\，
+  // 与路径本身比不相等就会漏判（fs.realpath 在 Windows 上也可能回这一种）
+  const text = String(file || "").replace(/^\\\\\?\\UNC\\/i, "\\\\");
   if (!/^[\\/]{2}/.test(text)) return false;
   const root = path.win32.parse(text).root;
   return !!root && root.replace(/[\\/]+$/, "").toLowerCase() === text.replace(/[\\/]+$/, "").toLowerCase();
