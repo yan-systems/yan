@@ -276,6 +276,12 @@ function isSentenceEndMark(text, at) {
     next = text[at + 1] || "";
   if (/\d/.test(prev)) return false; // 小数点、编号
   if (next && !/\s/.test(next) && !SENTENCE_CLOSERS.includes(next)) return false; // 文件名、域名里的点
+  // 流恰好在路径/网址的点后分块时还没见到下一字，不能猜它是句尾（docs/app. → js）。
+  // 即使形似完整文件名，也等空白、收尾符或回合自己结束再递补言；普通英文句尾不受影响。
+  if (!next) {
+    const token = text.slice(0, at).match(/[^\s。！？!?…，、；"'“”‘’「」()（）]+$/u)?.[0] || "";
+    if (/[\/\\]/.test(token)) return false;
+  }
   if (/[./\\:]/.test(prev)) return false; // 省略号、路径、URL 里的点
   let from = at;
   while (from > 0 && /[\w.]/.test(text[from - 1])) from--;

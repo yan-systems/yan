@@ -105,6 +105,8 @@ test("路径、网址与缩写里的点不算句尾，退回不截在半个文�
   assert.equal(trimToBoundary("Finished. The next bit says e.g. something else"), "Finished.");
   assert.equal(trimToBoundary("Sentence one is done. Then it goes on to describe src/app.js and its config"), "Sentence one is done.");
   assert.equal(trimToBoundary("See src/app.js for details."), "See src/app.js for details.");
+  assert.equal(trimToBoundary("Finished. See docs/development."), "Finished.");
+  assert.equal(trimToBoundary("Finished. See https://example."), "Finished.");
 });
 
 test("补言等待的句尾认英文句号与收尾引号，不认小数点", () => {
@@ -135,7 +137,13 @@ test("补言等待的句尾认英文句号与收尾引号，不认小数点", ()
     assert.equal(stops("1."), false, "编号 1. 不是句尾");
     assert.equal(stops("Hello. tail"), false, "句号后还有未说完的字不停");
     assert.equal(stops("Finished. The next bit says e.g."), false, "e.g. 这类缩写不是句尾");
-    assert.equal(stops("Then it read docs/development.md."), true, "带路径的一整句以句号收尾照停");
+    assert.equal(stops("See docs/development."), false, "恰在文件名的点后分块时不抢停");
+    assert.equal(stops("See https://example."), false, "恰在域名的点后分块时不抢停");
+    assert.equal(stops("See C:\\work\\app."), false, "Windows 路径的点也不抢停");
+    assert.equal(stops("Then it read docs/development.md."), false, "路径尾点也可能还会有下一块");
+    assert.equal(stops("Then it read docs/development.md. "), true, "看到下一字是空白才认句尾");
+    assert.equal(stops('Then it read "docs/development.md."'), true, "看到收尾引号也可停");
+    assert.equal(stops("Done."), true, "普通英文句尾仍立即可停");
   } finally {
     delete globalThis.__yanSteerTicks;
   }
