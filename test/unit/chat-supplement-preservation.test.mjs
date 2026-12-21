@@ -86,6 +86,67 @@ for (const forced of [false, true]) {
   });
 }
 
+test("断线续等（restFor）窗口里到的补言，续写的新一轮照样在句尾停下递上", async () => {
+  const f = load([
+    "createRoundInbox",
+    "newTally",
+    "runRounds",
+    `install: ctx => {
+      globalThis.__yanTicks = [];
+      setInterval = fn => { globalThis.__yanTicks.push(fn); return globalThis.__yanTicks.length; };
+      clearInterval = id => { if (id) globalThis.__yanTicks[id - 1] = null; };
+      globalThis.__yanTick = () => { for (const fn of [...globalThis.__yanTicks]) if (fn) fn(); };
+      restFor = async () => {
+        // 断线续等的窗口里补言到了：进收件口，并像 sendSupplement 那样挂上 watchSteer——此刻 job.round 还是断掉的那一轮
+        ctx.inbox.queue.push({ user: { content: "补言" }, step: { name: "user_note", status: "running" }, steer: true });
+        watchSteer(ctx.inbox, ctx.target);
+        globalThis.__yanTick();
+        ctx.resumedOnce = true;
+      };
+      readReply = async (_p, _h, signal, _o, target) => {
+        if (!ctx.resumedOnce) {
+          target.content = "第一段写到一半。";
+          throw Object.assign(Error("网络断了"), { midStream: true });
+        }
+        if (ctx.rounds++ > 0) {
+          target.content += "收尾的一句。";
+          return;
+        }
+        target.content += "续写的这一句。";
+        globalThis.__yanTick();
+        if (!signal.aborted) throw Error("新轮没人盯：补言要等到回合边界才递");
+        throw Object.assign(Error("已停止"), { name: "AbortError" });
+      };
+      deliverSupplements = async job => { job.queue = []; };
+      spendTokens = renderQuota = () => {};
+    }`
+  ]);
+  const inbox = f.createRoundInbox(),
+    target = { id: "a", content: "" },
+    history = [{ role: "user", content: "问" }],
+    ctx = { inbox, target, resumedOnce: false, rounds: 0 };
+  f.install(ctx);
+  try {
+    await f.runRounds(target, history, {
+      profile: { id: "p" },
+      conversation: { id: "c" },
+      host: target,
+      signal: inbox.controller.signal,
+      overrides: { tools: null },
+      tally: f.newTally(),
+      inbox
+    });
+  } finally {
+    delete globalThis.__yanTicks;
+    delete globalThis.__yanTick;
+  }
+  assert.ok(
+    history.some(item => item.role === "assistant" && item.content === "续写的这一句。"),
+    "新轮在句尾被停，已写的留下"
+  );
+  assert.match(target.content, /收尾的一句。$/);
+});
+
 test("落点认英文句号、省略号与收尾引号括号，不把小数点当句尾", () => {
   const { trimToBoundary } = load(["trimToBoundary"]);
   assert.equal(trimToBoundary("Hello. tail"), "Hello.");

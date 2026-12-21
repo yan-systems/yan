@@ -151,7 +151,8 @@ function tellHelper(step, args, ctx) {
     step.mode = "tell";
     step.ref = box.step.id;
     step.noteId = note.id;
-    box.queue.push({ report: prompt("delegate.note", { text }), note });
+    // steer：这一项要在落点递上（watchSteer 停这一轮）；断线续等（restFor）后新轮起来时按这个记号补挂
+    box.queue.push({ report: prompt("delegate.note", { text }), note, steer: true });
     if (box.reading) watchSteer(box, sub);
     releaseForeground(ctx.conversation.id, sub.id);
     // 睡着等后台的：叫醒它读这句

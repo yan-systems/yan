@@ -234,7 +234,8 @@ function sendSupplement() {
     atSeq: nextStepAtSeq(assistant),
     rat: String(assistant.reasoning || "").length
   };
-  (job.queue ||= []).push({ user, step });
+  // steer：这一项要在落点递上（watchSteer 停这一轮）。断线续等（restFor）时到的补言，新轮起来时按这个记号补挂
+  (job.queue ||= []).push({ user, step, steer: true });
   (assistant.steps ||= []).push(step);
   saveStoreSoon();
   refreshSteps(assistant);

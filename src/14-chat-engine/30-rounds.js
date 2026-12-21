@@ -135,6 +135,9 @@ async function runRoundsBody(target, history, run) {
       inbox.round = round;
       inbox.roundStart = roundStart;
       inbox.reading = true;
+      // 断线续等（restFor）时到的补言/传话，上一轮的 finally 已把 watchSteer 的定时器清掉、盯的也是断掉的那一轮：
+      // 新轮起来时有排着的就补挂上，照样等它说到落点再停
+      if (inbox.queue?.some(item => item.steer)) watchSteer(inbox, target);
     }
     try {
       await readReply(
