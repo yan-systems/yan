@@ -139,5 +139,19 @@ try {
   await evalJs(
     `if(window.__attachmentGate){window.__attachmentGate.release();Blob.prototype.arrayBuffer=window.__attachmentGate.original;window.fetch=window.__attachmentGate.fetch} true`
   ).catch(() => {});
+  // The runner reuses its bridge across specs. Do not leave it pointing at the alternate fixture.
+  if (await evalJs(`__yanState?.().settings.name === "NEW independent root"`).catch(() => false)) {
+    await evalJs(`(() => {
+      if (!document.querySelector("#settingStore")) {
+        document.querySelector("#openSettings").click();
+        document.querySelector('[data-tab="general"]').click();
+      }
+      const input = document.querySelector("#settingStore");
+      input.value = ${JSON.stringify(TMP)};
+      input.dispatchEvent(new Event("change"));
+      return true;
+    })()`);
+    await waitFor(`__yanState().settings.name === "OLD root"`, 15000);
+  }
   close();
 }
