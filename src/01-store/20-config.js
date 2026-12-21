@@ -328,10 +328,10 @@ function sameDraftContent(a, b) {
   };
   return JSON.stringify(parts(a)) === JSON.stringify(parts(b));
 }
-// 普通主稿在同一键上两边确实各自改过：共享一格保持磁盘那份，本页稿转入自己的续稿格。
+// 正文及旁注在同一键上两边确实各自改过：共享一格保持磁盘那份，本页稿转入自己的续稿格。
 function preserveDraftConflicts(drafts, base, mine, theirs) {
   for (const key of Object.keys(mine || {})) {
-    if (!key || key.includes(":") || !theirs?.[key]) continue; // 旁注、已有续稿及明确删除仍沿用原合并
+    if (!isLogicalDraftKey(key) || !theirs?.[key]) continue; // 已有续稿及明确删除仍沿用原合并
     const my = normalizeDraft(mine[key]),
       remote = normalizeDraft(theirs[key]);
     if (

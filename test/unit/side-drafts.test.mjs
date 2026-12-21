@@ -235,3 +235,17 @@ test("删除对话时，这一段里的旁注草稿一并清掉；已不在的�
   assert.equal(f.store.drafts["thread:B:1"].text, "改过");
   assert.ok(!f.store.drafts["thread:B:9"] && !f.store.drafts["thread:C:1"]);
 });
+
+test("deleting a side note or its conversation clears its owned and foreign private variants, not another note", () => {
+  const f = load(["discardSideDraft", "clearDraft", "store"]);
+  f.store.drafts = {
+    "thread:A:1": { text: "shared" },
+    "tail:foreign:thread:A:1": { text: "private" },
+    "tail:second:thread:A:2": { text: "other note" },
+    "tail:foreign:thread:B:1": { text: "other conversation" }
+  };
+  f.discardSideDraft("thread:A:1");
+  assert.deepEqual(Object.keys(f.store.drafts), ["tail:second:thread:A:2", "tail:foreign:thread:B:1"]);
+  f.clearDraft("A");
+  assert.deepEqual(Object.keys(f.store.drafts), ["tail:foreign:thread:B:1"]);
+});

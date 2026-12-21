@@ -7,7 +7,9 @@ let sideIndexFor = null; // 目录页是从哪条消息打开的：目录里「�
 // 同一页切换、刷新重开都从这一本取。正文按对话 id 存，前缀不会撞（对话 id 不含冒号）。
 let sideDraftScope = bootstrap.store,
   sideDraftAt = "",
-  sideDraftRevision = 0;
+  sideDraftRevision = 0,
+  sideDraftSynced = "",
+  sideDraftEdited = false;
 /** @param {Conversation | null} c @param {Thread | null} thread */
 function sideDraftKeyFor(c, thread) {
   return c && thread ? `${SIDE_DRAFT_PREFIX}${c.id}:${thread.id}` : "";
@@ -18,18 +20,98 @@ function storeSideDraft(key, text) {
   if (!key) return;
   const [id, tid] = key.slice(SIDE_DRAFT_PREFIX.length).split(":");
   store.drafts ||= {};
-  if (text && store.conversations.some(item => item.id === id && threadsOf(item).some(t => t.id === tid)))
-    store.drafts[key] = { text, attachments: [], quote: null, updatedAt: now() };
+  if (!store.conversations.some(item => item.id === id && threadsOf(item).some(t => t.id === tid))) {
+    discardSideDraft(key);
+    return;
+  }
+  const shared = normalizeDraft(store.drafts[key]),
+    local = { text, attachments: [], quote: null };
+  // 与主案相同：输入框仍在编辑旧基准，或者本页已有私稿，都只写自己的分支。
+  if (
+    tailDraft(key) ||
+    (key === sideDraftAt && sideDraftScope === bootstrap.store && sideDraftSynced !== shared.text && shared.text !== text)
+  )
+    putTailDraft(key, local);
+  else if (text) store.drafts[key] = { ...local, updatedAt: now() };
   else delete store.drafts[key];
+  if (key === sideDraftAt) {
+    if (sideDraftSynced !== text) sideDraftEdited = true;
+    sideDraftSynced = text;
+  }
+  renderSideDraftRecovery();
 }
-// 配置同步可能带回另一页的新稿。这里只把配置投到输入框，不把旧输入框反写回去；内容没变时不碰光标。
+function discardSideDraft(key) {
+  delete store.drafts?.[key];
+  dropTailDrafts(key);
+}
+// 不挪走别页的原稿：只有明确选择后才复制到本页的尾稿格。
+function sideDraftCandidates(key) {
+  if (!key || tailDraft(key)) return [];
+  return Object.entries(store.drafts || {})
+    .filter(([at, value]) => at !== tailKey(key) && tailKeyOf(at) === key && normalizeDraft(value).text)
+    .map(([at, value]) => ({ at, draft: normalizeDraft(value) }));
+}
+function renderSideDraftRecovery() {
+  const button = $("#sideDraftRecovery");
+  if (button) button.classList.toggle("hidden", !sideDraftCandidates(sideDraftAt).length);
+}
+function copySideDraft(key, at, expected, scope, revision, shown) {
+  if (
+    scope !== bootstrap.store ||
+    key !== sideDraftAt ||
+    key !== sideDraftKeyFor(currentConversation(), currentThread()) ||
+    revision !== sideDraftRevision ||
+    $("#sideInput")?.value !== shown
+  )
+    return false;
+  const candidate = sideDraftCandidates(key).find(item => item.at === at);
+  if (!candidate || JSON.stringify(candidate.draft) !== expected || !currentThread()) return false;
+  putTailDraft(key, candidate.draft);
+  const input = $("#sideInput");
+  if (input) {
+    input.value = sideDraftSynced = candidate.draft.text;
+    sideDraftEdited = true;
+    sideDraftRevision++;
+    grow(input);
+    renderSideSend();
+  }
+  renderSideDraftRecovery();
+  return true;
+}
+function openSideDraftRecovery(anchor) {
+  const key = sideDraftAt,
+    scope = bootstrap.store,
+    revision = sideDraftRevision,
+    shown = $("#sideInput")?.value;
+  const choices = sideDraftCandidates(key);
+  if (!choices.length) return;
+  openMenu(
+    anchor,
+    choices.map(({ at, draft }) => ({
+      id: at,
+      label: draft.text.replace(/\s+/g, " ").slice(0, 80),
+      run: () => {
+        if (!copySideDraft(key, at, JSON.stringify(draft), scope, revision, shown)) toast(t("续稿状态已变，请重新选择"));
+      }
+    })),
+    { align: "left", kind: "copy-side-tail", key }
+  );
+}
+// 配置同步与主案一样：聚焦的旧基准不是远端新稿，先保住输入框；之后编辑才生成独立私稿。
 function syncSideDraftInput() {
   if (!sideDraftAt || sideDraftScope !== bootstrap.store) return;
   const input = $("#sideInput"),
-    text = normalizeDraft(store.drafts?.[sideDraftAt]).text;
-  if (!input || input.value === text) return;
-  input.value = text;
+    text = (tailDraft(sideDraftAt) ?? normalizeDraft(store.drafts?.[sideDraftAt])).text;
+  renderSideDraftRecovery();
+  if (!input) return;
+  if (input.value === text) {
+    sideDraftSynced = text;
+    return;
+  }
   sideDraftRevision++;
+  if (document.activeElement === input && sideDraftEdited) return;
+  input.value = sideDraftSynced = text;
+  sideDraftEdited = false;
   grow(input);
   renderSideSend();
 }
@@ -40,14 +122,17 @@ function switchSideDraft(c, thread) {
   if (sideDraftScope !== bootstrap.store) {
     sideDraftScope = bootstrap.store;
     sideDraftAt = "";
-    input.value = "";
+    input.value = sideDraftSynced = "";
+    sideDraftEdited = false;
   }
   const key = sideDraftKeyFor(c, thread);
   if (key === sideDraftAt) return;
   sideDraftAt = key;
-  input.value = key ? normalizeDraft(store.drafts?.[key]).text : "";
+  sideDraftEdited = false;
+  input.value = sideDraftSynced = key ? (tailDraft(key) ?? normalizeDraft(store.drafts?.[key])).text : "";
   sideDraftRevision++;
   grow(input);
+  renderSideDraftRecovery();
 }
 const noteCounts = new Map(); // messageId → 旁注数；参与消息签名，数量变了那条才重画
 /** @param {Conversation} c */
@@ -398,6 +483,10 @@ function setupSidePanel() {
     createThread(anchor);
   });
   $("#sideSend").onclick = () => void sendSide();
+  $("#sideDraftRecovery").onclick = e => {
+    e.stopPropagation();
+    openSideDraftRecovery(e.currentTarget);
+  };
   const input = $("#sideInput");
   input.addEventListener("input", () => {
     grow(input);
@@ -525,7 +614,7 @@ async function removeSideThread() {
   const job = sideJob(thread);
   if (job) haltJob(`side:${thread.id}`, job);
   c.threads = threadsOf(c).filter(t => t !== thread);
-  storeSideDraft(sideDraftKeyFor(c, thread), "");
+  discardSideDraft(sideDraftKeyFor(c, thread));
   markDirty(c.id);
   saveStore();
   renderConversation(false);
@@ -558,8 +647,13 @@ async function sendSide() {
     const assistant = newAssistant(profile);
     thread.messages.push(user, assistant);
     thread.updatedAt = now();
-    input.value = "";
-    storeSideDraft(sideDraftKeyFor(c, thread), ""); // 寄出了，草稿清掉
+    const key = sideDraftKeyFor(c, thread);
+    // 寄出的是本页输入框那一份。私稿只删自己的格；远端换过的共享稿不随本页寄出而删除。
+    if (tailDraft(key)) dropTailDraft(key);
+    else if (normalizeDraft(store.drafts?.[key]).text === input.value) delete store.drafts[key];
+    input.value = sideDraftSynced = "";
+    sideDraftEdited = false;
+    renderSideDraftRecovery();
     grow(input);
     saveStore();
     sideFollow = true;

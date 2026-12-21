@@ -9,6 +9,14 @@ const SIDE_DRAFT_PREFIX = "thread:";
 // 寄出后本页又新打的续稿：别页换过共享草稿时不覆盖人家那份，另存在 draftKey 前加这个前缀的一格（同样带冒号，不与对话 id 撞）。
 // 续稿是那个页签自己的私稿：键里带着页签（tail:<页签>:<键>），别页看不见它、也不该把它写坏（见 02-conversation.js 的 tailDraft）
 const TAIL_DRAFT_PREFIX = "tail:";
+// 逻辑地址既包括正文 id / 新题，也包括旁注的对话、旁注 id；私稿格不是共享逻辑地址。
+function isLogicalDraftKey(key) {
+  return !!key && (!key.includes(":") || /^thread:[^:]+:[^:]+$/.test(key));
+}
+function sideDraftBelongsTo(at, id) {
+  const key = tailKeyOf(at) ?? at;
+  return key.startsWith(`${SIDE_DRAFT_PREFIX}${id}:`);
+}
 /** 专司里另配的一份：缺的补上，认不得的接口换回各职的起手（审查 OpenAI 兼容、生图硅基流动） @returns {Duty} */
 function normalizeDuty(raw, api) {
   const d = raw && typeof raw === "object" ? raw : {};

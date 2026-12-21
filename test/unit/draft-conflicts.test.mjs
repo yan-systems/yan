@@ -67,3 +67,21 @@ test("unbased config merging keeps the different local draft as a private copy",
   assert.equal(f.store.drafts.local.text, "local only");
   assert.equal(f.store.drafts.remote.text, "disk only");
 });
+
+test("side-note logical keys use exactly the same conflict and unbased merge as main drafts", () => {
+  const key = "thread:c:t",
+    unrelated = "thread:c:other",
+    base = draft("base"),
+    mine = draft("mine"),
+    theirs = draft("theirs");
+  const got = merge({ [key]: base }, { [key]: mine, [unrelated]: draft("other") }, { [key]: theirs });
+  assert.deepEqual(got[key], theirs);
+  assert.deepEqual(got[f.tailKey(key)], mine);
+  assert.equal(f.tailKeyOf(f.tailKey(key)), key);
+  assert.equal(got[unrelated].text, "other");
+  const g = load(["mergeConfig", "store", "tailKey"]);
+  g.store.drafts = { [key]: mine };
+  g.mergeConfig(meta({ [key]: theirs }));
+  assert.deepEqual(g.store.drafts[key], theirs);
+  assert.deepEqual(g.store.drafts[g.tailKey(key)], mine);
+});
