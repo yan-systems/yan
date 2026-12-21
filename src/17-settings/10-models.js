@@ -373,8 +373,13 @@ function bindModelSettings() {
           const p = profile();
           if (!p || button.disabled) return;
           const field = button.dataset.choiceField;
+          const oldKey = reasoningProbeKey(p);
           if (field === "api") p.baseUrl = baseUrlAfterSwitch(p, button.dataset.value);
           p[field] = button.dataset.value;
+          if (field === "api" && reasoningProbeKey(p) !== oldKey) {
+            delete p.reasoningLevels;
+            delete p.reasoningProbed;
+          }
           saveStore();
           renderSettings();
         })

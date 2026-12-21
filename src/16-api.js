@@ -219,6 +219,10 @@ function normalizeReasoning(level) {
 // 填的是 none：这个模型不认思考档位（探测时接口说不认识 reasoning_effort），菜单上只剩「默认」
 /** @param {Profile} profile */
 function profileReasoningLevels(profile) {
+  // 旧档位只对记录时的接口、地址及模型有效。探测挂起或失败时也不能沿用另一模型的档位。
+  const mark = String(profile?.reasoningProbed || ""),
+    key = reasoningProbeKey(profile);
+  if (mark && mark !== key && mark !== `manual|${key}`) return REASONING_DEFAULT_LEVELS;
   const raw = String(profile?.reasoningLevels || "").toLowerCase();
   if (raw.trim() === "none") return [];
   const listed = raw.split(/[\s,，、/|]+/).filter(item => REASONING_ORDER.includes(item) && item !== "none");
@@ -293,7 +297,7 @@ function learnReasoningLevels(profile, message, sent) {
 // 档位有定表的接口（Anthropic、DashScope、ChatGPT 订阅）由桥接照表回同样的报错，不必另走一路。回值是探到的几档，没探成给 null
 /** @param {Profile} profile 探的是这个模型此刻的身份 */
 function reasoningProbeKey(profile) {
-  return `${anthropicLike(profile) ? "anthropic" : "openai"}|${String(profile?.baseUrl || "").trim()}|${String(profile?.model || "").trim()}`;
+  return `${profileApi(profile)}|${String(profile?.baseUrl || "").trim()}|${String(profile?.model || "").trim()}`;
 }
 // 探过、或用户亲手填过档位（记成 manual|键——手填的是定论，测试连接也不重探；换了模型才作废）。
 // 旧版只有 reasoningLevels、没有探过的标记（那时的档位是手填或从报错里学来的）：当手填的，绑在当前身份上，首次探测不能把它冲掉
@@ -387,7 +391,13 @@ function profileForRequest(profile) {
 function profileApi(profile) {
   const api = String(profile?.api || "").toLowerCase();
   if (api === "anthropic" || api === "chatgpt" || api === "siliconflow") return api;
-  return !api && /anthropic\.com/i.test(String(profile?.baseUrl || "")) ? "anthropic" : "openai";
+  if (!api) {
+    try {
+      if (new URL(String(profile?.baseUrl || "").trim()).hostname.toLowerCase().replace(/\.$/, "") === "api.anthropic.com")
+        return "anthropic";
+    } catch {}
+  }
+  return "openai";
 }
 const anthropicLike = profile => profileApi(profile) === "anthropic";
 // 提示里有多少走了缓存，各家记法不一（OpenAI 系与桥接换过的 Anthropic、ChatGPT 订阅在 prompt_tokens_details，DeepSeek 叫 prompt_cache_hit_tokens），

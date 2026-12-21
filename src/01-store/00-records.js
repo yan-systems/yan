@@ -109,7 +109,16 @@ function normalizeStoreData(value) {
         // 借 Codex CLI 登录的「Codex 订阅」换成了官方登录的「ChatGPT 订阅」
         ...(p.api === "codex" ? { api: "chatgpt" } : {}),
         ...(p.reasoning !== undefined ? { reasoning: normalizeReasoning(p.reasoning) } : {})
-      }));
+      }))
+      .map(p => {
+        // 旧版本把硅基流动、ChatGPT订阅的手填标记都写成 openai；只迁移明确手填且地址模型仍相同的旧标记。
+        const api = profileApi(p);
+        if (api === "siliconflow" || api === "chatgpt") {
+          const key = reasoningProbeKey(p);
+          if (p.reasoningProbed === "manual|openai|" + key.slice(api.length + 1)) p.reasoningProbed = "manual|" + key;
+        }
+        return p;
+      });
     settings.presets = normalizePresets(settings.presets);
     if (!settings.presets.some(preset => preset.id === settings.presetId)) settings.presetId = "";
     settings.groups = (Array.isArray(settings.groups) ? settings.groups : [])
