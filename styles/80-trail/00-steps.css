@@ -418,6 +418,6 @@
 }
 
 /* A remote lease means the live actions belong to the writing page, not this follower. */
-[data-following-conversation] :is([data-note-now], [data-approve], [data-helper-resume]) {
+.following-conversation :is([data-note-now], [data-approve], [data-helper-resume]) {
   display: none;
 }
