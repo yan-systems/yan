@@ -313,3 +313,60 @@ test("上下文窗口不足时保留半句，不拿原上下文自动续写", as
   assert.match(assistant.error, /上下文窗口上限/);
   assert.equal(f.requests.length, 1);
 });
+
+const requireModel = createRequire(import.meta.url);
+const { anthropicToOpenAiStream } = requireModel("../../server/model/anthropic.js");
+const { responsesToOpenAiStream } = requireModel("../../server/model/chatgpt.js");
+const upstreamEvent = (type, fields) => `event: ${type}\ndata: ${JSON.stringify({ type, ...fields })}\n\n`;
+const errorEvent = error => `data: ${JSON.stringify({ error })}\n\n`;
+for (const error of [
+  { code: "invalid_api_key", type: "invalid_request_error", message: "bad auth" },
+  { type: "permission_error", message: "permission" },
+  { code: "insufficient_quota", type: "rate_limit_error", message: "quota" },
+  { type: "invalid_request_error", message: "maximum context length is 100000 tokens" },
+  { type: "unrecognized_error", message: "unknown" }
+]) {
+  test(`typed SSE error ${error.code || error.type} does not retry and keeps partial usage`, async () => {
+    const f = setup([sse(event({ content: "partial" }) + usageFrame(800, 100, 700) + errorEvent(error)), exactReply()]);
+    const assistant = await turn(f);
+    assert.equal(assistant.status, "interrupted");
+    assert.equal(assistant.content, "partial");
+    assert.equal(f.requests.length, 1);
+    assertCharges(f, assistant, [900], false);
+    assert.equal(assistant.usage.cached_tokens, 700);
+  });
+}
+for (const type of ["rate_limit_error", "overloaded_error", "api_error", "server_error", "timeout_error"]) {
+  test(`typed SSE error ${type} is eligible for resume`, async () => {
+    const f = setup([
+      sse(event({ content: "partial" }) + usageFrame(800, 100, 700) + errorEvent({ type, message: "temporary" })),
+      exactReply()
+    ]);
+    const assistant = await turn(f);
+    assert.equal(assistant.status, "complete");
+    assert.equal(f.requests.length, 2);
+    assertCharges(f, assistant, [900, 930], false);
+  });
+}
+for (const [api, stream, raw] of [
+  [
+    "anthropic",
+    anthropicToOpenAiStream,
+    upstreamEvent("content_block_delta", { delta: { type: "text_delta", text: "partial" } }) +
+      upstreamEvent("error", { error: { type: "authentication_error", message: "bad auth" } })
+  ],
+  [
+    "responses",
+    responsesToOpenAiStream,
+    upstreamEvent("response.output_text.delta", { delta: "partial" }) +
+      upstreamEvent("response.failed", { response: { error: { code: "insufficient_quota", message: "quota" } } })
+  ]
+]) {
+  test(`${api} translator retains typed terminal SSE error for runRounds`, async () => {
+    const f = setup([new Response(new Blob([raw]).stream().pipeThrough(stream("test"))), exactReply()]);
+    const assistant = await turn(f);
+    assert.equal(assistant.status, "interrupted");
+    assert.equal(assistant.content, "partial");
+    assert.equal(f.requests.length, 1);
+  });
+}

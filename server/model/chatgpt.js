@@ -485,7 +485,7 @@ function responsesToOpenAiStream(model = "") {
       out.done();
     } else if (type === "response.failed" || type === "error") {
       const error = type === "error" ? data.error || data : data.response?.error;
-      out.fail(hinted(error?.code, error?.message));
+      out.fail(hinted(error?.code, error?.message), error);
     }
   });
 }

@@ -28,9 +28,11 @@ function translateSse(model, handle) {
       stopped = true;
       send("data: [DONE]\n\n");
     },
-    fail(message) {
+    fail(message, error = null) {
       stopped = true;
-      send(`data: ${JSON.stringify({ error: { message: `接口在作答途中出错：${message || "未知错误"}` } })}\n\n`);
+      send(
+        `data: ${JSON.stringify({ error: { message: `接口在作答途中出错：${message || "未知错误"}`, ...(typeof error?.code === "string" && error.code ? { code: error.code } : {}), ...(typeof error?.type === "string" && error.type ? { type: error.type } : {}) } })}\n\n`
+      );
     }
   };
   const feed = text => {

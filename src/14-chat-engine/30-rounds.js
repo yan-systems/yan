@@ -454,7 +454,7 @@ async function readReply(profile, history, signal, overrides, target, retried = 
     if (!contextLength && cutAtToolCall(error, target)) return note();
     // 流里才说放不下（开口前没拦住）：与请求被拒时一样，压了再发一回
     if (
-      (contextLength || !error.finish) &&
+      (contextLength || (!error.finish && error.streamRetry !== false)) &&
       !retried &&
       target.content.length === wrote &&
       !target.toolCalls?.length &&
@@ -463,7 +463,7 @@ async function readReply(profile, history, signal, overrides, target, retried = 
     )
       return readReply(profile, history, signal, overrides, target, true, onOpen, onFrame);
     // 开了口才断的（掉线、上游掐线、静默超时、写到输出上限）：记一笔，runRounds 据此接着写而不是整答作废；被拦下的不接
-    if (!contextLength && !REFUSED_FINISH.test(error.finish || "")) error.midStream = true;
+    if (!contextLength && error.streamRetry !== false && !REFUSED_FINISH.test(error.finish || "")) error.midStream = true;
     throw error;
   });
 }

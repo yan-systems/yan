@@ -222,7 +222,7 @@ function anthropicToOpenAiStream(model = "") {
       out.chunk({}, { usage: { ...usage, total_tokens: usage.prompt_tokens + usage.completion_tokens } }, finish);
     } else if (name === "message_stop") out.done();
     // 流到半途的报错（overloaded_error 最常见）
-    else if (name === "error") out.fail([data.error?.type, data.error?.message].filter(Boolean).join("："));
+    else if (name === "error") out.fail([data.error?.type, data.error?.message].filter(Boolean).join("："), data.error);
   });
 }
 // 经 OpenAI 兼容的中转用 Claude：缓存同样要显式标，不标就一分不省（实测原价重发）。中转认 OpenAI 内容段上的 cache_control、照转给 Claude，
