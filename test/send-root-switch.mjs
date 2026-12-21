@@ -93,7 +93,9 @@ try {
   await waitFor(`__yanState().settings.name === "NEW independent root"`, 15000);
   check("an existing independent storage root is adopted during preflight", await evalJs(`__yanState().conversations.length === 0`));
   await evalJs(`window.__preflight.release(); true`);
-  await waitFor(`[...document.querySelectorAll("[aria-busy]")].every(b => b.id !== 'welcomeSend' || b.getAttribute("aria-busy") !== "true")`);
+  await waitFor(
+    `[...document.querySelectorAll("[aria-busy]")].every(b => b.id !== 'welcomeSend' || b.getAttribute("aria-busy") !== "true")`
+  );
   await sleep(3500);
 
   const after = await evalJs(`({
@@ -102,7 +104,11 @@ try {
     draft: __yanState().drafts.__new__?.text,
     value: document.querySelector("#welcomeInput").value
   })`);
-  check("old-root preflight starts no chat or model request in the new root", after.chats === 0 && after.requests === 0, JSON.stringify(after));
+  check(
+    "old-root preflight starts no chat or model request in the new root",
+    after.chats === 0 && after.requests === 0,
+    JSON.stringify(after)
+  );
   check("the new-root draft is untouched", after.draft === newDraft && after.value === newDraft, JSON.stringify(after));
   check("new-root disk has no leaked conversation", chatFiles(altRoot).length === 0, JSON.stringify(chatFiles(altRoot)));
   check("old-root draft remains recoverable on disk", configAt(HOME).drafts?.__new__?.text === oldDraft);

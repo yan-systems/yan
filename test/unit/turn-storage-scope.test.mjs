@@ -6,7 +6,8 @@ import { load } from "./harness.mjs";
 // themselves cannot distinguish a stale preflight after another storage root was adopted.
 for (const phase of ["work", "claim"])
   test(`reject a fresh turn if storage changes while awaiting ${phase}`, async () => {
-    const gate = Promise.withResolvers(), entered = Promise.withResolvers();
+    const gate = Promise.withResolvers(),
+      entered = Promise.withResolvers();
     let claims = 0;
     const f = load([
       "prepareTurn",
