@@ -1,4 +1,5 @@
 import email.message
+import http.client
 import io
 import time
 import unittest
@@ -237,7 +238,7 @@ class ApiRetryTests(unittest.TestCase):
                 patch.object(feed.sys, "stderr", new=io.StringIO()) as log:
             try:
                 outcome = feed.api("search/commits", q="author:Agent-Yan")
-            except urllib.error.URLError as error:
+            except (urllib.error.URLError, http.client.HTTPException) as error:
                 outcome = error
         return outcome, calls, sleep, log.getvalue()
 
@@ -335,6 +336,17 @@ class ApiRetryTests(unittest.TestCase):
         self.assertIsInstance(outcome, urllib.error.URLError)
         self.assertEqual(len(calls), 4)
         self.assertEqual([call.args[0] for call in sleep.call_args_list], [1, 2, 4])
+
+    def test_retries_a_truncated_body(self):
+        # A response cut off mid-read raises http.client.IncompleteRead, an
+        # HTTPException rather than OSError; retry it like the other network-layer failures.
+        outcome, calls, sleep, log = self.call_api(
+            http.client.IncompleteRead(b'{"total_count": '),
+            '{"total_count": 1, "items": []}')
+        self.assertEqual(outcome, {"total_count": 1, "items": []})
+        self.assertEqual(len(calls), 2)
+        self.assertEqual([call.args[0] for call in sleep.call_args_list], [1])
+        self.assertIn("IncompleteRead", log)
 
 
 if __name__ == "__main__":

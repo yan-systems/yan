@@ -1,6 +1,7 @@
 """Archive daily GitHub clone counts and render a public aggregate badge."""
 import argparse
 import datetime
+import http.client
 import json
 import os
 import pathlib
@@ -143,10 +144,11 @@ def fetch_json(repo, path, token, deadline=None):
                 raise
             print(f"{note}; retrying in {wait}s", file=sys.stderr)
             time.sleep(wait)
-        except (urllib.error.URLError, TimeoutError, ConnectionError) as error:
-            # Network-layer failures (timeouts, resets, DNS) carry no status code
-            # or limit headers: retry them like an upstream 5xx, still bounded by
-            # the fetch budget, and surface the last error once the attempts end.
+        except (urllib.error.URLError, TimeoutError, ConnectionError, http.client.HTTPException) as error:
+            # Network-layer failures (timeouts, resets, DNS, a body cut off
+            # mid-read) carry no status code or limit headers: retry them like
+            # an upstream 5xx, still bounded by the fetch budget, and surface
+            # the last error once the attempts end.
             note = f"request failed: {error}"
             wait = min(2 ** attempt, RETRY_WAIT_CAP) if attempt + 1 < ATTEMPTS else None
             if wait is not None and deadline is not None and time.time() + wait > deadline:
