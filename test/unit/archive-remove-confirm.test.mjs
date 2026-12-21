@@ -69,3 +69,23 @@ test("删除夹确认不假称空夹，换根后不执行旧删除", async () =>
   assert.equal(asked, true);
   assert.equal(requests, 0);
 });
+
+test("工作区删除在确认时换了工作根代次，不能发旧请求", async () => {
+  let calls = 0;
+  const f = load([
+    "workDeletePath",
+    "setup: (confirm, request) => { work.root = 'E:/fixture'; work.tabs = []; work.active = -1; workCloseViewer = () => {}; workRefresh = async () => {}; askConfirm = confirm; bridge = request; }",
+    "change: () => { work.rootRev++; }"
+  ]);
+  f.setup(
+    async () => {
+      f.change();
+      return true;
+    },
+    () => {
+      calls++;
+    }
+  );
+  await f.workDeletePath("E:/fixture/report.txt", false);
+  assert.equal(calls, 0);
+});
