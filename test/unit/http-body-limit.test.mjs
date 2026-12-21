@@ -28,7 +28,30 @@ async function serve(routes) {
 test("默认上限 16 MB：常规大小照常解析，超过即拒", async () => {
   const data = await readJson(Readable.from([Buffer.from(JSON.stringify({ text: "x".repeat(MB) }))]));
   assert.equal(data.text.length, MB);
-  await assert.rejects(readJson(Readable.from([Buffer.alloc(16 * MB + 1, 0x20)])), /请求内容过大/);
+  await assert.rejects(readJson(Readable.from([Buffer.alloc(16 * MB + 1, 0x20)])), error => {
+    assert.match(error.message, /请求内容过大/);
+    assert.equal(error.status, 413, "带个状态码，路由据此回 413");
+    return true;
+  });
+});
+
+test("对话请求超过 32 MB 上限：回 413 说清缘由，不掐断连接（页面才不会把它当网络故障）", async () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "yan-chat-body-limit-")),
+    createModel = createRequire(import.meta.url)("../../server/model/index.js"),
+    model = createModel({ home: () => home }),
+    { post, close } = await serve({ "POST /api/chat": model.routes["POST /api/chat"] });
+  try {
+    const body = JSON.stringify({
+      profile: { baseUrl: "http://relay.test/v1", model: "gpt-x" },
+      messages: [{ role: "user", content: "x".repeat(33 * MB) }]
+    });
+    const response = await post("/api/chat", body);
+    assert.equal(response.status, 413);
+    assert.match((await response.json()).error, /请求内容过大（上限 32 MB）/);
+  } finally {
+    await close();
+    fs.rmSync(home, { recursive: true, force: true });
+  }
 });
 
 test("正式桥接的存对话路由：十几 MB 的对话照常落盘", async () => {

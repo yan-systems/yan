@@ -19,6 +19,9 @@ function sendJson(res, status, data) {
 const LARGE_REQUEST_LIMIT = 32 * 1024 * 1024;
 // 请求体上限默认 16 MB：桥接就在本机，绝大多数接口带的是几句交代，整份读进内存再 JSON.parse 的那一下是同步的，
 // 上限越大越容易被一份离谱的请求体卡住事件循环。确需大载荷的路由（存对话、写文件）在注册时显式放宽。
+// 超限时不掐断连接：直接 req.destroy() 的话，页面那头还在发的 fetch 只会收到一句 Failed to fetch，
+// 真正的原因送不到页面上，还会被当成网络不稳重试五分钟（见 src/14-chat-engine/30-rounds.js 的 requestPatiently）。
+// 这里只丢下已攒的块、把余下的请求体照常读掉，由路由把那句 413 的错发出去
 function readJson(req, limit = 16 * 1024 * 1024) {
   return new Promise((resolve, reject) => {
     const chunks = [];
@@ -29,8 +32,8 @@ function readJson(req, limit = 16 * 1024 * 1024) {
       size += chunk.length;
       if (size > limit) {
         rejected = true;
-        reject(Error("请求内容过大"));
-        req.destroy();
+        chunks.length = 0;
+        reject(Object.assign(Error(`请求内容过大（上限 ${Math.round(limit / 1024 / 1024)} MB）`), { status: 413 }));
       } else chunks.push(chunk);
     });
     req.on("end", () => {
