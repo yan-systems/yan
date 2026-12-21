@@ -209,6 +209,39 @@ test("壳执行的引号串按内层脚本再扫：目录外写入仍算写，�
     assert.equal(screenCommand(command, root, opts), null, command);
 });
 
+test("内层壳的脚本是变量拼出来的时候严档拦下，字面量的数组与拼接照样扫", () => {
+  const root = "E:/Projects/Work Tree";
+  const opts = { platform: "win32" };
+  // 体检 01：数组表达式、数组变量、@h splat、变量插值——外层 PowerShell 先展开，静态只看到 $x 不能放行
+  for (const command of [
+    "Start-Process cmd -ArgumentList @('/c','echo hi > ..\\out\\t1.txt') -Wait",
+    "Start-Process -FilePath cmd.exe -ArgumentList @('/c','echo hi > ..\\out\\t2.txt') -Wait",
+    "Start-Process cmd -ArgumentList ('/c','echo hi > ..\\out\\t4.txt')",
+    "$a = '/c','echo hi > ..\\out\\t3.txt'; Start-Process cmd -ArgumentList $a -Wait",
+    "$a = @('/c','echo hi > ..\\out\\b.txt'); Start-Process cmd -ArgumentList $a -Wait",
+    "Start-Process cmd -ArgumentList (@('/c','echo hi > ..\\out\\d.txt')) -Wait",
+    "$h = @{FilePath='cmd'; ArgumentList=@('/c','echo hi > ..\\out\\g.txt')}; Start-Process @h",
+    '$x = "> ..\\out\\p1.txt"; cmd /c "echo hi $x"',
+    '$x = "> ..\\out\\p2.txt"; Start-Process cmd -ArgumentList "/c echo hi $x" -Wait',
+    '$x = "> ..\\out\\p3.txt"; powershell -c "echo hi $x"',
+    "$a = 'one','two'; Start-Process cmd -ArgumentList (@('/c','echo hi > ..\\out\\p5.txt'))"
+  ]) {
+    assert.match(screenCommand(command, root, opts) || "", /上溯|越出了工作目录|看不出/, command);
+    // 宽档与审档只看系统级写：同样的写法不因这一条被回绝
+    assert.equal(screenLoose(command, opts), null, command);
+    assert.equal(screenAutoReview(command, { ...opts, workdir: root }), null, command);
+  }
+  // 字面量的数组、字面量拼出来的照旧认字面值；写在目录之内的照旧放行
+  for (const command of [
+    "Start-Process cmd -ArgumentList @('/c','echo hi > .\\ok1.txt') -Wait",
+    "$a = '/c','echo hi > .\\ok2.txt'; Start-Process cmd -ArgumentList $a -Wait",
+    "Start-Process cmd -ArgumentList '/c','echo hi > .\\ok3.txt'",
+    '$x = "echo hi > .\\ok4.txt"; cmd /c "$x"',
+    '$x = "echo hi > .\\ok5.txt"; cmd /c $x'
+  ])
+    assert.equal(screenCommand(command, root, opts), null, command);
+});
+
 test("严档只按实际落点识别带盘符的相对写路径", () => {
   const root = "E:/Projects/Work Tree";
   const opts = { platform: "win32" };
