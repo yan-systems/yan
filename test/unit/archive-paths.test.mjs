@@ -147,14 +147,14 @@ test("置案取原件；正文链接沿用点击的同名回退，换对话不�
     return new Response(download ? "原件" : "预览替身");
   });
   const f = load([
-    "placeLocalFile",
+    "placeLocalFile: (source, key) => placeLocalFile(source, attachmentPlacement(key))",
     "switchTo: id => { currentId = id; }",
     `setup: placed => {
       bootstrap = { work: { platform: 'win32' } };
       view = 'chat'; currentId = 'source';
       bridge = async () => ({ entries: [{ path: '移到这儿/视频.mp4' }] });
       ingestFile = async file => ({ name: file.name, bytes: await file.text() });
-      placeAttachment = (key, file) => (placed.push({ key, ...file }), true);
+      placeAttachment = (target, file) => (placed.push({ key: target.key, ...file }), true);
       toast = () => {};
     }`
   ]);
@@ -174,11 +174,11 @@ test("置案取原件；正文链接沿用点击的同名回退，换对话不�
 test("置案直接读本机文件原件，不取视频预览副本", async t => {
   t.mock.method(globalThis, "fetch", async url => new Response(url.endsWith("&download=1") ? "原件" : "预览替身"));
   const f = load([
-    "placeLocalFile",
+    "placeLocalFile: (source, key) => placeLocalFile(source, attachmentPlacement(key))",
     `setup: placed => {
       currentId = 'different';
       ingestFile = async file => ({ name: file.name, bytes: await file.text() });
-      placeAttachment = (key, file) => (placed.push({ key, ...file }), true);
+      placeAttachment = (target, file) => (placed.push({ key: target.key, ...file }), true);
       toast = () => {};
     }`
   ]);

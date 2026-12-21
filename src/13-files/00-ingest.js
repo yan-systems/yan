@@ -13,15 +13,27 @@ async function handleFiles(event) {
   await addFiles(event.target.files);
   event.target.value = "";
 }
+// Store object identity also distinguishes A -> B -> A; a draft key alone cannot identify a root.
+function attachmentPlacement(key = draftKey()) {
+  return { key, scope: bootstrap.store };
+}
+function attachmentPlacementCurrent(target) {
+  return target.scope === bootstrap.store;
+}
+function requireAttachmentPlacement(target) {
+  if (!attachmentPlacementCurrent(target)) throw new DOMException("Attachment storage changed", "AbortError");
+}
 async function addFiles(fileList) {
   const files = Array.from(fileList || []);
   if (!files.length) return;
   if (view === "library") return addLibraryFiles(files);
   // 一件件读的工夫里人可能已换到别的对话：读好的仍归点选时那一段（见 placeAttachment）
-  const key = draftKey();
+  const target = attachmentPlacement(),
+    { key } = target;
   let count = pendingAttachments.length,
     added = 0;
   for (const file of files) {
+    if (!attachmentPlacementCurrent(target)) return;
     if (count >= 10) {
       toast(t("一次最多置入 10 件附件"));
       break;
@@ -31,20 +43,24 @@ async function addFiles(fileList) {
       continue;
     }
     try {
-      if (!placeAttachment(key, await ingestFile(file))) break;
+      if (!placeAttachment(target, await ingestFile(file, target))) break;
       count += 1;
       added += 1;
     } catch {
+      if (!attachmentPlacementCurrent(target)) return;
       toast(t`${file.name} 读取失败`);
     }
   }
+  if (!attachmentPlacementCurrent(target)) return;
   persistDraft();
   renderAttachments();
   // 换了对话，案上的变化才真的不在眼前；只是开了卷宗面板，回对话案上就在，不必说
   if (added && draftKey() !== key) toast(t`已置于原对话的案上：${added} 件`);
 }
 // 读好的一件放上案：案上（pendingAttachments）此刻若已换成别段的草稿，就记进原来那段的草稿里，回去时还在
-function placeAttachment(key, file) {
+function placeAttachment(target, file) {
+  if (!attachmentPlacementCurrent(target)) return false;
+  const { key } = target;
   // 两批同时读（选取、拖入、卷宗置入）时，开头看到的数量与容量都可能已旧；落进目标草稿的这一刻再核一次。
   const tail = draftKey() === key ? null : tailDraft(key);
   const attachments = draftKey() === key ? pendingAttachments : (tail ?? draftRecord(key)).attachments;
@@ -101,7 +117,8 @@ async function sendableImage(file) {
       : `${String(file.name || t("图片")).replace(/\.[^.]+$/, "")}.${blob.type === "image/png" ? "png" : "jpg"}`;
   return new File([blob], name, { type: blob.type, lastModified: file.lastModified });
 }
-async function ingestFile(original) {
+async function ingestFile(original, target) {
+  requireAttachmentPlacement(target);
   const file = original;
   let unreadable = "",
     modelImage = false,
@@ -139,8 +156,10 @@ async function ingestFile(original) {
     } catch (error) {
       extractionError = String(error.message || error).slice(0, 200);
     }
+  requireAttachmentPlacement(target);
   if (kind === "text") await putAttachment({ ...metadata, data: text, extractedText, extractionError }, file);
   else await putAttachment({ ...metadata, extractedText, extractionError }, file);
+  requireAttachmentPlacement(target);
   // 顺手记下文字量的估算：上下文计数与「是否整份塞进提示」都按它算，不再拿文件字节数粗估（压缩过的 docx 字节数与字数没什么关系）。
   // extractionError 也带上：发给模型时照实说「本机没抽出正文」的缘由（扫描件、解不开的图、库没载入），不然它只收到一份读不懂的原件
   const words = kind === "text" ? text : extractedText;

@@ -478,30 +478,39 @@ function canPlaceAttachment(size, attachments = pendingAttachments) {
 }
 // 磁盘上的卷宗置于案上：取回原件，按普通附件收进浏览器（图片、可提取的文档照常处理）
 async function placeFromArchive(path) {
-  const key = draftKey(),
+  const target = attachmentPlacement(),
+    { key } = target,
     sourceView = view,
     root = archiveDir();
   let entry = (archiveEntries || []).find(file => file.path === path);
   if (!entry) {
     await refreshArchive();
+    if (!attachmentPlacementCurrent(target)) return;
     entry = (archiveEntries || []).find(file => file.path === path);
   }
   if (!entry) return toast(t("卷宗里已没有这件"));
   if (!canPlaceAttachment(entry.size, draftKey() === key ? pendingAttachments : draftRecord(key).attachments)) return;
-  await placeLocalFile(joinFile(root, path), key, entry.name, sourceView);
+  await placeLocalFile(joinFile(root, path), target, entry.name, sourceView);
 }
 // 成品、工作文件、卷宗文件都走既有原件读取与附件接入。正文链接先按点击时的规矩找件，读的过程中换页也不换落点。
 /** @typedef {{ raw: string, name: string, anchor: RefAnchor }} DraggedRef */
 /** @param {string | DraggedRef} source */
-async function placeLocalFile(source, key = draftKey(), name = "", sourceView = view) {
+async function placeLocalFile(source, target = attachmentPlacement(), name = "", sourceView = view) {
+  const { key } = target;
+  if (!attachmentPlacementCurrent(target)) return;
   const targetAttachments = () => (draftKey() === key ? pendingAttachments : draftRecord(key).attachments);
   if (!canPlaceAttachment(0, targetAttachments())) return;
   try {
     const path = typeof source === "string" ? source : (await locateRef(source.raw, source.name, source.anchor))?.file;
+    if (!attachmentPlacementCurrent(target)) return;
     if (!path) return toast(t`找不到「${typeof source === "string" ? source : source.name}」`);
     name ||= path.split("/").pop();
     // 下载入口才给原件；预览可能换壳、只保留部分视频与音轨。
     const response = await fetch(localFileUrl(path, true), { signal: AbortSignal.timeout(60000) });
+    if (!attachmentPlacementCurrent(target)) {
+      void response.body?.cancel().catch(() => {});
+      return;
+    }
     if (!response.ok) throw Error(t("取回失败"));
     const length = Number(response.headers.get("content-length"));
     if (!canPlaceAttachment(length, targetAttachments())) {
@@ -509,15 +518,17 @@ async function placeLocalFile(source, key = draftKey(), name = "", sourceView = 
       return;
     }
     const blob = await response.blob();
+    if (!attachmentPlacementCurrent(target)) return;
     if (!canPlaceAttachment(blob.size, targetAttachments())) return;
     const file = new File([blob], name, { type: blob.type || "" });
-    if (!placeAttachment(key, await ingestFile(file))) return;
+    if (!placeAttachment(target, await ingestFile(file, target))) return;
     if (draftKey() !== key || view !== sourceView) return toast(t`已置于原对话的案上：${name}`);
     persistDraft();
     if (view === "library") closeLibrary();
     else renderAttachments();
     setTimeout(() => (currentConversation() ? $("#chatInput") : $("#welcomeInput")).focus(), 0);
   } catch (error) {
+    if (!attachmentPlacementCurrent(target)) return;
     toast(t`置入失败：${errorDetail(error, 80)}`);
   }
 }
