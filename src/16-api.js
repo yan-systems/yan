@@ -446,7 +446,11 @@ async function readSse(response, assistant, { onFrame = null, live = true } = {}
     dataLines = [],
     scheduled = false,
     ended = false,
-    finishReason = "";
+    finishReason = "",
+    finishDeadline = Infinity;
+  // finish_reason 已明确收尾，宽限几秒读随后来的 usage / DONE。按绝对时刻计，
+  // 代理的心跳或别的空事件不能不断延长等待（它可能永远不发 DONE 或关连接）。
+  const FINISH_GRACE_MS = 5000;
   // 落墨节奏：正文不按网络分块一坨坨出现，而是每帧按积压量的一定比例匀速写出（积压越多写得越快，最多滞后零点几秒）；新写出的字带短暂渐显，末尾跟一支笔尖光标
   // live: false 的是不进页面的答复（拟题、撮要、审查）：一次落下，不按帧写、不为它存盘
   const paced = live && !inkMotionOff();
@@ -602,10 +606,16 @@ async function readSse(response, assistant, { onFrame = null, live = true } = {}
   // 流静默太久（桥接那头 Node 自带五分钟的读超时）：五分钟一个字节都没有就当断了，按中断处理、可续写
   const readChunk = () =>
     new Promise((resolve, reject) => {
-      const timer = setTimeout(() => {
-        reader.cancel().catch(() => {});
-        reject(Error("接口静默超过五分钟，连接已中断"));
-      }, SSE_IDLE_MS);
+      const remaining = finishDeadline - performance.now();
+      const grace = remaining <= SSE_IDLE_MS;
+      const timer = setTimeout(
+        () => {
+          reader.cancel().catch(() => {});
+          if (grace) resolve({ done: true, value: undefined });
+          else reject(Error("接口静默超过五分钟，连接已中断"));
+        },
+        Math.max(0, Math.min(SSE_IDLE_MS, remaining))
+      );
       reader
         .read()
         .then(resolve, reject)
@@ -681,6 +691,7 @@ async function readSse(response, assistant, { onFrame = null, live = true } = {}
           const delta = json.choices?.[0]?.delta;
           if (json.choices?.[0]?.finish_reason) {
             finishReason = json.choices[0].finish_reason;
+            if (!ended) finishDeadline = performance.now() + FINISH_GRACE_MS;
             ended = true;
           }
           const text = normalizeContent(delta?.content),
@@ -721,6 +732,11 @@ async function readSse(response, assistant, { onFrame = null, live = true } = {}
         if (failure) throw Error(failure);
       }
       if (done) break;
+      // 即使连续不断有字节（read 从不阻塞），同样在宽限到时退出并收掉流。
+      if (performance.now() >= finishDeadline) {
+        reader.cancel().catch(() => {});
+        return;
+      }
     }
   }
   // 流结束后把积压的字写完再返回，收尾和下一轮工具调用都等在这后面；标签页不可见时直接补齐
