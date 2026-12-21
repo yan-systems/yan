@@ -315,6 +315,21 @@ function persistDraft() {
     if (!tailDraft(key)) renderOldTail();
     return;
   }
+  // 聚焦时别处的共享稿已经换进 store、但本页输入框保住的仍是原来的字。
+  // 此时继续编辑是两份独立的稿：把本页的变化留在自己的格，不能盖掉已经落盘的另一份。
+  const shared = draftRecord(),
+    localDraft = { text, attachments, quote: pendingQuote };
+  if (
+    mainDraftScope === bootstrap.store &&
+    mainDraftAt === key &&
+    mainDraftSynced !== draftSignature(shared.text, shared.attachments, shared.quote) &&
+    !sameDraftContent(shared, localDraft)
+  ) {
+    putTailDraft(key, localDraft);
+    markDraftSynced(input);
+    renderOldTail();
+    return;
+  }
   store.drafts ||= {};
   if (text || attachments.length || pendingQuote) store.drafts[key] = { text, attachments, quote: pendingQuote, updatedAt: now() };
   else delete store.drafts[key];

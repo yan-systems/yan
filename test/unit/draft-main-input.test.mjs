@@ -7,6 +7,7 @@ import { load } from "./harness.mjs";
 
 const names = [
   "persistDraft",
+  "tailDraft",
   "restoreDraft",
   "adoptConfig",
   "metaOf",
@@ -71,7 +72,7 @@ test("正打着字：不投影，没添一个字也就不拿空输入框去删�
   }
 });
 
-test("输入框还停着旧稿：不写回盖掉别页的新稿，本页真改了才轮到它", () => {
+test("聚焦的本页旧稿确实接着改：留在自己的续稿格，不覆盖别页已落盘的新稿", () => {
   const input = newInput();
   const f = load(names);
   const restore = f.setup(input);
@@ -84,10 +85,13 @@ test("输入框还停着旧稿：不写回盖掉别页的新稿，本页真改�
     assert.equal(input.value, "abc", "正打着字：眼前这一份不动");
     f.persistDraft();
     assert.equal(f.store.drafts.X?.text, "abc 又添了一句", "旧输入框不该把别页的新稿盖回去");
-    // 本页接着改：这时输入框里的字就是本页的意思了，该写入
+    // 本页接着改：这时输入框里的字就是另一份独立的稿，也要保住
     input.value = "abc 改由本页来";
     f.persistDraft();
-    assert.equal(f.store.drafts.X?.text, "abc 改由本页来");
+    assert.equal(f.store.drafts.X?.text, "abc 又添了一句");
+    assert.equal(f.tailDraft("X").text, "abc 改由本页来");
+    f.restoreDraft();
+    assert.equal(input.value, "abc 改由本页来");
   } finally {
     restore();
   }
@@ -133,11 +137,14 @@ test("跨页更新文件和引文时，聚焦只保护文字，不把已移除�
     assert.equal(f.snapshot().quote.url, quote.url);
     input.value = "本页继续写";
     f.persistDraft();
-    assert.deepEqual(f.store.drafts.X.attachments, [next]);
-    assert.equal(f.store.drafts.X.quote.url, quote.url);
+    assert.deepEqual(f.tailDraft("X").attachments, [next]);
+    assert.equal(f.tailDraft("X").quote.url, quote.url);
     otherPageWrites(f, "别页删掉附件与引文");
-    assert.deepEqual(f.snapshot().attachments, []);
-    assert.equal(f.snapshot().quote, null);
+    assert.deepEqual(f.store.drafts.X.attachments, []);
+    assert.equal(f.store.drafts.X.quote, null);
+    // 两份稿已分开：共享稿的之后改动不能删掉本页冲突副本的附件和引文。
+    assert.deepEqual(f.snapshot().attachments, [next]);
+    assert.equal(f.snapshot().quote.url, quote.url);
   } finally {
     restore();
   }
