@@ -8,6 +8,10 @@ import { load } from "./harness.mjs";
 function setup(pushMark) {
   const f = load([
     "bindWorkdir",
+    "add: c => store.conversations.push(c)",
+    "remove: c => { store.conversations = store.conversations.filter(x => x !== c); }",
+    "root: root => { bootstrap.store = { root }; }",
+    "prepare: handler => { bridge = handler; }",
     `setup: (push) => {
       markDirty = id => push(id);
       saveStore = () => {};
@@ -31,9 +35,37 @@ test("绑定与解开目录都标脏，不只 saveStore", async () => {
   const dirty = [];
   const f = setup(id => dirty.push(id));
   const c = { id: "c1", workdir: "E:\\旧", messages: [], commandPolicy: "ask" };
+  f.add(c);
   await f.bindWorkdir(c, "E:\\项目\\新");
   assert.deepEqual(dirty, ["c1"], "绑定要标脏");
   dirty.length = 0;
   await f.bindWorkdir(c, "");
   assert.deepEqual(dirty, ["c1"], "解开也要标脏");
+});
+
+test("a directory receipt cannot attach a removed conversation or a conversation from an earlier storage root", async () => {
+  for (const removed of [true, false]) {
+    const dirty = [],
+      f = setup(id => dirty.push(id));
+    const c = { id: "old", workdir: "/old", messages: [], commandPolicy: "ask" };
+    f.add(c);
+    f.root("first");
+    let release;
+    f.prepare(
+      () =>
+        new Promise(resolve => {
+          release = resolve;
+        })
+    );
+    const binding = f.bindWorkdir(c, "/newer");
+    if (removed) f.remove(c);
+    else {
+      f.root("second");
+      f.root("first");
+    }
+    release({ workdir: "/newer" });
+    await binding;
+    assert.equal(c.workdir, "/old");
+    assert.deepEqual(dirty, []);
+  }
 });
