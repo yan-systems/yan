@@ -237,7 +237,10 @@ async function archiveDocumentText(doc, head = false) {
     headers: head && isText ? { Range: `bytes=0-${ARCHIVE_HEAD_BYTES - 1}` } : {},
     signal: AbortSignal.timeout(60000)
   });
-  if (!response.ok) throw Error(t("取回失败"));
+  // 0 字节的文本文件没有可取的开头：限量请求回 416 与 bytes */0（见 server/http.js 的 sendFile），照空文本来，
+  // 与预览器的 urlReader 同一口径；不报「取回失败」，下面落到「该文档无可读取的文本」
+  const empty = head && isText && response.status === 416 && response.headers.get("content-range") === "bytes */0";
+  if (!response.ok && !empty) throw Error(t("取回失败"));
   const blob = await response.blob(),
     keep = value => {
       if (key) {
@@ -246,6 +249,7 @@ async function archiveDocumentText(doc, head = false) {
       }
       return value;
     };
+  if (empty) return keep({ text: "", head: "" });
   if (isText) {
     const bytes = new Uint8Array(await blob.arrayBuffer()),
       // Content-Range 报的整份有多大；没这道头（服务器不认 Range）就是取全了
