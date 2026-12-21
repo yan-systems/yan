@@ -108,11 +108,35 @@ function replayBody(chunks, reader) {
     }
   });
 }
+// 中转有时把报错包在 HTTP 200 里。既不能见 Anthropic 就当过载，也不能见 OpenAI 就当参数错；
+// 只按两种协议公开的机器码恢复状态（具体 code 优先于大类 type），未知错误终止，不猜文案。
+const WRAPPED_ERROR_STATUS = new Map([
+  ["invalid_request_error", 400],
+  ["authentication_error", 401],
+  ["invalid_api_key", 401],
+  ["insufficient_quota", 402],
+  ["credit_balance_exhausted", 402],
+  ["billing_error", 402],
+  ["permission_error", 403],
+  ["not_found_error", 404],
+  ["model_not_found", 404],
+  ["request_too_large", 413],
+  ["rate_limit_error", 429],
+  ["rate_limit_exceeded", 429],
+  ["api_error", 500],
+  ["server_error", 500],
+  ["overloaded_error", 503],
+  ["timeout_error", 504]
+]);
+/** @param {any} error */
+function wrappedErrorStatus(error) {
+  return WRAPPED_ERROR_STATUS.get(error?.code) ?? WRAPPED_ERROR_STATUS.get(error?.type) ?? 400;
+}
+
 // 上游回了 200，交给页面的只有事件流：页面只有一种读法，各家、各中转的样子到此为止。
 // 判定途中就断了：页面这头还没写头，补不了「连接中断」那条事件，按连不上算、可重试（502）。
 // 整份回来的：OpenAI 兼容那路摆成一块事件流；要重译的两路译不了，说清不是事件流，带上原文前 200 字（415，等一等也不会好，不重试）。
-// 整份的报错：要重译的两路多是过载一类（Anthropic 的 Overloaded），回 503 由页面等一等再试；
-// OpenAI 兼容那路多是中转说余额不足之类，当场交回，不让页面把 RETRY_DELAYS 排满干等五分钟
+// 整份的报错优先于答复（中转有时附带空 choices）；按机器码恢复状态，使真正临时故障才重试。
 /** @param {Response} response @param {{ stream?: Function }} provider @returns {Promise<ReadableStream<Uint8Array>>} */
 async function eventBody(response, provider) {
   /** @param {any} error */
@@ -139,9 +163,15 @@ async function eventBody(response, provider) {
   try {
     json = JSON.parse(raw);
   } catch {}
-  if (json?.choices && !provider.stream) return new Response(wholeReplyEvents(json)).body;
-  if (json && ((json.error && !json.choices) || json.type === "error"))
-    throw Object.assign(Error(await upstreamError(response, raw)), { status: provider.stream ? 503 : 400 });
+  if (json && (json.error || json.type === "error"))
+    throw Object.assign(Error(await upstreamError(response, raw)), {
+      status: wrappedErrorStatus(json.error),
+      retryAfter: response.headers.get("retry-after") || ""
+    });
+  // 整份回复须能取到真正的首选 message；空 choices 或没有消息的数组不是可翻译的答复。
+  const message = Array.isArray(json?.choices) && json.choices[0]?.message;
+  if (message && typeof message === "object" && !Array.isArray(message) && !provider.stream)
+    return new Response(wholeReplyEvents(json)).body;
   throw Object.assign(
     Error(
       json

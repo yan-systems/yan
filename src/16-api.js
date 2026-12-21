@@ -676,10 +676,11 @@ async function readSse(response, assistant, { onFrame = null, live = true } = {}
         let failure = "";
         {
           // 流里夹着的报错（限流、上游掐线、桥接补的「连接中断」）：不能当没看见让半截话冒充写完了——按中断处理，已写的留着、可续写
-          if (json.error && !json.choices)
-            failure = (typeof json.error === "string" ? json.error : json.error?.message) || "接口在作答途中返回了错误";
+          if (json.error) failure = (typeof json.error === "string" ? json.error : json.error?.message) || "接口在作答途中返回了错误";
+          // 同一块的 error 优先于伪造的 stop；仍收下已有正文和用量，随后报错。
+          // 更早的正常结束块之后迟来的报错由 pump 的既有规则处理。
           const delta = json.choices?.[0]?.delta;
-          if (json.choices?.[0]?.finish_reason) {
+          if (!failure && json.choices?.[0]?.finish_reason) {
             finishReason = json.choices[0].finish_reason;
             ended = true;
           }
