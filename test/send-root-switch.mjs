@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 
 import { connect, check, sleep, PAGE, TMP, HOME, WORK } from "./lib.mjs";
 
 const { send, evalJs, waitFor, close } = await connect();
+let originalRoot;
 const oldDraft = "PLAIN old root isolation test",
   newDraft = "New root's unsent draft";
 const seed = {
@@ -46,6 +47,7 @@ try {
   await send("Page.navigate", { url: PAGE });
   await waitFor(`!!document.querySelector("#welcomeInput") && typeof document.querySelector("#openLibrary")?.onclick === "function"`);
 
+  originalRoot = await evalJs(`localStorage.getItem("yan-store-root")`);
   await evalJs(`(() => {
     const input = document.querySelector("#welcomeInput");
     input.value = ${JSON.stringify(oldDraft)};
@@ -114,5 +116,26 @@ try {
   check("old-root draft remains recoverable on disk", configAt(HOME).drafts?.__new__?.text === oldDraft);
 } finally {
   await evalJs(`if(window.__preflight){window.__preflight.release();window.fetch=window.__preflight.original} true`).catch(() => {});
-  close();
+  try {
+    // The shard reuses one bridge/browser. Restore the actual bridge root, not just localStorage.
+    if (originalRoot && (await evalJs(`localStorage.getItem("yan-store-root")`)) !== originalRoot) {
+      await evalJs(`(() => {
+        if (!document.querySelector("#settingStore")) {
+          document.querySelector("#openSettings").click();
+          document.querySelector('[data-tab="general"]').click();
+        }
+        const i = document.querySelector("#settingStore");
+        i.value = ${JSON.stringify(TMP)};
+        i.dispatchEvent(new Event("change"));
+        return true;
+      })()`);
+      await waitFor(
+        `localStorage.getItem("yan-store-root") === ${JSON.stringify(originalRoot)} && __yanState().settings.name === "OLD root"`,
+        15000
+      );
+      check("the shard's original storage root is restored", true);
+    }
+  } finally {
+    close();
+  }
 }
