@@ -261,13 +261,30 @@ function sendSupplementNow() {
 // 补言到了不是立刻停——像人插话也等对方一句说完，且不设时限：正在思考就等思考写完（正文起笔），想多久都等；
 // 正在拟工具调用就不停，等结果交回时递；正在写正文就等到句尾或段落尾、且不在代码围栏里（围栏等它闭合）。
 // 每 120ms 看一眼；流自己先到头了就不停（回合边界或收尾处理）
-// 句尾标点：换行、中文句末、省略号；英文句号另判——小数点与编号（3.14、1.）不算
+// 句尾标点：换行、中文句末、省略号；英文句号另判——小数点与编号（3.14、1.）、
+// 路径与网址、缩写（e.g. / i.e. / etc. / 单字母）里的点不算
 const SENTENCE_END_MARKS = "\n。！？!?…";
 // 句末标点后可紧跟的收尾引号、括号："Hi."、(done.)、好。”
 const SENTENCE_CLOSERS = `"'”’」』）)］]｝}】》〉`;
+// 句号前这个词是缩写时不作句尾（表里的词按小写留）；点分的缩写（e.g、i.e、U.S）另按形状认
+const ABBREVIATIONS = new Set(["etc", "vs", "mr", "mrs", "ms", "dr", "prof", "st", "jr", "sr"]);
 function isSentenceEndMark(text, at) {
   const ch = text[at];
-  return SENTENCE_END_MARKS.includes(ch) || (ch === "." && !/\d/.test(text[at - 1] || ""));
+  if (SENTENCE_END_MARKS.includes(ch)) return true;
+  if (ch !== ".") return false;
+  const prev = text[at - 1] || "",
+    next = text[at + 1] || "";
+  if (/\d/.test(prev)) return false; // 小数点、编号
+  if (next && !/\s/.test(next) && !SENTENCE_CLOSERS.includes(next)) return false; // 文件名、域名里的点
+  if (/[./\\:]/.test(prev)) return false; // 省略号、路径、URL 里的点
+  let from = at;
+  while (from > 0 && /[\w.]/.test(text[from - 1])) from--;
+  const word = text.slice(from, at).toLowerCase();
+  if (!word) return true;
+  if (ABBREVIATIONS.has(word)) return false;
+  if (/^(?:\p{L}\.)+\p{L}$/u.test(word)) return false; // e.g、i.e、U.S 这类点分缩写
+  if (word.length === 1 && /\p{L}/u.test(word)) return false; // 单字母缩写（名字首字母）
+  return true;
 }
 // 这段写到此刻是否正好停在句尾（末尾可带空白与收尾引号、括号）
 function atSentenceEnd(text) {

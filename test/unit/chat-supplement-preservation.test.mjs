@@ -98,6 +98,15 @@ test("落点认英文句号、省略号与收尾引号括号，不把小数点�
   assert.equal(trimToBoundary("价格 3."), "价格 3.");
 });
 
+test("路径、网址与缩写里的点不算句尾，退回不截在半个文件名上", () => {
+  const { trimToBoundary } = load(["trimToBoundary"]);
+  assert.equal(trimToBoundary("第一句已经说完。然后它接着提到 docs/development.md 里的说明"), "第一句已经说完。");
+  assert.equal(trimToBoundary("Finished. See https://example.com/path for details"), "Finished.");
+  assert.equal(trimToBoundary("Finished. The next bit says e.g. something else"), "Finished.");
+  assert.equal(trimToBoundary("Sentence one is done. Then it goes on to describe src/app.js and its config"), "Sentence one is done.");
+  assert.equal(trimToBoundary("See src/app.js for details."), "See src/app.js for details.");
+});
+
 test("补言等待的句尾认英文句号与收尾引号，不认小数点", () => {
   const f = load([
     "watchSteer",
@@ -125,6 +134,8 @@ test("补言等待的句尾认英文句号与收尾引号，不认小数点", ()
     assert.equal(stops("3.14"), false, "小数点不是句尾");
     assert.equal(stops("1."), false, "编号 1. 不是句尾");
     assert.equal(stops("Hello. tail"), false, "句号后还有未说完的字不停");
+    assert.equal(stops("Finished. The next bit says e.g."), false, "e.g. 这类缩写不是句尾");
+    assert.equal(stops("Then it read docs/development.md."), true, "带路径的一整句以句号收尾照停");
   } finally {
     delete globalThis.__yanSteerTicks;
   }
