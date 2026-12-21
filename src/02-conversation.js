@@ -188,6 +188,8 @@ function dropTailDrafts(key) {
 // 把它收成无页签旧续稿 tail:<键>，走同一道「取回旧续稿」入口，不静默删掉用户打的字。
 // 同一键有几格死页签续稿时取最新的一格（其余原样留着，不丢字）；该键已有旧续稿格时不盖。
 // 列不出活页签（没有 Web Locks，或查询失败）时整件事不做：分不清哪格是死页签，宁可原样留着。
+// 只收编本浏览器页签（名号带着本浏览器的 BROWSER_ID）留下的格：Web Locks 只在自家浏览器里看得见，
+// 别家浏览器的活页签在这儿查不到、不能当死页签；不带浏览器号的旧名号分不清出自哪家，同样原样留着。
 async function adoptOrphanTails() {
   const locks = typeof navigator === "undefined" ? null : navigator.locks;
   if (typeof locks?.query !== "function" || !store.drafts) return 0;
@@ -202,6 +204,7 @@ async function adoptOrphanTails() {
     const name = String(lock?.name || "");
     if (name.startsWith(TAB_LOCK_PREFIX)) live.add(name.slice(TAB_LOCK_PREFIX.length));
   }
+  const ownTab = tab => !!BROWSER_ID && tab.startsWith(`${BROWSER_ID}~`);
   const newest = new Map();
   let pruned = 0;
   for (const [at, value] of Object.entries(store.drafts)) {
@@ -211,7 +214,7 @@ async function adoptOrphanTails() {
     if (cut < 0) continue;
     const tab = rest.slice(0, cut),
       key = rest.slice(cut + 1);
-    if (!key || key.includes(":") || live.has(tab)) continue;
+    if (!key || key.includes(":") || live.has(tab) || !ownTab(tab)) continue;
     const draft = normalizeDraft(value);
     if (!draft.text && !draft.attachments.length && !draft.quote) {
       delete store.drafts[at];
