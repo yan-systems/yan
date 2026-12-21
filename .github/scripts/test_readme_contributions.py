@@ -295,18 +295,37 @@ class ApiRetryTests(unittest.TestCase):
             self.assertEqual(len(calls), 2)
             sleep.assert_called_once_with(feed.SECONDARY_WAIT)
 
-    def test_waits_out_a_bare_403_whatever_its_message(self):
-        # Any 403/429 without retry-after or a spent budget is a secondary
-        # refusal: abuse detection's wording does not always contain "rate
-        # limit", and GitHub asks clients to wait at least a minute.
+    def test_waits_out_explicit_abuse_detection_or_documented_rate_limit(self):
+        # Abuse detection does not always say "rate limit". The GitHub
+        # documentation link is also an explicit rate-limit indication.
         for body in ('{"message": "You have triggered an abuse detection mechanism. '
                      'Please wait a few minutes before you try again."}',
-                     '{"message": "Forbidden"}'):
+                     '{"message": "Forbidden", "documentation_url": "https://docs.github.com/rest/using-the-rest-api/rate-limits-for-the-rest-api#about-secondary-rate-limits"}'):
             outcome, calls, sleep, log = self.call_api(
                 http_error(403, body), '{"total_count": 1, "items": []}')
             self.assertEqual(outcome, {"total_count": 1, "items": []})
             self.assertEqual(len(calls), 2)
             sleep.assert_called_once_with(feed.SECONDARY_WAIT)
+
+    def test_permission_403_does_not_retry(self):
+        for body in ('{"message": "Forbidden"}',
+                     '{"message": "Resource not accessible by integration"}',
+                     '{"message": "Resource not accessible by personal access token"}',
+                     ''):
+            outcome, calls, sleep, log = self.call_api(
+                http_error(403, body, {"x-ratelimit-remaining": "4999"}))
+            self.assertIsInstance(outcome, urllib.error.HTTPError)
+            self.assertEqual(len(calls), 1)
+            sleep.assert_not_called()
+            self.assertIn("HTTP 403", log)
+
+    def test_explicit_retry_after_is_sufficient_without_message(self):
+        outcome, calls, sleep, _ = self.call_api(
+            http_error(403, '{"message": "Forbidden"}', {"retry-after": "3"}),
+            '{"total_count": 1, "items": []}')
+        self.assertEqual(outcome, {"total_count": 1, "items": []})
+        self.assertEqual(len(calls), 2)
+        sleep.assert_called_once_with(3)
 
     def test_retries_upstream_errors_with_backoff(self):
         outcome, calls, sleep, log = self.call_api(
