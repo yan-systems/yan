@@ -224,7 +224,14 @@ test("内层壳的脚本是变量拼出来的时候严档拦下，字面量的�
     '$x = "> ..\\out\\p1.txt"; cmd /c "echo hi $x"',
     '$x = "> ..\\out\\p2.txt"; Start-Process cmd -ArgumentList "/c echo hi $x" -Wait',
     '$x = "> ..\\out\\p3.txt"; powershell -c "echo hi $x"',
-    "$a = 'one','two'; Start-Process cmd -ArgumentList (@('/c','echo hi > ..\\out\\p5.txt'))"
+    "$a = 'one','two'; Start-Process cmd -ArgumentList (@('/c','echo hi > ..\\out\\p5.txt'))",
+    // 复审：先赋字面量、后覆写成动态值——旧字面量作废，不能仍按它扫完放行
+    '$x = "echo ok"; $x = "echo $evil"; cmd /c "$x"',
+    '$x = "echo ok"; $x = $env:EVIL; cmd /c "$x"',
+    '$x = "echo ok"; $x += " $env:EVIL"; cmd /c $x',
+    '$x = "echo ok"; $x = "echo " + $env:EVIL; cmd /c "$x"',
+    "$a = '/c','echo ok > .\\ok.txt'; $a = '/c',\"echo hi $x\"; Start-Process cmd -ArgumentList $a",
+    "$a = '/c','echo ok > .\\ok.txt'; $a = $env:ARR; Start-Process cmd -ArgumentList $a"
   ]) {
     assert.match(screenCommand(command, root, opts) || "", /上溯|越出了工作目录|看不出/, command);
     // 宽档与审档只看系统级写：同样的写法不因这一条被回绝
@@ -237,7 +244,13 @@ test("内层壳的脚本是变量拼出来的时候严档拦下，字面量的�
     "$a = '/c','echo hi > .\\ok2.txt'; Start-Process cmd -ArgumentList $a -Wait",
     "Start-Process cmd -ArgumentList '/c','echo hi > .\\ok3.txt'",
     '$x = "echo hi > .\\ok4.txt"; cmd /c "$x"',
-    '$x = "echo hi > .\\ok5.txt"; cmd /c $x'
+    '$x = "echo hi > .\\ok5.txt"; cmd /c $x',
+    // 以最后一次赋值为准：前面是动态值、最后一次是静态字面量，照字面量扫
+    '$x = "echo $evil"; $x = "echo hi > .\\ok6.txt"; cmd /c "$x"',
+    "$a = $env:ARR; $a = '/c','echo hi > .\\ok7.txt'; Start-Process cmd -ArgumentList $a",
+    // splat 只在引号之外找；非壳目标的普通启动不归这一条管
+    'Start-Process notepad -ArgumentList "cc @alice"',
+    'Start-Process cmd -ArgumentList "/c echo @alice"'
   ])
     assert.equal(screenCommand(command, root, opts), null, command);
 });

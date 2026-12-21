@@ -2880,51 +2880,63 @@ function psArrayItems(raw) {
   }
   return items;
 }
-// 这一层里赋过字符串字面量的变量：$c = "…" / $c = '…'。双引号里有插值或转义的不知道值，不算。
-function literalVars(scanned) {
+// 静态数组字面量：整段外面可包 @( … ) / ( … )，或逗号分隔的若干字面项；含表达式、管道、& 的都不算。
+function psStaticArray(raw) {
+  const inner = psArrayInner(raw);
+  let comma = false;
+  for (let i = 0; i < inner.length; ) {
+    const ch = inner[i];
+    if (ch === "'" || ch === '"') {
+      i = psQuotedEnd(inner, i);
+      continue;
+    }
+    if (ch === ",") comma = true;
+    else if (/[+|&]/.test(ch)) return null;
+    i++;
+  }
+  if (!comma && inner === raw) return null;
+  const items = psArrayItems(raw);
+  return items.length ? items : null;
+}
+// 这一层里每个变量最近一次赋值：静态字符串、静态数组，或值静态看不出（value: null）。
+// 只认语句里最后那一次赋值：先赋字面量、后覆写成动态值（插值、$env:…、表达式、+= 之类）之后，旧字面量即作废。
+function assignedVars(scanned) {
   const vars = new Map();
-  for (const match of scanned.text.matchAll(/\$(?:\{([\w:]+)\}|([\w:]+))[^\S\r\n]*=[^\S\r\n]*/g)) {
+  for (const match of scanned.text.matchAll(/\$(?:\{([\w:]+)\}|([\w:]+))[^\S\r\n]*([+\-*/%?]*=)[^\S\r\n]*/g)) {
     const at = match.index;
     if (scanned.syntax[at] !== "$" || scanned.unquoted[at] !== "$") continue;
-    const qAt = at + match[0].length,
-      quote = scanned.text[qAt],
-      close = quote === '"' || quote === "'" ? scanned.quotes.get(qAt) : undefined;
-    if (close === undefined) continue;
-    const raw = scanned.text.slice(qAt + 1, close);
-    if (quote === '"' && /[$`]/.test(raw)) continue;
     const key = (match[1] || match[2]).toLowerCase(),
       list = vars.get(key) || [];
-    list.push({ at, value: raw });
+    const entry = { at, value: null };
+    list.push(entry);
     vars.set(key, list);
-  }
-  return vars;
-}
-// 这一层里赋过字面量数组的变量：$a = '/c','echo …' 或 $a = @('/c','echo …')。
-// 数组里含会被 PowerShell 展开的 $（双引号串或裸词）、或不是数组（单件字符串归 literalVars）的不算。
-function arrayLiteralVars(scanned) {
-  const vars = new Map();
-  for (const match of scanned.text.matchAll(/\$(?:\{([\w:]+)\}|([\w:]+))[^\S\r\n]*=[^\S\r\n]*/g)) {
-    const at = match.index;
-    if (scanned.syntax[at] !== "$" || scanned.unquoted[at] !== "$") continue;
-    let end = at + match[0].length;
+    if (match[3] !== "=") continue;
+    const rhsAt = at + match[0].length;
+    let end = rhsAt;
     while (end < scanned.text.length) {
       if (scanned.quotes.has(end)) {
         end = scanned.quotes.get(end) + 1;
         continue;
       }
-      if (/[;\r\n]/.test(scanned.text[end])) break;
+      if (/[;\r\n}]/.test(scanned.text[end])) break;
       end++;
     }
-    const raw = scanned.text.slice(at + match[0].length, end).trim();
+    const raw = scanned.text.slice(rhsAt, end).trim();
     if (!raw || psExpands(raw)) continue;
-    const wrapped = psArrayInner(raw) !== raw;
-    if (!wrapped && !/,/.test(raw)) continue;
-    const items = psArrayItems(raw);
-    if (!items.length) continue;
-    const key = (match[1] || match[2]).toLowerCase(),
-      list = vars.get(key) || [];
-    list.push({ at, value: items });
-    vars.set(key, list);
+    let qAt = rhsAt;
+    while (qAt < end && /\s/.test(scanned.text[qAt])) qAt++;
+    const quote = scanned.text[qAt];
+    if (quote === "'" || quote === '"') {
+      const close = scanned.quotes.get(qAt);
+      // 引号串须是整段右值才是字符串字面量；包着逗号的（'/c','echo …'）落到下面按数组拆
+      if (close !== undefined && scanned.text.slice(qAt, close + 1) === raw) {
+        if (quote === '"' && /`/.test(raw)) continue;
+        entry.value = raw.slice(1, -1);
+        continue;
+      }
+    }
+    const items = psStaticArray(raw);
+    if (items) entry.value = items;
   }
   return vars;
 }
@@ -2982,8 +2994,7 @@ const PS_COMMAND_ARG = /^[-/](?:command|comman|comma|comm|com|co|c)$/i;
 function innerShellScripts(scanned, calls) {
   const scripts = [],
     seen = new Set(),
-    varCache = new WeakMap(),
-    arrayCache = new WeakMap();
+    varCache = new WeakMap();
   const add = (script, shell) => {
     const text = String(script || "").trim();
     if (!text) return;
@@ -3004,23 +3015,22 @@ function innerShellScripts(scanned, calls) {
       shell
     });
   };
-  const literalOf = (scan, value, at) => {
+  const assignedOf = (scan, value, at) => {
     const match = /^\$(?:\{([\w:]+)\}|([\w:]+))$/.exec(String(value || "").trim());
     if (!match) return null;
     let vars = varCache.get(scan);
-    if (!vars) varCache.set(scan, (vars = literalVars(scan)));
+    if (!vars) varCache.set(scan, (vars = assignedVars(scan)));
     let found = null;
     for (const item of vars.get((match[1] || match[2]).toLowerCase()) || []) if (item.at < at) found = item;
-    return found ? found.value : null;
+    return found;
+  };
+  const literalOf = (scan, value, at) => {
+    const found = assignedOf(scan, value, at);
+    return found && typeof found.value === "string" ? found.value : null;
   };
   const literalArrayOf = (scan, value, at) => {
-    const match = /^\$(?:\{([\w:]+)\}|([\w:]+))$/.exec(String(value || "").trim());
-    if (!match) return null;
-    let vars = arrayCache.get(scan);
-    if (!vars) arrayCache.set(scan, (vars = arrayLiteralVars(scan)));
-    let found = null;
-    for (const item of vars.get((match[1] || match[2]).toLowerCase()) || []) if (item.at < at) found = item;
-    return found ? found.value : null;
+    const found = assignedOf(scan, value, at);
+    return found && Array.isArray(found.value) ? found.value : null;
   };
   for (const call of calls) {
     if (!/^(?:cmd|powershell|pwsh|start-process|saps|start)$/i.test(call.name || "")) continue;
@@ -3065,20 +3075,21 @@ function innerShellScripts(scanned, calls) {
     }
     if (/^(?:start-process|saps)$/i.test(name) || (/^start$/i.test(name) && call.shell === "powershell")) {
       const body = scan.text.slice(call.nameStart, call.argEnd ?? scan.text.length);
-      // Start-Process @h：参数在哈希表里，被启动的是谁、后面有没有交给壳执行的串都看不出
-      if (/\s@[\w:{]/.test(body)) {
-        dynamic("start-process", body);
-        continue;
-      }
+      // Start-Process @h：参数在哈希表里，被启动的是谁、后面有没有交给壳执行的串都看不出。
+      // 只在引号之外找 splat（引号里的 @ 只是文字）；目标已知且不是壳的普通启动（notepad 之类）不归这一条管
+      const splat = /\s@[\w:{]/.test(scan.unquoted.slice(call.nameStart, call.argEnd ?? scan.unquoted.length));
       const launched = startProcessTarget(call);
-      if (!launched) continue;
-      const target = launched
+      const target = (launched || "")
         .split(/[\\/]/)
         .pop()
         .replace(/\.exe$/i, "")
         .toLowerCase();
-      if (target !== "cmd" && target !== "powershell" && target !== "pwsh") continue;
-      const shell = target === "cmd" ? "cmd" : "powershell";
+      const shell = target === "cmd" ? "cmd" : target === "powershell" || target === "pwsh" ? "powershell" : null;
+      if (splat && (!launched || target.startsWith("@") || shell)) {
+        dynamic("start-process", body);
+        continue;
+      }
+      if (!shell) continue;
       let raw = startProcessArgumentRaw(scan, call);
       // -ArgumentList @( … ) / ( … )：PowerShell 把括号组切成另一段执行范围，参数里只剩 @ 或空，到源码里取整组
       if (!raw || /^@?\(?$/.test(raw.trim())) {
