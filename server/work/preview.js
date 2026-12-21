@@ -53,7 +53,15 @@ async function htmlMime(handle) {
   return /<meta[\t\n\f\r ][^>]*\bcharset\s*=/i.test(head) ? "text/html" : "text/html; charset=utf-8";
 }
 const isHtml = file => /\.html?$/i.test(file);
-const isShare = file => /^[\\/]{2}/.test(file);
+// 「共享的根本身」（\\主机\共享）不能当预览的根：那是整张共享盘；共享下的子目录照常可以（工作根本来就认 UNC）。
+// 判的是这一级本身：path.win32 把 \\主机\共享\子目录 的 root 认作 \\主机\共享\，与路径本身不同；盘符根、
+// POSIX 根另由调用处 realRoot === path.parse(realRoot).root 挡。
+const isShareRoot = file => {
+  const text = String(file || "");
+  if (!/^[\\/]{2}/.test(text)) return false;
+  const root = path.win32.parse(text).root;
+  return !!root && root.replace(/[\\/]+$/, "").toLowerCase() === text.replace(/[\\/]+$/, "").toLowerCase();
+};
 // 不暴露点目录、数据流、Windows 别名或设备。解码只做一次，解出的分隔符不能当作文件名。
 const visiblePart = name =>
   name &&
@@ -225,10 +233,10 @@ module.exports = function createWorkPreview({ resolveWorkdir, storeRoot, bridgeP
     async (body, _req, res) => {
       const root = resolveWorkdir(body.workdir),
         file = resolveFile(body.path);
-      if (isShare(root) || !pathIsInside(root, file) || !isHtml(file)) throw Error("须是本机目录内的一件网页");
+      if (isShareRoot(root) || !pathIsInside(root, file) || !isHtml(file)) throw Error("须是本机目录内的一件网页");
       // 根是人选的那一层（工作区、卷宗，或文件所在目录），允许它自身是链接；登记后以实际目录为根，不能随原来的链接改指向。
       const realRoot = await fs.realpath(root);
-      if (isShare(realRoot) || realRoot === path.parse(realRoot).root) throw Error("不可预览此目录中的网页");
+      if (isShareRoot(realRoot) || realRoot === path.parse(realRoot).root) throw Error("不可预览此目录中的网页");
       const parts = relPath(root, file).split("/"),
         draft = body.draft;
       if (draft != null && (typeof draft !== "string" || Buffer.byteLength(draft) > DRAFT_BYTES)) throw Error("网页草稿内容过大或无效");
@@ -278,3 +286,5 @@ module.exports = function createWorkPreview({ resolveWorkdir, storeRoot, bridgeP
   );
   return { routes: { "POST /api/work/html-preview": start, "POST /api/work/html-preview/close": close } };
 };
+// 单测用：共享根这条判据
+module.exports.isShareRoot = isShareRoot;
