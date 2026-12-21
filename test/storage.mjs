@@ -274,20 +274,37 @@ await sleep(200);
 const before = readFile(files()[0]).savedAt;
 await evalJs(`document.querySelector('[data-conversation="stored-chat"] .history-open').click(); true`);
 await sleep(300);
-await evalJs(
-  `(() => { const s = __yanState(); s.conversations[0].title = "改过名的对话"; s.conversations[0].messages.push({ id: "u2", role: "user", content: "又说了一句", timestamp: new Date().toISOString() }); __yanSave(); return true; })()`
-);
-t = Date.now();
-while (Date.now() - t < 8000 && !(files().length === 1 && files()[0].startsWith("改过名的对话·"))) await sleep(150);
+// The bridge writes the renamed file before removing the old name. Wait for the actual
+// save receipt instead of combining two independent directory listings across that window.
+await evalJs(`(() => {
+  const real = Response.prototype.json;
+  window.__storageRenameAck = false;
+  window.__restoreRenameJson = () => { Response.prototype.json = real; };
+  Response.prototype.json = async function (...args) {
+    const data = await real.apply(this, args);
+    if (this.ok && data?.file?.startsWith("改过名的对话·") && data.savedAt > ${before}) window.__storageRenameAck = true;
+    return data;
+  };
+  const s = __yanState();
+  s.conversations[0].title = "改过名的对话";
+  s.conversations[0].messages.push({ id: "u2", role: "user", content: "又说了一句", timestamp: new Date().toISOString() });
+  __yanSave();
+  return true;
+})()`);
+try {
+  await waitFor(`window.__storageRenameAck === true`, 8000);
+} finally {
+  await evalJs(`window.__restoreRenameJson?.(); true`);
+}
+const renamedFiles = files();
 check(
   "renaming renames the file and the old name is gone",
-  files().length === 1 && files()[0].startsWith("改过名的对话·"),
-  JSON.stringify(files())
+  renamedFiles.length === 1 && renamedFiles[0].startsWith("改过名的对话·"),
+  JSON.stringify(renamedFiles)
 );
-check(
-  "the change is on disk with a newer stamp",
-  readFile(files()[0]).savedAt > before && readFile(files()[0]).conversation.messages.length === 2
-);
+const renamedFile = renamedFiles.find(name => name.startsWith("改过名的对话·"));
+const renamedRecord = renamedFile && readFile(renamedFile);
+check("the change is on disk with a newer stamp", renamedRecord?.savedAt > before && renamedRecord.conversation.messages.length === 2);
 // ---- 保存请求已经从待写队列取走、却还没返回时离页：最新状态仍同步兜进 IndexedDB，下次开页再推回目录
 await evalJs(
   `(() => { const real = window.fetch.bind(window), gate = {}; gate.promise = new Promise(resolve => gate.release = resolve); window.__storageRealFetch = real; window.__storageSaveGate = gate; window.__storageSaveStarted = false; window.fetch = (...args) => { if (!window.__storageSaveStarted && (String(args[0]).includes("/api/chats/save") || String(args[1]?.body || "").includes('"path":"/api/chats/save"'))) { window.__storageSaveStarted = true; return gate.promise.then(() => real(...args)); } return real(...args); }; const c = __yanState().conversations.find(c => c.id === "stored-chat"); c.messages.push({ id: "u3", role: "user", content: "离页前最后一句", timestamp: new Date().toISOString() }); __yanSave(); return true; })()`
