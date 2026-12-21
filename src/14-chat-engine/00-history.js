@@ -74,6 +74,10 @@ function inlineTextBudget(profile = activeProfile()) {
   const window = Number(profile?.contextWindow) || 0;
   return window ? Math.max(4000, Math.floor(window * 0.15)) : 24000;
 }
+// 没抽出正文的原件（扫描件 PDF 之类）整份送出时，要以 base64 编进 /api/chat 的请求 JSON：字数约是原件的 4/3，同问几件还相加。
+// 桥接那头请求体上限 32 MiB（server/http.js 的 LARGE_REQUEST_LIMIT）：32 MB 的原件编完就 42.7 MB，单按原件大小（INLINE_FILE_BYTES）卡不住。
+// 这一问合计给它们留 24 MiB 的 base64 字数——其余正文、系统提示与工具定义还留出几 MB 余量；超了的与压缩包一样给本机原件路径
+const RAW_INLINE_BASE64 = 24 * 1024 * 1024;
 // 这一答给不给翻阅文档的工具：技能的说明过长、没随消息附上时，全靠它读全文。
 // 与 15-tools/41-document.js 的登记同源（预设挑了这一组、没关本机工具），装历史时就得知道，那时还算不出实际工具表
 /** @param {Profile} profile @param {Conversation} conversation */
@@ -310,6 +314,8 @@ async function messageForApi(message, latest, budget = inlineTextBudget(), image
       budget -= got;
       reserved.set(metadata.id, got);
     }
+  // 这一问还能整份送多少 base64 字给没抽出正文的原件（见 RAW_INLINE_BASE64）
+  let rawInlineLeft = RAW_INLINE_BASE64;
   for (const metadata of message.attachments) {
     const place = places[metadata.id] || "";
     // 模型接口通常不收压缩包；原件已经落在本机，给出可用的路径，让本机工具解包。
@@ -334,13 +340,18 @@ async function messageForApi(message, latest, budget = inlineTextBudget(), image
       notes += t`\n\n[${t("文件")}：${metadata.name}，${formatFileSize(metadata.size)}，先前发过，原件已不在上下文中${placeSuffix(places, metadata)}]`;
       continue;
     }
-    if (raw && metadata.size > INLINE_FILE_BYTES) {
-      const why = metadata.extractionError ? t`；本机没抽出正文：${metadata.extractionError}` : "",
-        at = place ? { path: place, error: "" } : await attachmentPlace(metadata, places);
-      notes += at.path
-        ? t`\n\n[文件：${metadata.name}，${formatFileSize(metadata.size)}，过大未随消息附上；本机原件路径：${at.path}。需要时用工具读取，不要修改原件${why}]`
-        : t`\n\n[文件 ${metadata.name} 的本机原件暂不可用：${at.error}${why}]`;
-      continue;
+    if (raw) {
+      // 整份送的原件以 base64 嵌进请求，字数约是原件的 4/3：按编完后的字数合计扣减，不给它撑破桥接的请求体上限
+      const encoded = Math.ceil((Number(metadata.size) || 0) / 3) * 4;
+      if (encoded > rawInlineLeft) {
+        const why = metadata.extractionError ? t`；本机没抽出正文：${metadata.extractionError}` : "",
+          at = place ? { path: place, error: "" } : await attachmentPlace(metadata, places);
+        notes += at.path
+          ? t`\n\n[文件：${metadata.name}，${formatFileSize(metadata.size)}，过大未随消息附上；本机原件路径：${at.path}。需要时用工具读取，不要修改原件${why}]`
+          : t`\n\n[文件 ${metadata.name} 的本机原件暂不可用：${at.error}${why}]`;
+        continue;
+      }
+      rawInlineLeft -= encoded;
     }
     // 需要适配的图片保留的是原件，不把原件误送给只认常见格式和尺寸的模型。
     if (metadata.kind === "image" && metadata.modelImage) {
