@@ -237,7 +237,7 @@ class ApiRetryTests(unittest.TestCase):
                 patch.object(feed.sys, "stderr", new=io.StringIO()) as log:
             try:
                 outcome = feed.api("search/commits", q="author:Agent-Yan")
-            except urllib.error.HTTPError as error:
+            except urllib.error.URLError as error:
                 outcome = error
         return outcome, calls, sleep, log.getvalue()
 
@@ -313,6 +313,28 @@ class ApiRetryTests(unittest.TestCase):
         self.assertEqual(len(calls), 1)
         sleep.assert_not_called()
         self.assertIn("Not Found", log)
+
+    def test_retries_network_layer_failures(self):
+        # urlopen raises URLError (timeout, reset, DNS) rather than an
+        # HTTPError; those deserve the same retries as an upstream 5xx.
+        outcome, calls, sleep, log = self.call_api(
+            urllib.error.URLError("timed out"),
+            TimeoutError("timed out"),
+            '{"total_count": 1, "items": []}')
+        self.assertEqual(outcome, {"total_count": 1, "items": []})
+        self.assertEqual(len(calls), 3)
+        self.assertEqual([call.args[0] for call in sleep.call_args_list], [1, 2])
+        self.assertIn("timed out", log)
+
+    def test_network_errors_raise_after_the_last_attempt(self):
+        outcome, calls, sleep, log = self.call_api(
+            urllib.error.URLError("timed out"),
+            urllib.error.URLError("timed out"),
+            urllib.error.URLError("timed out"),
+            urllib.error.URLError("timed out"))
+        self.assertIsInstance(outcome, urllib.error.URLError)
+        self.assertEqual(len(calls), 4)
+        self.assertEqual([call.args[0] for call in sleep.call_args_list], [1, 2, 4])
 
 
 if __name__ == "__main__":

@@ -143,6 +143,20 @@ def fetch_json(repo, path, token, deadline=None):
                 raise
             print(f"{note}; retrying in {wait}s", file=sys.stderr)
             time.sleep(wait)
+        except (urllib.error.URLError, TimeoutError, ConnectionError) as error:
+            # Network-layer failures (timeouts, resets, DNS) carry no status code
+            # or limit headers: retry them like an upstream 5xx, still bounded by
+            # the fetch budget, and surface the last error once the attempts end.
+            note = f"request failed: {error}"
+            wait = min(2 ** attempt, RETRY_WAIT_CAP) if attempt + 1 < ATTEMPTS else None
+            if wait is not None and deadline is not None and time.time() + wait > deadline:
+                print(f"{note}; retry in {wait}s would overrun the fetch budget", file=sys.stderr)
+                raise
+            if wait is None:
+                print(note, file=sys.stderr)
+                raise
+            print(f"{note}; retrying in {wait}s", file=sys.stderr)
+            time.sleep(wait)
 
 
 def fetch_clones(repo, token, deadline=None):
