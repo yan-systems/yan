@@ -4,6 +4,8 @@ import { setImmediate as tick } from "node:timers/promises";
 import { setTimeout as later, clearTimeout as cancel } from "node:timers";
 import { connect } from "../../server/remote/link.js";
 import { connectReader } from "../../relay/reader/channel.mjs";
+import { readerSession } from "../../relay/reader/session.mjs";
+import { newLocks } from "./harness.mjs";
 
 const origin = "https://station.invalid";
 const room = "a".repeat(32),
@@ -150,6 +152,103 @@ test("看台：原生 Web Crypto 接生产电脑，两向按序；主动换线�
   assert.equal(reader.send({ t: "query" }), true);
   assert.deepEqual(await next(), { t: "query" });
   assert.deepEqual(seen, []);
+});
+
+// 复制签带走一份独立的存储和历史，锁仍同源共享。
+function tab(locks, from) {
+  const data = new Map(from?.data);
+  return {
+    data,
+    navigator: { locks: locks.forPage(data) },
+    history: {
+      state: { ...from?.history.state },
+      replaceState(state) {
+        this.state = state;
+      }
+    },
+    sessionStorage: {
+      getItem: k => data.get(k) ?? null,
+      setItem: (k, v) => data.set(k, v),
+      removeItem: k => data.delete(k)
+    }
+  };
+}
+
+test("看台：复制签不能挤掉原签，等锁时唤醒也不能先拨；原签退出后凭原席续接", async t => {
+  const locks = newLocks(),
+    win = tab(locks),
+    session = readerSession(win, false);
+  const { online, pass, next, sockets, reader, callbacks } = await setup(t, { callbacks: { session } });
+  const old = await online();
+  assert.equal(win.data.size, 1);
+  assert.ok(!JSON.stringify([...win.data]).includes(pass.ticket));
+  assert.ok(!JSON.stringify(win.history.state).includes(pass.view));
+  const copy = tab(locks, win);
+  const other = readerSession(copy, true);
+  const second = connectReader(undefined, { ...callbacks, session: other });
+  await Promise.resolve();
+  second.wake();
+  assert.equal(await next(), "replaced");
+  assert.equal(sockets.length, 2);
+  other.close(false);
+  assert.equal(copy.data.size, 0);
+  reader.close();
+  assert.equal(await next(), "desk:offline");
+  assert.equal(await next(), "closed");
+  session.close(true);
+  locks.end(win.data);
+  const back = readerSession(win, true);
+  const fresh = connectReader(undefined, { ...callbacks, session: back });
+  t.after(fresh.close);
+  await tick();
+  t.mock.timers.tick(350);
+  const v = await online(1);
+  assert.deepEqual(v.protocols, old.protocols);
+  assert.notDeepEqual(v.sent[0], old.sent[0]);
+  back.close(false);
+  assert.equal(win.data.size, 0);
+});
+
+test("看台：缺历史、跨源、坏票和到期不复拨；只有新邀请可在存储失效时退回内存", async t => {
+  const locks = newLocks(),
+    win = tab(locks),
+    session = readerSession(win, false);
+  const { online, sockets, callbacks, next, pass } = await setup(t, { callbacks: { session } });
+  await online();
+  for (const [change, reason] of [
+    [null, "invite"],
+    [{ origin: "https://else.invalid" }, "invite"],
+    [{ seat: null }, "invite"],
+    [{ resume: "短" }, "invite"],
+    [{ pending: 1 }, "invite"],
+    [{ until: Date.now() }, "expired"]
+  ]) {
+    const copy = tab(locks, win);
+    if (!change) copy.history.state = null;
+    else for (const [k, raw] of copy.data) copy.data.set(k, JSON.stringify({ ...JSON.parse(raw), ...change }));
+    const other = readerSession(copy, true);
+    connectReader(undefined, { ...callbacks, session: other });
+    assert.equal(await next(), reason);
+    other.close(false);
+    assert.equal(copy.data.size, 0);
+  }
+  assert.equal(sockets.length, 2);
+  win.sessionStorage.setItem = () => {
+    throw Error();
+  };
+  session.track(ticket);
+  assert.equal(win.data.size, 0);
+  const blocked = {
+    get sessionStorage() {
+      throw Error();
+    }
+  };
+  connectReader(undefined, { ...callbacks, session: readerSession(blocked, true) });
+  assert.equal(await next(), "invite");
+  const fresh = connectReader(pass, { ...callbacks, session: readerSession(blocked, false) });
+  t.after(fresh.close);
+  await tick();
+  assert.equal(sockets.length, 3);
 });
 
 test("看台：首接 join 未送达，仍能按电脑的首接模式重来", async t => {

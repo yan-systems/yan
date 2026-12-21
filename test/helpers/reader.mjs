@@ -14,6 +14,13 @@ export function testAssets() {
     "/test.mjs",
     `import {openReader} from './reader/index.mjs';
     window.port=document.querySelector('main');window.log=[];
+    window.actions=[];
+    const seal=crypto.subtle.encrypt.bind(crypto.subtle);
+    crypto.subtle.encrypt=(alg,key,data)=>{
+      const {t}=JSON.parse(new TextDecoder().decode(data));
+      if(t==='query'||t==='post') actions.push(t);
+      return seal(alg,key,data);
+    };
     window.start=invite=>{window.reader=openReader(port,invite,e=>log.push(e))}`
   );
   return files;
@@ -89,13 +96,14 @@ export async function checkReader(site, desk, open) {
         return original(url,opt);
       };
     })()`);
-    await js(`(()=>{window.actions=[];const seal=crypto.subtle.encrypt.bind(crypto.subtle);
-      crypto.subtle.encrypt=(alg,key,data)=>{
-        const {t}=JSON.parse(new TextDecoder().decode(data));
-        if(t==='query'||t==='post') actions.push(t);
-        return seal(alg,key,data);
-      };
-    })()`);
+    async function reload() {
+      await js(`window.leaving=true`);
+      await send("Page.reload");
+      await waitFor(`!window.leaving && typeof start==='function'`);
+      assert.equal(await js(`start();reader.post('尚未接回')`), null);
+      await waitFor(`log.some(e=>e.t==='view'||e.t==='end')`);
+      assert.equal(await js(`log.find(e=>e.t==='view'||e.t==='end').n`), 1);
+    }
     const [id, second] = await js(`[reader.post('LONGTHINK 舟中'),reader.post('同一时刻第二次寄')]`);
     assert.match(id, /^[a-f0-9]{64}$/);
     assert.equal(second, null);
@@ -103,14 +111,43 @@ export async function checkReader(site, desk, open) {
     site.disconnect(invite.room);
     await waitFor(`log.some(e=>e.id==='${id}' && e.status==='pending')`);
     assert.deepEqual(await js(`actions`), ["post", "query"]);
+    // 模拟系统回收：不让旧页面收到 pagehide，不能靠最后一刻存票。
+    await js(`addEventListener('pagehide',e=>e.stopImmediatePropagation(),true)`);
+    await reload();
+    await waitFor(`log.some(e=>e.id==='${id}' && e.status==='pending')`);
+    assert.deepEqual(await js(`actions`), ["query"]);
+    assert.equal(await js(`reader.post('旧信还在路上')`), null);
     await pc(`releaseReceipt()`);
     await waitFor(`log.some(e=>e.id==='${id}'&&e.status==='ok') && port.textContent.includes('舟中')`);
     await desk.waitFor(`__yanState().conversations.find(c=>c.id==='river').messages.at(-1).status==='complete'`);
     await waitFor(`port.querySelector('.assistant:last-child').textContent.includes('LONGTHINK done')`);
     assert.equal(await pc(`document.querySelectorAll('#messages > .message.user').length`), 3);
+    await reload();
+    assert.ok(await js(`port.textContent.includes('舟中') && !actions.length`));
+    check("不派离页事件也能接回并只查旧信；结清后正常刷新不再查", true);
+    // 排队成功，尚未写线：刷新后应查无此号，不能拿 missing 作补寄许可。
+    const lost = await js(`(()=>{
+      crypto.subtle.encrypt=()=>new Promise(()=>{});
+      return reader.post('未上路的私信');
+    })()`);
+    assert.match(lost, /^[a-f0-9]{64}$/);
+    assert.ok(
+      await js(`(()=>{
+      const data=JSON.stringify(sessionStorage);
+      return data.includes('${lost}') && !data.includes('私信') && !data.includes('舟中') && !localStorage.length;
+    })()`)
+    );
+    await reload();
+    await waitFor(`log.some(e=>e.id==='${lost}' && e.status==='missing')`);
+    assert.deepEqual(await js(`actions`), ["query"]);
+    assert.equal(await pc(`document.querySelectorAll('#messages > .message.user').length`), 3);
+    check("尚未写线就刷新，只查不补寄，存储不含信文和正文", true);
     await pc(`sharing.close()`);
     await waitFor(`log.at(-1).t==='end' && !port.childNodes.length`);
     assert.equal(await js(`reader.post('撤销后不寄')`), null);
+    assert.ok(await js(`!sessionStorage.length`));
+    await js(`start()`);
+    await waitFor(`log.at(-1).reason==='invite'`);
     check("超限清屏拒寄，恢复后寄回原页；回执在途断线只查不重寄，撤销拆掉正文", true);
   } finally {
     mobile?.close();

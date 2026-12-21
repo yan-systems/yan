@@ -4,7 +4,7 @@ import { stylesAt } from "../server/build.js";
 
 export function readerAssets() {
   const files = new Map();
-  for (const name of ["index.mjs", "channel.mjs", "frame.mjs", "paint.mjs", "paper.css"]) {
+  for (const name of ["index.mjs", "channel.mjs", "session.mjs", "frame.mjs", "paint.mjs", "paper.css"]) {
     files.set("/reader/" + name, readFileSync(new URL("./reader/" + name, import.meta.url), "utf8"));
   }
   const shared = stylesAt([

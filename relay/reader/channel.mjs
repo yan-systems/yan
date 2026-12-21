@@ -42,8 +42,10 @@ async function handshake(room, first, secret) {
 }
 
 // 回调同步调用。onOpen 只表示 join 已交给这条线；send 返回 true 只表示本线收下，不保证送达。
-export function connectReader(invite, { onOpen, onMessage, onOffline, onEnd } = {}) {
-  let { origin, room, view, ticket, until } = invite ?? {};
+export function connectReader(invite, { onOpen, onMessage, onOffline, onEnd, session } = {}) {
+  const restore = invite === undefined;
+  let { origin, room, view, until } = (restore ? session?.saved : invite) ?? {};
+  let ticket = invite?.ticket;
   invite = undefined;
   let seat, resume, current, expiry, redial;
   let attempts = 0,
@@ -158,6 +160,8 @@ export function connectReader(invite, { onOpen, onMessage, onOffline, onEnd } = 
       // 首次 join 也可能丢：电脑仍报首接时重新选口令，不把旧续接口令交给首接方。
       if (c.resumed) ticket = undefined;
       else resume = random();
+      // 电脑一收到 join 就废首邀。发出前留下续接资格，不等首帧，也绝不存首接口令。
+      session?.remember({ origin, room, view, until, seat, resume });
       const join = utf8.encode(JSON.stringify({ t: "join", key: resume }));
       if (!write(c, await c.keys.seal(join))) return;
       arm(c, 0);
@@ -242,18 +246,26 @@ export function connectReader(invite, { onOpen, onMessage, onOffline, onEnd } = 
     if (!send({ t: "ping", check: c.check })) retry(c);
   }
 
-  queueMicrotask(() => {
+  queueMicrotask(async () => {
     if (ended) return;
     try {
       if (typeof origin !== "string" || origin !== location.origin) throw Error();
       const u = new URL(origin);
       const local = u.protocol === "http:" && ["127.0.0.1", "localhost", "[::1]"].includes(u.hostname);
       if (u.origin !== origin || (!local && u.protocol !== "https:")) throw Error();
-      if (typeof room !== "string" || !/^[a-f0-9]{32}$/.test(room) || !key(view) || !key(ticket) || view === ticket) throw Error();
+      if (typeof room !== "string" || !/^[a-f0-9]{32}$/.test(room) || !key(view)) throw Error();
+      if (restore) {
+        const { seat, resume, pending } = session.saved;
+        if (!key(seat) || !key(resume) || view === resume || (pending !== undefined && !key(pending))) throw Error();
+      } else if (!key(ticket) || view === ticket) throw Error();
       if (!Number.isSafeInteger(until) || until > Date.now() + 1800000) throw Error();
       if (!live()) return;
       if (!crypto.subtle) return finish("unavailable");
-      seat = random();
+      if (session && !(await session.claim(room))) return finish("replaced");
+      if (!live()) return;
+      // wake 也认 seat；拿到锁以前不能让 pageshow 抢先拨号。
+      if (restore) ({ seat, resume } = session.saved);
+      else seat = random();
       expiry = setTimeout(() => finish("expired"), until - Date.now());
       dial();
     } catch {
