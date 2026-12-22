@@ -732,22 +732,14 @@ async function readSse(response, assistant, { onFrame = null, live = true } = {}
   inkReveal.delete(assistant.id);
   closed = true; // 之后迟到的帧一律作废：后台标签页里 rAF 会攒到切回来才跑，那时收尾已把图表画好，再用 suppressViz 重绘会把它们打回占位
 }
-// Only explicit transient protocol faults are automatically resumed. Legacy untyped errors and transport cuts retain their existing behaviour.
-const TRANSIENT_STREAM_ERRORS = new Set([
-  "rate_limit_error",
-  "rate_limit_exceeded",
-  "api_error",
-  "server_error",
-  "overloaded_error",
-  "timeout_error"
-]);
 function streamFailure(message, error) {
-  const code = typeof error?.code === "string" && error.code ? error.code : typeof error?.type === "string" ? error.type : "";
+  const status = modelErrorStatus(error),
+    code = modelErrorCode(error);
   return Object.assign(
     Error(message),
-    code
-      ? { streamRetry: TRANSIENT_STREAM_ERRORS.has(code), ...(code === "context_length_exceeded" ? { finish: "context_length" } : {}) }
-      : {}
+    status === null
+      ? {}
+      : { streamRetry: retryableStatus(status), ...(code === "context_length_exceeded" ? { finish: "context_length" } : {}) }
   );
 }
 function normalizeContent(content) {

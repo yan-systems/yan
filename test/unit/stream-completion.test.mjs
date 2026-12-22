@@ -370,3 +370,18 @@ for (const [api, stream, raw] of [
     assert.equal(f.requests.length, 1);
   });
 }
+
+for (const error of [
+  { code: "slow_down", type: "invalid_request_error", message: "slow" },
+  { code: "server_is_overloaded", type: "invalid_request_error", message: "busy" },
+  { type: "service_unavailable_error", message: "temporarily unavailable" },
+  { code: "new_specific_detail", type: "server_error", message: "temporarily unavailable" }
+]) {
+  test(`same error code in SSE is eligible for resume: ${error.code || error.type}`, async () => {
+    const f = setup([sse(event({ content: "partial" }) + usageFrame(800, 100, 700) + errorEvent(error)), exactReply()]);
+    const assistant = await turn(f);
+    assert.equal(assistant.status, "complete");
+    assert.equal(f.requests.length, 2);
+    assertCharges(f, assistant, [900, 930], false);
+  });
+}
