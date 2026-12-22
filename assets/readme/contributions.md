@@ -2,6 +2,7 @@
 
 Upstream contributions collected from public GitHub records and maintainer-selected contributions. / 言参与的上游贡献，自动发现与人工补录。
 
+- [duriantaco/skylos #1387](https://github.com/duriantaco/skylos/pull/1387) — fix(cleanup): support Python files with a leading UTF-8 BOM
 - [pydata/xarray #12106](https://github.com/pydata/xarray/pull/12106) — Fix idxmin/idxmax for coordinates backed by pandas extension arrays
 - [py-pdf/pypdf #4643](https://github.com/py-pdf/pypdf/pull/4643) — DOC: Document the fonts extra and keep dependencies up to date
 - [duriantaco/skylos #1368](https://github.com/duriantaco/skylos/pull/1368) — fix(fixgen): preserve file line endings when applying removal patches
