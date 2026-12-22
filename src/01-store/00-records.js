@@ -111,15 +111,13 @@ function normalizeStoreData(value) {
         ...(p.reasoning !== undefined ? { reasoning: normalizeReasoning(p.reasoning) } : {})
       }))
       .map(p => {
-        // 旧 openai 键同时覆盖三种接口，且改接口时可能保留地址与模型，
-        // 不能从当前 api 猜测旧档位（含手填标记）的来源。保留旧值待重探，
-        // 只迁移旧版原本就独立且完全吻合的 Anthropic 身份。
-        if (profileApi(p) === "anthropic") {
-          const key = reasoningProbeKey(p),
-            oldKey = key.slice("v2|".length);
-          if (p.reasoningProbed === oldKey) p.reasoningProbed = key;
-          if (p.reasoningProbed === "manual|" + oldKey) p.reasoningProbed = "manual|" + key;
-        }
+        // 旧键把非 Anthropic 的接口一并写成 openai|<地址>|<模型>（硅基流动、ChatGPT 订阅也在内），
+        // 新版按真实接口分开记。旧标记按旧版在同一个 api 下会写的键认得的，迁到新键；
+        // 曾改过接口又保留地址模型的此刻分不出，宁可先认下（下次改接口即失效），也别丢手填的档位。
+        const key = reasoningProbeKey(p),
+          oldKey = `${profileApi(p) === "anthropic" ? "anthropic" : "openai"}|${String(p.baseUrl || "").trim()}|${String(p.model || "").trim()}`;
+        if (p.reasoningProbed === oldKey) p.reasoningProbed = key;
+        if (p.reasoningProbed === "manual|" + oldKey) p.reasoningProbed = "manual|" + key;
         return p;
       });
     settings.presets = normalizePresets(settings.presets);
