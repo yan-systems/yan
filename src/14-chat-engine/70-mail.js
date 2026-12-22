@@ -233,7 +233,13 @@ function resumableRelayTail(conversation, message) {
   const tail = conversation.messages.slice(at + 1),
     ids = new Set([message.id, ...tail.map(m => m.id)]);
   const empty = m =>
-    m.role === "user" ? !!m.relay?.length : m.role === "assistant" && m.status !== "streaming" && !String(m.content || "").trim() && !String(m.reasoning || "").trim() && !m.steps?.length;
+    m.role === "user"
+      ? !!m.relay?.length
+      : m.role === "assistant" &&
+        m.status !== "streaming" &&
+        !String(m.content || "").trim() &&
+        !String(m.reasoning || "").trim() &&
+        !m.steps?.length;
   if (tail.length && (!tail.every(empty) || (conversation.forks || []).some(fork => ids.has(fork.parentId)))) return null;
   return tail;
 }

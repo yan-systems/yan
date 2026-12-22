@@ -287,7 +287,10 @@ test("中断仍是最后一答：定时回报续原答并清掉旧中断，而�
   assert.equal(f.scheduled.length, 1);
   f.scheduled.shift()();
   assert.equal(await ended.promise, interrupted);
-  assert.deepEqual(c.messages.map(m => m.id), ["u", "a"]);
+  assert.deepEqual(
+    c.messages.map(m => m.id),
+    ["u", "a"]
+  );
   assert.equal(interrupted.status, "complete");
   assert.equal(interrupted.interruptedAt, undefined);
   assert.equal(interrupted.error, "");
@@ -296,7 +299,8 @@ test("中断仍是最后一答：定时回报续原答并清掉旧中断，而�
 
 for (const kind of ["timer", "helper"]) {
   test(`已另起一答的旧中断不再直接续写：实际${kind}回报仍投递到新答`, { timeout: 3000 }, async () => {
-    const clock = timer("t-step", "t1"), helper = { id: "h-step", name: "delegate", title: "帮手", status: "done" },
+    const clock = timer("t-step", "t1"),
+      helper = { id: "h-step", name: "delegate", title: "帮手", status: "done" },
       interrupted = answer("a", "旧答中断。", [clock, helper], { status: "interrupted", error: "连接中断", interruptedAt: "2026-01-01" }),
       newer = answer("new", "另一起的已完成答复。"),
       c = { id: "c", messages: [question("u", "挂候"), interrupted, question("q", "另一问"), newer] },
@@ -323,8 +327,14 @@ for (const kind of ["timer", "helper"]) {
 test("续写备寄途中已另起一问：认领返回后再核对可续写性", { timeout: 3000 }, async () => {
   const interrupted = answer("a", "旧答。", [], { status: "interrupted" }),
     c = { id: "c", messages: [question("u", "问"), interrupted] },
-    claiming = gate(), claim = gate();
-  const f = fixture(c, { claim: () => { claiming.resolve(); return claim.promise; } });
+    claiming = gate(),
+    claim = gate();
+  const f = fixture(c, {
+    claim: () => {
+      claiming.resolve();
+      return claim.promise;
+    }
+  });
   const pending = f.resumeAnswer(c, interrupted, f.p);
   await claiming.promise;
   c.messages.push(question("new", "新的真实问句"));

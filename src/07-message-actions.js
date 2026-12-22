@@ -97,12 +97,7 @@ async function resumeAnswer(c, message, profile) {
   // 只等这一条消息的上一趟收尾，不占发送闸；人仍可去别的对话开工或切版本。
   const settling = replySettlements.get(message);
   if (settling) await settling.catch(() => {});
-  if (
-    !canResumeAnswer(c, message) ||
-    !(await preparing(() => prepareTurn(c))) ||
-    !canResumeAnswer(c, message) ||
-    conversationRunning(c.id)
-  )
+  if (!canResumeAnswer(c, message) || !(await preparing(() => prepareTurn(c))) || !canResumeAnswer(c, message) || conversationRunning(c.id))
     return;
   foldRelayTail(c, message);
   message.status = "streaming";
