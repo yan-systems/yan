@@ -126,7 +126,15 @@ const WRAPPED_ERROR_STATUS = new Map([
   ["api_error", 500],
   ["server_error", 500],
   ["overloaded_error", 503],
-  ["timeout_error", 504]
+  ["timeout_error", 504],
+  ["slow_down", 429],
+  ["server_is_overloaded", 503],
+  ["service_unavailable_error", 503],
+  ["organization_spend_limit_exceeded", 402],
+  ["project_spend_limit_exceeded", 402],
+  ["api_key_spend_limit_exceeded", 402],
+  ["organization_usage_limit_exceeded", 402],
+  ["enforced_spend_limit_reached", 402]
 ]);
 /** @param {any} error */
 function wrappedErrorStatus(error) {

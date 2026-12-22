@@ -341,6 +341,15 @@ test("HTTP 200 包裹报错：按公开机器码而非所选协议或含空 choi
     ["api_error", null, 500],
     ["timeout_error", null, 504],
     ["rate_limit_error", "insufficient_quota", 402],
+    ["invalid_request_error", "slow_down", 429],
+    ["invalid_request_error", "server_is_overloaded", 503],
+    ["service_unavailable_error", null, 503],
+    ["rate_limit_error", "organization_spend_limit_exceeded", 402],
+    ["rate_limit_error", "project_spend_limit_exceeded", 402],
+    ["rate_limit_error", "api_key_spend_limit_exceeded", 402],
+    ["rate_limit_error", "organization_usage_limit_exceeded", 402],
+    ["rate_limit_error", "enforced_spend_limit_reached", 402],
+    ["conflict_error", null, 400],
     ["unknown_future_error", null, 400]
   ];
   for (const profile of [openai, anthropic]) {
