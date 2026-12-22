@@ -68,7 +68,17 @@ def transient(code):
 def describe(error):
     """GitHub's own words and limit headers; a red run has to explain itself."""
     headers = error.headers or {}
-    body = error.read().decode("utf-8", "replace")
+    # The response status and headers are authoritative even when diagnostics fail.
+    read_note = ""
+    try:
+        raw = error.read()
+    except http.client.IncompleteRead as exc:
+        raw = exc.partial
+        read_note = " [error body truncated]"
+    except (OSError, http.client.HTTPException):
+        raw = b""
+        read_note = " [error body unavailable]"
+    body = raw.decode("utf-8", "replace")
     try:
         message = (json.loads(body) or {}).get("message") or ""
     except (ValueError, AttributeError):
@@ -76,7 +86,7 @@ def describe(error):
     detail = " ".join((message or body).split())[:200]
     fields = " ".join(f"{name}={headers.get(name)!r}"
                       for name in ("retry-after", "x-ratelimit-remaining", "x-ratelimit-reset"))
-    return f"HTTP {error.code} {error.url}: {detail} ({fields})"
+    return f"HTTP {error.code} {error.url}: {detail}{read_note} ({fields})"
 
 
 def retry_wait(error, attempt):

@@ -97,6 +97,24 @@ class FetchRetryTests(unittest.TestCase):
         self.assertIn("secondary rate limit", log)
         self.assertIn("retry-after='3'", log)
 
+    def test_truncated_error_body_keeps_retry_status_and_headers(self):
+        error = http_error(429, headers={"retry-after": "3"})
+        with patch.object(error, "read", side_effect=http.client.IncompleteRead(b"partial")):
+            outcome, calls, sleep, log = self.call_fetch(error, '{"clones": []}')
+        self.assertEqual(outcome, {"clones": []})
+        self.assertEqual(len(calls), 2)
+        sleep.assert_called_once_with(3)
+        self.assertIn("HTTP 429", log)
+
+    def test_unreadable_client_error_body_stays_terminal(self):
+        error = http_error(404)
+        with patch.object(error, "read", side_effect=TimeoutError("body read")):
+            outcome, calls, sleep, log = self.call_fetch(error)
+        self.assertIs(outcome, error)
+        self.assertEqual(len(calls), 1)
+        sleep.assert_not_called()
+        self.assertIn("HTTP 404", log)
+
     def test_waits_for_a_short_primary_limit_reset(self):
         reset = int(time.time()) + 5
         outcome, calls, sleep, _ = self.call_fetch(
