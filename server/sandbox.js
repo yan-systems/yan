@@ -2775,6 +2775,7 @@ function psQuotedEnd(raw, at) {
 // 参数原文里有没有 PowerShell 会先展开的 $（$var、${…}、$(…)）：单引号串里不展开，双引号里被反引号转义的不算。
 // 外层展开过一遍，内层壳拿到的才是真正要执行的脚本；静态只看到 $x 时不能把它当脚本原样扫完就放行。
 function psExpands(raw) {
+  const variable = at => /[\p{L}\p{N}_:?$^({]/u.test(raw[at + 1] || "");
   for (let i = 0; i < raw.length; ) {
     const ch = raw[i];
     if (ch === "'") {
@@ -2788,12 +2789,12 @@ function psExpands(raw) {
         else if (raw[i] === '"') {
           i++;
           break;
-        } else if (raw[i] === "$") return true;
+        } else if (raw[i] === "$" && variable(i)) return true;
         else i++;
       }
       continue;
     }
-    if (ch === "$") return true;
+    if (ch === "$" && variable(i)) return true;
     i++;
   }
   return false;
@@ -2897,15 +2898,23 @@ function psStaticArray(raw) {
 // 只认语句里最后那一次赋值：先赋字面量、后覆写成动态值（插值、$env:…、表达式、+= 之类）之后，旧字面量即作废。
 function assignedVars(scanned) {
   const vars = new Map();
+  let cursor = 0,
+    blockDepth = 0;
   for (const match of scanned.text.matchAll(/\$(?:\{([\w:]+)\}|([\w:]+))[^\S\r\n]*([+\-*/%?]*=)[^\S\r\n]*/g)) {
     const at = match.index;
+    // 脚本块内的词法赋值不保证在当前作用域执行。
+    // 留下未知的赋值记录，不把它当成前一个字面值的确定覆写。
+    for (; cursor < at; cursor++) {
+      if (scanned.unquoted[cursor] === "{") blockDepth++;
+      else if (scanned.unquoted[cursor] === "}") blockDepth = Math.max(0, blockDepth - 1);
+    }
     if (scanned.syntax[at] !== "$" || scanned.unquoted[at] !== "$") continue;
     const key = (match[1] || match[2]).toLowerCase(),
       list = vars.get(key) || [];
     const entry = { at, value: null };
     list.push(entry);
     vars.set(key, list);
-    if (match[3] !== "=") continue;
+    if (match[3] !== "=" || blockDepth) continue;
     const rhsAt = at + match[0].length;
     let end = rhsAt;
     while (end < scanned.text.length) {
@@ -2979,6 +2988,35 @@ function startProcessArgumentRaw(scan, call) {
   return null;
 }
 const PS_COMMAND_ARG = /^[-/](?:command|comman|comma|comm|com|co|c)$/i;
+const CMD_COMMAND_ARG = /^[-/][ck]$/i;
+// commandInvocations 遇到引号外的括号会截停调用范围；但壳调用的括号组可能是实际脚本参数。
+// 范围被截断时不能把未读取的参数当成已证实不存在的脚本。
+function psInvocationBoundary(scan, call) {
+  const end = call.argEnd ?? scan.text.length;
+  let at = end;
+  while (at < scan.text.length && /[^\S\r\n]/.test(scan.text[at])) at++;
+  return {
+    splat: /\s@[\w:{]/.test(scan.unquoted.slice(call.nameStart, end)),
+    group: scan.text[at] === "(" || scan.text.slice(at, at + 2) === "@(" ? at : null
+  };
+}
+// Start-Process 把 ArgumentList 拼成一条字符串；cmd 在 /c、/k 前还可以消费其他开关。
+function psDirectLiteralGroup(scan, call, boundary, commandFlag) {
+  if (boundary.splat || boundary.group === null || !commandFlag.test(call.args.at(-1)?.value || "")) return null;
+  const raw = psParenGroup(scan.text, boundary.group);
+  if (!raw || psExpands(raw)) return null;
+  const items = psArrayItems(raw),
+    inner = psArrayInner(raw);
+  // 只认一个完整的引号字面量；表达式、多个项或组后的其他实参都不是这一条。
+  if (items?.length !== 1 || !/^['"]/.test(inner) || !/^[^\S\r\n]*(?:[;\r\n|&)}]|$)/.test(scan.text.slice(boundary.group + raw.length)))
+    return null;
+  return items[0];
+}
+function cmdArgumentScript(items) {
+  const joined = items.join(" ");
+  const match = /^\s*(?:[-/](?:[adsqu]|[efv]:(?:on|off))\s+)*[-/][ck](?:\s+([\s\S]*)|$)/i.exec(joined);
+  return match ? match[1] || "" : null;
+}
 // 内层脚本不按原文预筛：引号拼接与转义能把写动词、-o 藏出字面匹配，经 $var 与 Start-Process 转交的
 // 工具输出参数（cmake -B、pip --target 之类）也只在内层解析里认得。重扫后同一脚本由 seen 去重。
 // 这一层扫描里确实交给别的壳执行的脚本文本（普通引号参数不算）：
@@ -3034,9 +3072,16 @@ function innerShellScripts(scanned, calls) {
         .split(/[\\/]/)
         .pop()
         .replace(/\.exe$/i, ""),
-      args = call.args;
+      args = call.args,
+      boundary = call.shell === "powershell" ? psInvocationBoundary(scan, call) : { splat: false, group: null };
     if (/^cmd$/i.test(name)) {
-      const at = args.findIndex(arg => /^[-/][ck]$/i.test(arg.value));
+      if (boundary.splat || boundary.group !== null) {
+        const script = psDirectLiteralGroup(scan, call, boundary, CMD_COMMAND_ARG);
+        if (script === null) dynamic("cmd", scan.text.slice(call.nameEnd, boundary.group === null ? call.argEnd : boundary.group + 1));
+        else add(script, "cmd");
+        continue;
+      }
+      const at = args.findIndex(arg => CMD_COMMAND_ARG.test(arg.value));
       const first = at < 0 ? null : args[at + 1];
       if (!first) continue;
       const raw = scan.text.slice(first.start, first.end),
@@ -3044,7 +3089,7 @@ function innerShellScripts(scanned, calls) {
       if ((raw[0] === '"' || raw[0] === "'") && close === first.end - 1 && args.length === at + 2) {
         // 整条命令就是一个引号串：cmd /c "echo hi > …"、& "cmd" /c "echo hi > …"
         const word = shellWord(scan, first.start, first.end),
-          literal = literalOf(scan, word, first.start);
+          literal = raw[0] === '"' ? literalOf(scan, word, first.start) : null;
         if (literal !== null) add(literal, "cmd");
         else if (raw[0] === '"' && psExpands(raw)) dynamic("cmd", word);
         else add(word, "cmd");
@@ -3058,11 +3103,18 @@ function innerShellScripts(scanned, calls) {
       continue;
     }
     if (/^(?:powershell|pwsh)$/i.test(name)) {
+      if (boundary.splat || boundary.group !== null) {
+        const script = psDirectLiteralGroup(scan, call, boundary, PS_COMMAND_ARG);
+        if (script === null)
+          dynamic("powershell", scan.text.slice(call.nameEnd, boundary.group === null ? call.argEnd : boundary.group + 1));
+        else add(script, "powershell");
+        continue;
+      }
       const at = args.findIndex(arg => PS_COMMAND_ARG.test(arg.value));
       if (at < 0) continue;
       const scriptArgs = args.slice(at + 1),
         script = scriptArgs.map(arg => shellWord(scan, arg.start, arg.end)).join(" "),
-        literal = literalOf(scan, script, args[at].start);
+        literal = scriptArgs.length === 1 && scan.text[scriptArgs[0].start] !== "'" ? literalOf(scan, script, args[at].start) : null;
       if (literal !== null) add(literal, "powershell");
       else if (scriptArgs.some(arg => psExpands(scan.text.slice(arg.start, arg.end)))) dynamic("powershell", script);
       else add(script, "powershell");
@@ -3072,7 +3124,7 @@ function innerShellScripts(scanned, calls) {
       const body = scan.text.slice(call.nameStart, call.argEnd ?? scan.text.length);
       // Start-Process @h：参数在哈希表里，被启动的是谁、后面有没有交给壳执行的串都看不出。
       // 只在引号之外找 splat（引号里的 @ 只是文字）；目标已知且不是壳的普通启动（notepad 之类）不归这一条管
-      const splat = /\s@[\w:{]/.test(scan.unquoted.slice(call.nameStart, call.argEnd ?? scan.unquoted.length));
+      const splat = boundary.splat;
       const launched = startProcessTarget(call);
       const target = (launched || "")
         .split(/[\\/]/)
@@ -3117,10 +3169,12 @@ function innerShellScripts(scanned, calls) {
       }
       let script = "";
       if (shell === "cmd") {
-        const inline = /^[-/][ck]\s+([\s\S]*)$/i.exec(items[0]);
-        if (inline) script = [inline[1], ...items.slice(1)].join(" ");
-        else if (/^[-/][ck]$/i.test(items[0])) script = items.slice(1).join(" ");
-        else continue; // 没有 /c 或 /k，cmd 不会去执行后面的命令串
+        script = cmdArgumentScript(items);
+        if (script === null) {
+          // 已看见脚本开关但不能完整识别其前置参数：未知，不是没有脚本。
+          if (/(?:^|\s)[-/][ck](?:\s|$)/i.test(items.join(" "))) dynamic(shell, raw);
+          continue;
+        }
       } else {
         let rest = null;
         for (let i = 0; i < items.length; i++) {
@@ -3133,7 +3187,7 @@ function innerShellScripts(scanned, calls) {
         if (!rest) continue;
         script = rest.join(" ");
       }
-      add(literalOf(scan, script, call.nameStart) ?? script, shell);
+      add(script, shell);
     }
   }
   return scripts;

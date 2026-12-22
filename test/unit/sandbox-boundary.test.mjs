@@ -387,3 +387,32 @@ test("变量赋值也要求完整字面数组；单引号保留字面美元符",
   ])
     assert.equal(inspect(text), null, text);
 });
+
+test("内层壳不能把截断的调用边界当成没有脚本", () => {
+  const inspect = text => screenCommand(text, "E:/Projects/Work Tree", { platform: "win32" });
+  for (const text of [
+    "$a = '/c','echo hi > ..\\out\\x.txt'; & cmd @a",
+    "$x = 'echo hi > ..\\out\\x.txt'; cmd /c ($x)",
+    "cmd /c ('echo hi > ..\\out\\x.txt')",
+    "pwsh -c ('echo hi > ..\\out\\x.txt')",
+    "$x = 'echo hi > ..\\out\\x.txt'; pwsh -c ($x)",
+    "$a = '-c','echo hi > ..\\out\\x.txt'; & pwsh @a",
+    "$x = 'echo hi > ..\\out\\x.txt'; if ($false) { $x = 'echo safe' }; cmd /c $x",
+    "$x = 'echo hi > ..\\out\\x.txt'; function f { $x = 'echo safe' }; cmd /c $x",
+    "Start-Process cmd -ArgumentList '/d','/c','echo hi > ..\\out\\x.txt'",
+    "Start-Process cmd -ArgumentList '/d /c echo hi > ..\\out\\x.txt'"
+  ])
+    assert.ok(inspect(text), text);
+  for (const text of [
+    'cmd /c "echo price 5$"',
+    'Start-Process cmd -ArgumentList "/c","echo price 5$"',
+    "Start-Process cmd -ArgumentList '/d','/c','echo hello'",
+    "cmd /c ('echo hello')",
+    "pwsh -c ('echo hello')",
+    "$x = 'echo hi > ..\\out\\x.txt'; Start-Process cmd -ArgumentList '/c','$x'",
+    "$x = 'echo hi > ..\\out\\x.txt'; cmd /c '$x'",
+    "$x = 'echo safe'; cmd /d /c $x",
+    "Start-Process notepad -ArgumentList 'a.txt'"
+  ])
+    assert.equal(inspect(text), null, text);
+});
