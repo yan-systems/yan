@@ -76,8 +76,34 @@ test("能力记录属于真实协议、地址和模型：前一配置的 none �
     assert.deepEqual(f.profileReasoningLevels(next), ["low", "medium", "high", "max"]);
   }
   assert.deepEqual(f.profileReasoningLevels({ ...p, model: "another" }), ["low", "medium", "high", "max"]);
-  const old = { ...p, api: "siliconflow", reasoningLevels: "low", reasoningProbed: "manual|" + f.reasoningProbeKey(p) };
-  const migrated = f.normalizeStoreData({ profiles: [old] }).profiles[0];
-  assert.equal(migrated.reasoningProbed, "manual|" + f.reasoningProbeKey(migrated));
-  assert.deepEqual(f.profileReasoningLevels(migrated), ["low"]);
+  // A newly scoped manual record stays valid after loading.
+  const manual = { ...p, api: "siliconflow", reasoningLevels: "low" };
+  manual.reasoningProbed = "manual|" + f.reasoningProbeKey(manual);
+  const loaded = f.normalizeStoreData({ profiles: [manual] }).profiles[0];
+  assert.equal(loaded.reasoningProbed, manual.reasoningProbed);
+  assert.deepEqual(f.profileReasoningLevels(loaded), ["low"]);
+});
+
+test("旧 OpenAI 合并键不能证明档位来自当前接口；Anthropic 确切键可迁移", () => {
+  const f = load(["reasoningProbeKey", "profileReasoningLevels", "profileReasoningText", "reasoningProbed", "normalizeStoreData"]);
+  const endpoint = "https://relay.test/v1", model = "qwen";
+  // Old OpenAI ↔ ChatGPT switch kept both URL and model and did not invalidate
+  // the collapsed key. The final api field cannot establish its provenance.
+  for (const api of ["openai", "chatgpt", "siliconflow"]) {
+    for (const prefix of ["", "manual|"]) {
+      const p = { ...profile(endpoint, api), reasoningLevels: "none", reasoningProbed: prefix + "openai|" + endpoint + "|" + model };
+      const restored = f.normalizeStoreData({ profiles: [p] }).profiles[0];
+      assert.equal(f.reasoningProbed(restored), false, api + prefix);
+      assert.equal(f.profileReasoningText(restored), "");
+      assert.equal(restored.reasoningLevels, "none");
+      assert.deepEqual(f.profileReasoningLevels(restored), ["low", "medium", "high", "max"]);
+    }
+  }
+  for (const prefix of ["", "manual|"]) {
+    const p = { ...profile(endpoint, "anthropic"), reasoningLevels: "low", reasoningProbed: prefix + "anthropic|" + endpoint + "|" + model };
+    const restored = f.normalizeStoreData({ profiles: [p] }).profiles[0];
+    assert.equal(restored.reasoningProbed, prefix + f.reasoningProbeKey(restored));
+    assert.equal(f.reasoningProbed(restored), true);
+    assert.deepEqual(f.profileReasoningLevels(restored), ["low"]);
+  }
 });

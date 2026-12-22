@@ -111,11 +111,14 @@ function normalizeStoreData(value) {
         ...(p.reasoning !== undefined ? { reasoning: normalizeReasoning(p.reasoning) } : {})
       }))
       .map(p => {
-        // 旧版本把硅基流动、ChatGPT订阅的手填标记都写成 openai；只迁移明确手填且地址模型仍相同的旧标记。
-        const api = profileApi(p);
-        if (api === "siliconflow" || api === "chatgpt") {
-          const key = reasoningProbeKey(p);
-          if (p.reasoningProbed === "manual|openai|" + key.slice(api.length + 1)) p.reasoningProbed = "manual|" + key;
+        // 旧 openai 键同时覆盖三种接口，且改接口时可能保留地址与模型，
+        // 不能从当前 api 猜测旧档位（含手填标记）的来源。保留旧值待重探，
+        // 只迁移旧版原本就独立且完全吻合的 Anthropic 身份。
+        if (profileApi(p) === "anthropic") {
+          const key = reasoningProbeKey(p),
+            oldKey = key.slice("v2|".length);
+          if (p.reasoningProbed === oldKey) p.reasoningProbed = key;
+          if (p.reasoningProbed === "manual|" + oldKey) p.reasoningProbed = "manual|" + key;
         }
         return p;
       });

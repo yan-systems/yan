@@ -25,10 +25,10 @@ const pick = async id => {
 check("nothing is probed until a model is picked", (await stored("p1")) === "undefined|", await stored("p1"));
 // 只认三档的：记三档，菜单只列三档，「最高」落到「高」
 await pick("p2");
-await waitFor(`__yanState().profiles[1].reasoningProbed === "openai|http://127.0.0.1:8798/v1|fake-three"`, 8000);
+await waitFor(`__yanState().profiles[1].reasoningProbed === "v2|openai|http://127.0.0.1:8798/v1|fake-three"`, 8000);
 check(
   "a three-level model is learned as three",
-  (await stored("p2")) === "low, medium, high|openai|http://127.0.0.1:8798/v1|fake-three",
+  (await stored("p2")) === "low, medium, high|v2|openai|http://127.0.0.1:8798/v1|fake-three",
   await stored("p2")
 );
 await evalJs(`document.querySelector("#welcome .model-trigger").click(); true`);
@@ -42,10 +42,10 @@ check(
 await evalJs(`document.body.click(); true`);
 // 不认识 reasoning_effort 的：记 none，菜单上只剩一句话，请求里不带字段
 await pick("p3");
-await waitFor(`__yanState().profiles[2].reasoningProbed === "openai|http://127.0.0.1:8798/v1|fake-plain"`, 8000);
+await waitFor(`__yanState().profiles[2].reasoningProbed === "v2|openai|http://127.0.0.1:8798/v1|fake-plain"`, 8000);
 check(
   "a model without the field is learned as none",
-  (await stored("p3")) === "none|openai|http://127.0.0.1:8798/v1|fake-plain",
+  (await stored("p3")) === "none|v2|openai|http://127.0.0.1:8798/v1|fake-plain",
   await stored("p3")
 );
 await evalJs(`document.querySelector("#welcome .model-trigger").click(); true`);
@@ -59,10 +59,10 @@ check(
 await evalJs(`document.body.click(); true`);
 // 照单全收的：按通用四档
 await pick("p4");
-await waitFor(`__yanState().profiles[3].reasoningProbed === "openai|http://127.0.0.1:8798/v1|fake-mute"`, 8000);
+await waitFor(`__yanState().profiles[3].reasoningProbed === "v2|openai|http://127.0.0.1:8798/v1|fake-mute"`, 8000);
 check(
   "a model that accepts anything keeps the four defaults",
-  (await stored("p4")) === "low, medium, high, max|openai|http://127.0.0.1:8798/v1|fake-mute",
+  (await stored("p4")) === "low, medium, high, max|v2|openai|http://127.0.0.1:8798/v1|fake-mute",
   await stored("p4")
 );
 // 旧版数据：有档位、没探过的标记——当手填的，不探、不冲掉
@@ -71,7 +71,7 @@ await pick("p5");
 await sleep(600);
 check(
   "levels from an older version count as hand-filled and are not probed over",
-  (await stored("p5")) === "low, medium|manual|openai|http://127.0.0.1:8798/v1|fake-old" &&
+  (await stored("p5")) === "low, medium|manual|v2|openai|http://127.0.0.1:8798/v1|fake-old" &&
     (await fetch("http://127.0.0.1:8798/calls").then(r => r.text())) === callsBefore,
   await stored("p5")
 );
@@ -102,7 +102,7 @@ await setModel("fake-three");
 await sleep(2200);
 check(
   "a probe still in flight when the model changed is discarded",
-  (await stored("p4")) === "low, medium, high|openai|http://127.0.0.1:8798/v1|fake-three",
+  (await stored("p4")) === "low, medium, high|v2|openai|http://127.0.0.1:8798/v1|fake-three",
   await stored("p4")
 );
 const raced = await evalJs(`document.querySelector('[data-profile-card="p4"] .profile-status').textContent`);
@@ -114,7 +114,7 @@ await setModel("fake-vague");
 await waitFor(`__yanState().profiles[3].reasoningProbed.endsWith("fake-vague")`, 8000);
 check(
   "a vague rejection is not mistaken for no support",
-  (await stored("p4")) === "low, medium, high, max|openai|http://127.0.0.1:8798/v1|fake-vague",
+  (await stored("p4")) === "low, medium, high, max|v2|openai|http://127.0.0.1:8798/v1|fake-vague",
   await stored("p4")
 );
 // 探着的时候亲手填了档位：手填的是定论，迟到的探测不能盖掉
@@ -125,7 +125,7 @@ await evalJs(`${levelsField}.value = "medium, high"; ${levelsField}.dispatchEven
 await sleep(2200);
 check(
   "hand-filled levels typed during a probe win over its late result",
-  (await stored("p4")) === "medium, high|manual|openai|http://127.0.0.1:8798/v1|fake-slow",
+  (await stored("p4")) === "medium, high|manual|v2|openai|http://127.0.0.1:8798/v1|fake-slow",
   await stored("p4")
 );
 // 记过 none 的模型换成照单全收的：旧的 none 不能跟着走，按四档
@@ -135,7 +135,7 @@ await setModel("fake-mute");
 await waitFor(`__yanState().profiles[3].reasoningProbed.endsWith("fake-mute")`, 8000);
 check(
   "stale levels are dropped when a new model accepts the field",
-  (await stored("p4")) === "low, medium, high, max|openai|http://127.0.0.1:8798/v1|fake-mute",
+  (await stored("p4")) === "low, medium, high, max|v2|openai|http://127.0.0.1:8798/v1|fake-mute",
   await stored("p4")
 );
 // 亲手填的档位是定论：测试连接不重探，状态行照实写
@@ -157,7 +157,7 @@ await sleep(100);
 await evalJs(`document.querySelector("#closeSettings").click(); true`);
 await sleep(300);
 await pick("p2");
-await waitFor(`__yanState().profiles[1].reasoningProbed === "openai|http://127.0.0.1:8798/v1/|fake-three"`, 8000);
+await waitFor(`__yanState().profiles[1].reasoningProbed === "v2|openai|http://127.0.0.1:8798/v1/|fake-three"`, 8000);
 check("changing the base URL makes the next pick probe again", true);
 await evalJs(`document.querySelector("#openSettings").click(); true`);
 await sleep(300);
