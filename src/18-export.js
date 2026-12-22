@@ -61,7 +61,7 @@ function conversationMarkdown(c) {
       );
       continue;
     }
-    if (m.role === "user" && m.relay) {
+    if (m.role === "user" && !isHumanQuestion(m)) {
       // 回报不是用户的话：标题写清是哪一类（帮手、后台指令、定时），正文原样照录——少了它，导出的只是一行点名
       const report = String(m.content || "").trim();
       if (report) lines.push(`## ${[...new Set(m.relay.map(relayClassText))].join(" · ")}`, "", exportFencedText(report), "");

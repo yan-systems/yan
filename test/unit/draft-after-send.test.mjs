@@ -122,9 +122,13 @@ function draftContext(session = newSession(), { storage, events, locks } = {}) {
       "attachmentKeepIds",
       "tailDraft",
       "tailKey",
+      "putTailDraft",
       "TAIL_DRAFT_PREFIX",
       "oldTailDraft",
       "takeOldTail",
+      "copyableTails",
+      "copyOtherTail",
+      "scope: () => bootstrap.store",
       "setPreparing: value => { sendPreparing = value; }",
       "claimTabId",
       "adoptOrphanTails",
@@ -435,6 +439,36 @@ test("活页签的续稿不算孤儿：另一页不搬它，也不盖自己的",
   assert.equal(b.f.oldTailDraft("A"), undefined);
 });
 
+test("别家浏览器里活页签的续稿不当孤儿：收编只认本浏览器页签的格", async t => {
+  const storageA = newStorage(),
+    storageB = newStorage(),
+    locksA = newLocks(),
+    locksB = newLocks();
+  const pageA = {};
+  const a = composerFixture(t, { storage: storageA, locks: locksA.forPage(pageA) });
+  await a.f.claimTabId();
+  a.settle("A");
+  const tailAt = a.f.tailKey("A");
+  const shared = a.f.store.drafts;
+  a.restore();
+  // 浏览器 B：另一份 localStorage、另一份 Web Locks，看不见浏览器 A 里还活着的页签
+  const pageB = {};
+  const b = draftContext(newSession(), { storage: storageB, locks: locksB.forPage(pageB) });
+  const restoreB = b.f.useComposer(b.input);
+  t.after(restoreB);
+  await b.f.claimTabId();
+  b.f.store.drafts = shared;
+  assert.equal(await b.f.adoptOrphanTails(), 0, "别家浏览器的续稿不当孤儿");
+  assert.equal(shared[tailAt].text, "A tail", "A 活页签的续稿格原样留着");
+  assert.equal(shared["tail:A"], undefined, "没有搬成旧续稿");
+  assert.equal(b.f.oldTailDraft("A"), undefined);
+  // 合并过后 A 页仍认自己的续稿：再打字照旧写进自己的格，不覆盖共享草稿
+  assert.equal(a.f.tailDraft("A").text, "A tail");
+  a.f.putTailDraft("A", { text: "A tail 再添一行", attachments: [], quote: null });
+  assert.equal(shared[tailAt].text, "A tail 再添一行");
+  assert.equal(shared.A.text, "other A", "别页写下的共享草稿没被盖掉");
+});
+
 test("孤儿续稿不盖已有的旧续稿格；没有 Web Locks 时安全降级原样留着", async t => {
   const locks = newLocks();
   const deadAt = "tail:dead:A";
@@ -464,24 +498,30 @@ test("孤儿续稿不盖已有的旧续稿格；没有 Web Locks 时安全降级
 });
 
 test("死页签留下的空续稿格顺手清掉，活页签的空续稿不动", async t => {
-  const locks = newLocks();
+  const storage = newStorage(),
+    locks = newLocks();
   const livePage = {};
-  const liveCtx = draftContext(newSession(), { locks: locks.forPage(livePage) });
+  const liveCtx = draftContext(newSession(), { storage, locks: locks.forPage(livePage) });
   const restoreLive = liveCtx.f.useComposer(liveCtx.input);
   await liveCtx.f.claimTabId();
   const liveAt = liveCtx.f.tailKey("A");
   restoreLive();
+  const deadPage = {};
+  const deadCtx = draftContext(newSession(), { storage, locks: locks.forPage(deadPage) });
+  await deadCtx.f.claimTabId();
+  const deadAt = deadCtx.f.tailKey("A");
+  locks.end(deadPage); // 这一页结束了，锁放开
   const pageB = {};
-  const b = draftContext(newSession(), { locks: locks.forPage(pageB) });
+  const b = draftContext(newSession(), { storage, locks: locks.forPage(pageB) });
   const restoreB = b.f.useComposer(b.input);
   t.after(restoreB);
   await b.f.claimTabId();
   b.f.store.drafts = {
-    "tail:deadEmpty:A": { text: "", attachments: [], quote: null, updatedAt: 1 },
+    [deadAt]: { text: "", attachments: [], quote: null, updatedAt: 1 },
     [liveAt]: { text: "", attachments: [], quote: null, updatedAt: 2 }
   };
   assert.equal(await b.f.adoptOrphanTails(), 0, "空续稿不计入收编数");
-  assert.equal("tail:deadEmpty:A" in b.f.store.drafts, false, "死页签的空续稿已清掉");
+  assert.equal(deadAt in b.f.store.drafts, false, "死页签的空续稿已清掉");
   assert.equal(liveAt in b.f.store.drafts, true, "活页签的格不动");
 });
 
@@ -738,4 +778,71 @@ test("点发送进入备寄：旧续稿入口随即禁用，寄完恢复", async
     await sending;
     restore();
   }
+});
+
+test("旧格式和其它页签的续稿可按需复制，不搬源稿；多个候选按实际日期排列", async t => {
+  const storage = newStorage(),
+    locks = newLocks(),
+    pageA = {};
+  const a = composerFixture(t, { storage, locks: locks.forPage(pageA) });
+  await a.f.claimTabId();
+  a.settle("A", { quote: { text: "活页引文", messageId: "" } });
+  const liveAt = a.f.tailKey("A"),
+    shared = a.f.store.drafts;
+  shared["tail:legacy-closed:A"] = {
+    text: "旧版正文",
+    attachments: [{ id: "old-file", name: "旧稿附件" }],
+    quote: { text: "旧版引文", messageId: "" },
+    updatedAt: "2026-01-01T00:00:00Z"
+  };
+  shared[liveAt].updatedAt = "2026-02-01T00:00:00Z";
+  shared["tail:other:Z"] = { text: "另一段正文", attachments: [], quote: null };
+  a.restore();
+  const b = composerFixture(t, { storage: newStorage(), locks: newLocks().forPage({}) });
+  await b.f.claimTabId();
+  b.f.store.drafts = shared;
+  b.f.open("A");
+  assert.equal(await b.f.adoptOrphanTails(), 0);
+  const choices = b.f.copyableTails("A");
+  assert.deepEqual(
+    choices.map(x => x.at),
+    [liveAt, "tail:legacy-closed:A"]
+  );
+  assert.equal(b.input.value, "other A");
+  assert.equal(b.f.copyOtherTail("A", choices[1].at, JSON.stringify(choices[1].draft), b.f.scope()), true);
+  assert.equal(b.input.value, "旧版正文");
+  assert.equal(b.f.extras().quote.text, "旧版引文");
+  assert.equal(b.f.extras().attachments[0].id, "old-file");
+  assert.equal(shared["tail:legacy-closed:A"].text, "旧版正文");
+  assert.equal(shared[liveAt].text, "A tail");
+  assert.equal(shared.A.text, "other A");
+  assert.equal(b.f.copyableTails("A").length, 0, "本页已有独立续稿，不能再覆盖");
+  assert.equal(b.f.copyOtherTail("A", choices[0].at, JSON.stringify(choices[0].draft), b.f.scope()), false);
+  // 来源页继续写自己那格，独立复制稿不变。
+  a.f.putTailDraft("A", { text: "A changed", attachments: [], quote: null });
+  assert.equal(shared[liveAt].text, "A changed");
+  assert.equal(b.f.tailDraft("A").text, "旧版正文");
+  assert.equal(shared.A.text, "other A");
+});
+
+test("候选菜单打开后来源变更、换根、换对话或备寄：不得复制过期稿", t => {
+  const b = composerFixture(t);
+  b.f.store.drafts = { A: local("shared"), "tail:legacy:A": local("old") };
+  b.f.open("A");
+  const scope = b.f.scope(),
+    choice = b.f.copyableTails("A")[0],
+    expected = JSON.stringify(choice.draft);
+  b.f.store.drafts[choice.at] = local("changed");
+  assert.equal(b.f.copyOtherTail("A", choice.at, expected, scope), false);
+  b.f.store.drafts[choice.at] = local("old");
+  b.f.setPreparing(true);
+  assert.equal(b.f.copyOtherTail("A", choice.at, expected, scope), false);
+  b.f.setPreparing(false);
+  b.f.open("B");
+  assert.equal(b.f.copyOtherTail("A", choice.at, expected, scope), false);
+  b.f.open("A");
+  b.f.changeScope();
+  assert.equal(b.f.copyOtherTail("A", choice.at, expected, scope), false);
+  assert.equal(b.f.tailDraft("A"), undefined);
+  assert.equal(b.f.store.drafts[choice.at].text, "old");
 });

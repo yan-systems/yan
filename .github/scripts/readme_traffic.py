@@ -1,14 +1,12 @@
 """Archive daily GitHub clone counts and render a public aggregate badge."""
 import argparse
 import datetime
-import http.client
 import json
 import os
 import pathlib
-import sys
 import time
-import urllib.error
-import urllib.request
+
+from readme_github_api import request_json
 
 # Maintainer-provided GitHub Traffic screenshot, covering Nov 17–30, 2026.
 # Earlier traffic is unavailable; never add overlapping API days to this seed.
@@ -17,14 +15,10 @@ BASELINE_END = "2026-11-30"
 BASELINE_COUNT = 16939
 
 ATTEMPTS = 3
-# A primary limit that resets later than this would outlast the job anyway.
-RETRY_WAIT_CAP = 120
 # The refresh job has five minutes in all. Fetching may use this much of it;
 # a retry that would wait past the deadline is skipped so the publish step
 # still gets to commit the clone days already saved (they expire after 14 days).
 FETCH_BUDGET = int(os.environ.get("TRAFFIC_FETCH_BUDGET", "150"))
-# One request may not hang longer than this; with a budget it is clamped to the time left.
-REQUEST_TIMEOUT = 30
 
 
 def merge_days(days, payload):
@@ -60,105 +54,10 @@ def render_badge(days, downloads):
     )
 
 
-def transient(code):
-    """Rate limits and upstream outages deserve another ask; other 4xx do not."""
-    return code in (403, 429) or 500 <= code < 600
-
-
-def describe(error):
-    """GitHub's own words and limit headers; a red run has to explain itself."""
-    headers = error.headers or {}
-    body = error.read().decode("utf-8", "replace")
-    try:
-        message = (json.loads(body) or {}).get("message") or ""
-    except (ValueError, AttributeError):
-        message = ""
-    detail = " ".join((message or body).split())[:200]
-    fields = " ".join(f"{name}={headers.get(name)!r}"
-                      for name in ("retry-after", "x-ratelimit-remaining", "x-ratelimit-reset"))
-    return f"HTTP {error.code} {error.url}: {detail} ({fields})"
-
-
-def retry_wait(error, attempt):
-    """Seconds to wait before asking again, or None when it is not worth it."""
-    headers = error.headers or {}
-
-    def seconds(name):
-        value = (headers.get(name) or "").strip()
-        return int(value) if value.isdigit() else None
-
-    wait = seconds("retry-after")
-    if wait is None and (headers.get("x-ratelimit-remaining") or "").strip() == "0":
-        reset = seconds("x-ratelimit-reset")
-        if reset is not None:
-            wait = max(0, reset - int(time.time())) + 1
-    if wait is None:
-        wait = 2 ** attempt
-    return wait if wait <= RETRY_WAIT_CAP else None
-
-
 def fetch_json(repo, path, token, deadline=None):
-    """One GET, with the retries GitHub asks of clients that get refused.
-
-    A rate limited 403 or an upstream 5xx is re-asked, and a refusal that
-    outlasts the retries has to say why. The waits are this script's own: it
-    doubles from one second because the whole job has five minutes and the
-    fetch half defaults to a 150-second budget (`FETCH_BUDGET`). The
-    contributions feed, which runs without that deadline, starts
-    abuse-detection 403s at a minute instead. Kept here rather than shared so
-    both workflow scripts stay standalone, each with its own token, budget and
-    path filters.
-
-    deadline: a hard budget. No request starts once it has passed, each
-    request's own timeout is clamped to the time left, and a retry that would
-    wait past it is skipped. The clone archive is saved before the download
-    half runs, so the publish step still commits it.
-    """
+    """One GET using the shared retry policy and this job's shorter budget."""
     url = f"https://api.github.com/repos/{repo}/{path}"
-    for attempt in range(ATTEMPTS):
-        left = None if deadline is None else deadline - time.time()
-        if left is not None and left <= 0:
-            print(f"fetch budget spent before asking for {path}", file=sys.stderr)
-            raise TimeoutError(f"fetch budget spent before {path}")
-        request = urllib.request.Request(
-            url,
-            headers={
-                "Authorization": "Bearer " + token,
-                "Accept": "application/vnd.github+json",
-                "X-GitHub-Api-Version": "2022-11-28",
-            },
-        )
-        try:
-            with urllib.request.urlopen(request, timeout=REQUEST_TIMEOUT if left is None
-                                        else max(1.0, min(REQUEST_TIMEOUT, left))) as response:
-                return json.load(response)
-        except urllib.error.HTTPError as error:
-            note = describe(error)
-            again = transient(error.code) and attempt + 1 < ATTEMPTS
-            wait = retry_wait(error, attempt) if again else None
-            if wait is not None and deadline is not None and time.time() + wait > deadline:
-                print(f"{note}; retry in {wait}s would overrun the fetch budget", file=sys.stderr)
-                raise
-            if wait is None:
-                print(note, file=sys.stderr)
-                raise
-            print(f"{note}; retrying in {wait}s", file=sys.stderr)
-            time.sleep(wait)
-        except (urllib.error.URLError, TimeoutError, ConnectionError, http.client.HTTPException) as error:
-            # Network-layer failures (timeouts, resets, DNS, a body cut off
-            # mid-read) carry no status code or limit headers: retry them like
-            # an upstream 5xx, still bounded by the fetch budget, and surface
-            # the last error once the attempts end.
-            note = f"request failed: {error}"
-            wait = min(2 ** attempt, RETRY_WAIT_CAP) if attempt + 1 < ATTEMPTS else None
-            if wait is not None and deadline is not None and time.time() + wait > deadline:
-                print(f"{note}; retry in {wait}s would overrun the fetch budget", file=sys.stderr)
-                raise
-            if wait is None:
-                print(note, file=sys.stderr)
-                raise
-            print(f"{note}; retrying in {wait}s", file=sys.stderr)
-            time.sleep(wait)
+    return request_json(url, token, attempts=ATTEMPTS, deadline=deadline)
 
 
 def fetch_clones(repo, token, deadline=None):

@@ -921,12 +921,24 @@ async function workToggleEditor(path = "") {
     await workActivate(work.active);
     return;
   }
-  const scope = { workdir: work.root, path: tab.path, roam: false };
+  const scope = { workdir: work.root, path: tab.path, roam: false },
+    rootRev = work.rootRev,
+    revision = viewerRevision;
+  // 改名会原地改页签的 path，同一张签不等于同一份读取请求。借看别件也不一定换签。
+  // 只为当时的路径、根与预览装编辑稿，否则旧 scope 会让新名字下的稿一直保存失败。
+  const stillOpening = () =>
+    work.open &&
+    work.rootRev === rootRev &&
+    work.root === scope.workdir &&
+    viewerRevision === revision &&
+    work.tabs[work.active] === tab &&
+    tab.path === scope.path &&
+    !workDrafts.has(scope.path);
   try {
     const extension = fileExtension(tab.path),
       office = ["docx", "xlsx", "odt", "ods"].includes(extension);
     const data = await bridge("/api/work/read", { ...scope, editor: office ? "office" : true }, AbortSignal.timeout(8000));
-    if (!work.open || work.tabs[work.active] !== tab || workDrafts.has(tab.path)) return;
+    if (!stillOpening()) return;
     if (typeof data.sig !== "string" || !data.sig) throw Error(t("取回失败"));
     workRememberPosition();
     if (office) {
@@ -934,7 +946,7 @@ async function workToggleEditor(path = "") {
         text = JSON.stringify(fields.map(field => field.value)),
         reader = await viewerReader({ file: tab.path }),
         preview = await officeInlinePreview(reader, tab.path.split("/").pop(), data.parts, extension, fields);
-      if (!work.open || work.tabs[work.active] !== tab || workDrafts.has(tab.path) || viewerHost !== "stage") return;
+      if (!stillOpening() || viewerHost !== "stage") return;
       const position = workPositions.get(tab.path) || workCapturePosition();
       workDrafts.set(tab.path, {
         scope,
@@ -953,7 +965,7 @@ async function workToggleEditor(path = "") {
     workActivate(work.active);
     $("#fileViewerStage .work-file-editor")?.focus({ preventScroll: true });
   } catch (error) {
-    toast(t`打开失败：${errorDetail(error, 120)}`);
+    if (stillOpening()) toast(t`打开失败：${errorDetail(error, 120)}`);
   }
 }
 // 有未存的稿要离开（退出编辑、叉掉页签）：问「存还是弃」——点别处即留下接着改。

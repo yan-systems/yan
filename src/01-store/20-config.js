@@ -320,6 +320,46 @@ function takeMemoryClash(category) {
   memoryClashes.delete(category);
   return text;
 }
+// 比稿的实际内容，不让仅 updatedAt 不同的同一份稿误作冲突。
+function sameDraftContent(a, b) {
+  const parts = value => {
+    const draft = normalizeDraft(value);
+    return [draft.text, draft.attachments, draft.quote];
+  };
+  return JSON.stringify(parts(a)) === JSON.stringify(parts(b));
+}
+// 普通主稿在同一键上两边确实各自改过：共享一格保持磁盘那份，本页稿转入自己的续稿格。
+function preserveDraftConflicts(drafts, base, mine, theirs) {
+  for (const key of Object.keys(mine || {})) {
+    if (!key || key.includes(":") || !theirs?.[key]) continue; // 旁注、已有续稿及明确删除仍沿用原合并
+    const my = normalizeDraft(mine[key]),
+      remote = normalizeDraft(theirs[key]);
+    if (
+      sameDraftContent(my, base?.[key]) ||
+      sameDraftContent(remote, base?.[key]) ||
+      sameDraftContent(my, remote) ||
+      sameDraftContent(my, null) ||
+      sameDraftContent(remote, null)
+    )
+      continue;
+    drafts[key] = theirs[key];
+    // 同一份本页已留的副本不重复生格。别页的同文稿并不保证本页能取回，不能把它当本页已有的副本。
+    const own = tailKey(key),
+      conflictPrefix = `${TAIL_DRAFT_PREFIX}conflict-${TAB_ID}-`;
+    if (
+      Object.entries(drafts).some(
+        ([at, value]) =>
+          (at === own || at === TAIL_DRAFT_PREFIX + key || (at.startsWith(conflictPrefix) && tailKeyOf(at) === key)) &&
+          sameDraftContent(value, my)
+      )
+    )
+      continue;
+    // 本页先前已有一份续稿时也不能盖它，再留一格；仍属本浏览器的名号空间。
+    const at = drafts[own] ? `${conflictPrefix}${uid()}:${key}` : own;
+    drafts[at] = mine[key];
+  }
+  return drafts;
+}
 // 三方合并：base 是上次对齐时的那份。同一样东西，自己没动过的取对方的，自己动过的取自己的；
 // 模型、卷宗按 id 逐件比，记忆按类名比，设置与草稿按键逐项比；用量取对方的、加上这边还没确认写下的（unsettled，缺省按基准相减），不互相抹掉
 function mergeConfig3(base, mine, theirs, unsettled = null, keepMemory = null) {
@@ -415,7 +455,7 @@ function mergeConfig3(base, mine, theirs, unsettled = null, keepMemory = null) {
     memory: {
       items: mergeMemoryItems(base.memory?.items, mine.memory?.items, theirs.memory?.items, keepMemory)
     },
-    drafts: keyed(base.drafts, mine.drafts, theirs.drafts)
+    drafts: preserveDraftConflicts(keyed(base.drafts, mine.drafts, theirs.drafts), base.drafts, mine.drafts, theirs.drafts)
   };
 }
 // 磁盘上的一份配置换进来：设置、模型、记忆、草稿；不动对话暂存和浏览器里的删除记号。
@@ -491,7 +531,7 @@ function mergeConfig(config) {
       )
     ]
   });
-  store.drafts = { ...store.drafts, ...disk.drafts };
+  store.drafts = preserveDraftConflicts({ ...store.drafts, ...disk.drafts }, {}, store.drafts, disk.drafts);
   if (!profiles().some(p => p.id === store.settings.activeProfileId)) store.settings.activeProfileId = profiles()[0]?.id || "";
 }
 // 没有可用的共同基准（旧版缓存、浏览器只丢了基准、头一回碰到另一个存储根）时，

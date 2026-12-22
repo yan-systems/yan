@@ -21,7 +21,7 @@ function contextEstimate(c, draft = "", pending = null, profile = activeProfile(
   if (marker?.summary) n += 12 + estimateText(marker.summary);
   const source = c.messages.slice(contextIndex + 1).filter(m => m.status !== "error" && ["user", "assistant"].includes(m.role)),
     // 案上有待发的东西时，下一问就是它；历史里最后一问不再是「最新一问」，它的附件只按摘要算
-    lastUser = pending ? null : source.findLast(m => m.role === "user"),
+    lastUser = pending ? null : source.findLast(isHumanQuestion),
     // 用户发的图只留最新的一批（见 keptImageQuestion）
     pictured = keptImageQuestion(source, lastUser?.id);
   const filesOf = (files, latest, images = latest) => {
@@ -112,11 +112,12 @@ async function openContextMenu(anchor) {
   const c = currentConversation();
   if (!c || anchor.dataset.busy) return;
   const source = compactable(c),
-    turns = source.filter(m => m.role === "user").length;
+    turns = source.filter(isHumanQuestion).length,
+    answers = source.filter(m => m.role === "assistant").length;
   if (turns < 2) return toast(conversationRunning(c.id) || runningElsewhere(c.id) ? t("作答中，稍后再撮") : t("对话还短，不必撮要"));
   const ok = await askConfirm({
     title: t("撮要前文？"),
-    body: t`此前的 ${turns} 问 ${source.length - turns} 答会由模型撮要成一份（目标、事实、决定、改过的文件、待办），此后每一问只带这份撮要与其后的消息。页面上的记录都还在，只是折起来。`,
+    body: t`此前的 ${turns} 问 ${answers} 答会由模型撮要成一份（目标、事实、决定、改过的文件、待办），此后每一问只带这份撮要与其后的消息。页面上的记录都还在，只是折起来。`,
     ok: t("撮要")
   });
   if (!ok) return;
@@ -147,7 +148,7 @@ function renderOutline() {
   // 压缩过的前文在页上折着，导航条上也不列它们的问；「展开前文」后再列出来
   const c = currentConversation(),
     foldAt = c && !c.showCompacted ? lastContextIndex(c.messages, { withSummary: true }) : -1,
-    users = c && view === "chat" ? c.messages.slice(foldAt + 1).filter(m => m.role === "user" && !m.relay) : [];
+    users = c && view === "chat" ? c.messages.slice(foldAt + 1).filter(isHumanQuestion) : [];
   if (users.length < 2) {
     rail.classList.add("hidden");
     setHtmlIfChanged(rail, "");

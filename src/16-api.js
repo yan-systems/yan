@@ -218,8 +218,16 @@ function normalizeReasoning(level) {
 // 模型认的档位（不含「关」）：配置里填的（或探到的）优先，否则通用四档；一律按由低到高排，不管填写或报错里是什么顺序。
 // 填的是 none：这个模型不认思考档位（探测时接口说不认识 reasoning_effort），菜单上只剩「默认」
 /** @param {Profile} profile */
+function profileReasoningText(profile) {
+  // 旧档位只对记录时的接口、地址及模型有效。探测挂起或失败时也不能沿用另一模型的档位。
+  const mark = String(profile?.reasoningProbed || ""),
+    key = reasoningProbeKey(profile);
+  if (mark && mark !== key && mark !== `manual|${key}`) return "";
+  return String(profile?.reasoningLevels || "");
+}
+/** @param {Profile} profile */
 function profileReasoningLevels(profile) {
-  const raw = String(profile?.reasoningLevels || "").toLowerCase();
+  const raw = profileReasoningText(profile).toLowerCase();
   if (raw.trim() === "none") return [];
   const listed = raw.split(/[\s,，、/|]+/).filter(item => REASONING_ORDER.includes(item) && item !== "none");
   return listed.length
@@ -293,7 +301,7 @@ function learnReasoningLevels(profile, message, sent) {
 // 档位有定表的接口（Anthropic、DashScope、ChatGPT 订阅）由桥接照表回同样的报错，不必另走一路。回值是探到的几档，没探成给 null
 /** @param {Profile} profile 探的是这个模型此刻的身份 */
 function reasoningProbeKey(profile) {
-  return `${anthropicLike(profile) ? "anthropic" : "openai"}|${String(profile?.baseUrl || "").trim()}|${String(profile?.model || "").trim()}`;
+  return `v2|${profileApi(profile)}|${String(profile?.baseUrl || "").trim()}|${String(profile?.model || "").trim()}`;
 }
 // 探过、或用户亲手填过档位（记成 manual|键——手填的是定论，测试连接也不重探；换了模型才作废）。
 // 旧版只有 reasoningLevels、没有探过的标记（那时的档位是手填或从报错里学来的）：当手填的，绑在当前身份上，首次探测不能把它冲掉
@@ -312,6 +320,7 @@ function reasoningProbed(profile) {
 function reasoningManual(profile) {
   return !!profile?.model && profile.reasoningProbed === `manual|${reasoningProbeKey(profile)}`;
 }
+const reasoningProbeClaims = new Map();
 // 走到这里就是身份变了（或亲手要求重探）：此前记的档位是旧模型的，一律不沿用——接口照单全收就按通用四档，
 // 不然旧模型的 none 会跟着新模型走，把一个认档位的模型永远标成不认
 /**
@@ -320,7 +329,18 @@ function reasoningManual(profile) {
  */
 async function probeReasoningLevels(profile, force = false) {
   if (!profile?.model || (!force && reasoningProbed(profile))) return null;
-  const key = reasoningProbeKey(profile);
+  const key = reasoningProbeKey(profile),
+    scope = bootstrap.store,
+    owner = profile.id || profile,
+    claim = {},
+    originallyLive = profiles().some(item => item.id === profile.id);
+  reasoningProbeClaims.set(owner, claim);
+  // 所属根、身份、探测代次和手填状态在实际写入时必须仍匹配；HTTP 头和正文可能隔很久才到。
+  const current = () => {
+    if (bootstrap.store !== scope || reasoningProbeClaims.get(owner) !== claim) return false;
+    const live = profiles().find(item => item.id === profile.id);
+    return (!originallyLive || !!live) && ![profile, live].some(item => item && (reasoningProbeKey(item) !== key || reasoningManual(item)));
+  };
   const controller = new AbortController(),
     timer = setTimeout(() => controller.abort(), 20000);
   try {
@@ -331,8 +351,7 @@ async function probeReasoningLevels(profile, force = false) {
     });
     // 探着探着模型被换了：这份结果是旧模型的，作废；探着的时候用户亲手填了档位：手填的是定论，也作废。
     // 此刻表里那份也要看：配置同步可能刚把别处的改动带进来
-    const live = profiles().find(item => item.id === profile.id);
-    if ([profile, live].some(item => item && (reasoningProbeKey(item) !== key || reasoningManual(item)))) return null;
+    if (!current()) return null;
     let learned;
     if (response.ok) learned = REASONING_DEFAULT_LEVELS;
     else {
@@ -345,6 +364,7 @@ async function probeReasoningLevels(profile, force = false) {
       else if (/unknown|unrecognized|unsupported|not support|不支持|不认识/i.test(message)) learned = [];
       else learned = REASONING_DEFAULT_LEVELS;
     }
+    if (!current()) return null;
     recordReasoningLevels(profile, key, learned.length ? learned.join(", ") : "none");
     return learned;
   } catch {
@@ -352,6 +372,7 @@ async function probeReasoningLevels(profile, force = false) {
   } finally {
     clearTimeout(timer);
     controller.abort();
+    if (reasoningProbeClaims.get(owner) === claim) reasoningProbeClaims.delete(owner);
   }
 }
 /** @param {Profile} profile */
@@ -387,7 +408,13 @@ function profileForRequest(profile) {
 function profileApi(profile) {
   const api = String(profile?.api || "").toLowerCase();
   if (api === "anthropic" || api === "chatgpt" || api === "siliconflow") return api;
-  return !api && /anthropic\.com/i.test(String(profile?.baseUrl || "")) ? "anthropic" : "openai";
+  if (!api) {
+    try {
+      if (new URL(String(profile?.baseUrl || "").trim()).hostname.toLowerCase().replace(/\.$/, "") === "api.anthropic.com")
+        return "anthropic";
+    } catch {}
+  }
+  return "openai";
 }
 const anthropicLike = profile => profileApi(profile) === "anthropic";
 // 提示里有多少走了缓存，各家记法不一（OpenAI 系与桥接换过的 Anthropic、ChatGPT 订阅在 prompt_tokens_details，DeepSeek 叫 prompt_cache_hit_tokens），
@@ -689,10 +716,11 @@ async function readSse(response, assistant, { onFrame = null, live = true } = {}
         let failure = "";
         {
           // 流里夹着的报错（限流、上游掐线、桥接补的「连接中断」）：不能当没看见让半截话冒充写完了——按中断处理，已写的留着、可续写
-          if (json.error && !json.choices)
-            failure = (typeof json.error === "string" ? json.error : json.error?.message) || "接口在作答途中返回了错误";
+          if (json.error) failure = (typeof json.error === "string" ? json.error : json.error?.message) || "接口在作答途中返回了错误";
+          // 同一块的 error 优先于伪造的 stop；仍收下已有正文和用量，随后报错。
+          // 更早的正常结束块之后迟来的报错由 pump 的既有规则处理。
           const delta = json.choices?.[0]?.delta;
-          if (json.choices?.[0]?.finish_reason) {
+          if (!failure && json.choices?.[0]?.finish_reason) {
             finishReason = json.choices[0].finish_reason;
             if (!ended) finishDeadline = performance.now() + FINISH_GRACE_MS;
             ended = true;

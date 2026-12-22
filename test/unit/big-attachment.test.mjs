@@ -53,6 +53,25 @@ test("没抽出正文的文件：往后各问不取原件；这一问过大的�
   assert.ok(!f.calls.some(([route, id]) => route === "whole" && id === "bin1"), JSON.stringify(f.calls));
 });
 
+test("没抽出正文的原件按编成 base64 后的字数合计：撑过请求体预算的不整份送，给本机路径", async () => {
+  // 桥接 /api/chat 的请求体上限 32 MiB（server/http.js 的 LARGE_REQUEST_LIMIT）：一件 25.6 MB 的扫描件 PDF 编完 35.8 MB，光它自己就超了
+  const scan = { id: "scan1", name: "扫描件.pdf", kind: "file", mime: "application/pdf", size: 26861320, extracted: false },
+    half = { id: "scan2", name: "半本.pdf", kind: "file", mime: "application/pdf", size: 10 * MB, extracted: false },
+    half2 = { id: "scan3", name: "另半本.pdf", kind: "file", mime: "application/pdf", size: 10 * MB, extracted: false };
+  const f = engine({
+    scan2: { ...half, data: "data:application/pdf;base64,AAAA" },
+    scan3: { ...half2, data: "data:application/pdf;base64,BBBB" }
+  });
+  const one = await f.messageForApi({ role: "user", content: "看", attachments: [scan] }, true);
+  assert.match(text(one), /D:\\言\\附件\\scan1/);
+  assert.ok(!f.calls.some(([route, id]) => route === "whole" && id === "scan1"), JSON.stringify(f.calls));
+  // 两件各 10 MB：第一件编完约 14 MB 进得去，第二件再添就过 24 MiB 的预算，不整份送、给本机路径
+  const two = await f.messageForApi({ role: "user", content: "看", attachments: [half, half2] }, true);
+  assert.ok(two.content.some(part => part.type === "file" && part.file.filename === "半本.pdf"));
+  assert.ok(!two.content.some(part => part.type === "file" && part.file.filename === "另半本.pdf"));
+  assert.match(text(two), /D:\\言\\附件\\scan3/);
+});
+
 test("桥接：meta 只回元数据与抽出的正文，文本附件照给正文", async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "yan-meta-"));
   const { post, upload, close } = await serveFiles(root);

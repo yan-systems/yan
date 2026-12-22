@@ -197,7 +197,7 @@ async function startTurn(c, user, profile, { follow = true } = {}) {
   if (currentId === c.id) render(follow || followBottom);
   else renderHistory();
   // 头一问一发出就拟题，与作答并行：侧栏里立刻是个像样的名字，不用等一答写完；没拟成的，那一答收尾时再试
-  if (c.messages.filter(m => m.role === "user").length === 1) void maybeAutoTitle(c, profile);
+  if (isHumanQuestion(user) && c.messages.filter(isHumanQuestion).length === 1) void maybeAutoTitle(c, profile);
   await streamReply(c, assistant, profile);
 }
 // 补言：模型作答途中用户再寄来的话，是引导不是排队。先落在行迹里它到达的那一刻（一步「补言 · 待寄」）；模型正在写着，
@@ -235,7 +235,8 @@ function sendSupplement() {
     atSeq: nextStepAtSeq(assistant),
     rat: String(assistant.reasoning || "").length
   };
-  (job.queue ||= []).push({ user, step });
+  // steer：这一项要在落点递上（watchSteer 停这一轮）。断线续等（restFor）时到的补言，新轮起来时按这个记号补挂
+  (job.queue ||= []).push({ user, step, steer: true });
   (assistant.steps ||= []).push(step);
   saveStoreSoon();
   refreshSteps(assistant);

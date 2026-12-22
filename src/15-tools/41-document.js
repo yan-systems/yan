@@ -184,12 +184,7 @@ function availableDocuments(conversation) {
   const messages = conversation?.messages || [],
     // 「这一问的起点」是最近一条用户自己说的话：回报（relay）另起的一答 role 也是 user，但说的不是用户的话，
     // 不能把起点往后推（与 03-review.js 的授权口径一致），否则点名技能的说明与参考会从可读文档里消失
-    current = messages.slice(
-      Math.max(
-        0,
-        messages.findLastIndex(message => message.role === "user" && !message.relay)
-      )
-    ),
+    current = messages.slice(Math.max(0, messages.findLastIndex(isHumanQuestion))),
     noteAttachments = messages.flatMap(message =>
       (message.steps || []).filter(step => step.name === "user_note" && step.status === "done").flatMap(step => step.attachments || [])
     ),

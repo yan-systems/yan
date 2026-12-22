@@ -3,7 +3,8 @@
 // 附件的上限：单件（置于案上与收入卷宗同一道）；界面上的提示都从这里取数（见 limitLabel），改一处即可。
 // 原件直传进存储目录、不经页面的字符串（见 bridgeUpload）；单件仍卡在 256 MB：桥接不在时暂存进浏览器、导出备份，都要整份读成 data: URL，
 // 256 MB 编出来三百多 MB，再大就逼近浏览器的字符串上限。
-// 能过页面整份进上下文的另有一道 INLINE_FILE_BYTES：超过它的文本不当文本读、没抽出正文的不整份送，交给模型的是本机原件路径（同压缩包）
+// 能过页面整份进上下文的另有一道 INLINE_FILE_BYTES：超过它的文本不当文本读；没抽出正文的原件整份送出时要编成 base64，
+// 按编后字数合计卡的一道在 14-chat-engine/00-history.js 的 RAW_INLINE_BASE64，超了的不整份送，交给模型的是本机原件路径（同压缩包）
 const MB = 1024 * 1024;
 const MAX_FILE_BYTES = 256 * MB;
 const INLINE_FILE_BYTES = 32 * MB;

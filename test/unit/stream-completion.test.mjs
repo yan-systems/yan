@@ -9,7 +9,7 @@ const event = (delta = {}, finish_reason = null, extra = {}) =>
 const sse = wire => new Response(wire, { headers: { "content-type": "text/event-stream" } });
 const json = data => sse(wholeReplyEvents(data));
 
-function setup(replies = []) {
+function setup(replies = [], { compactOnOverflow = false } = {}) {
   const f = load([
     "readSse",
     "streamReply",
@@ -22,7 +22,13 @@ function setup(replies = []) {
       saveStoreSoon = saveStore = renderSendButtons = renderHistory =
         setJobLabel = refreshSteps = markDirty = renderQuota = () => {};
       noteUsage = recordUsage;
-      keepInWindow = mcpForTurn = maybeAutoCompact = maybeAutoTitle = async () => {};
+      mcpForTurn = maybeAutoCompact = maybeAutoTitle = async () => {};
+      keepInWindow = async (_p, history, _signal, overrides, options) => {
+        if (!${compactOnOverflow} || !options.overflow) return false;
+        history[0] = { role: "user", content: "摘要" };
+        invalidateRequestSize(overrides, 0);
+        return true;
+      };
       reserveTokens = () => () => {};
       replyDeliverables = async () => [];
       restFor = async () => {};
@@ -385,3 +391,59 @@ for (const error of [
     assertCharges(f, assistant, [900, 930], false);
   });
 }
+
+test("流中上下文不足、撮要后重发：两次已开的请求都按实数计量", async () => {
+  const f = setup(
+    [
+      sse(event({}, "context_length") + usageFrame(100, 11, 60) + done),
+      sse(event({ content: "已续上。" }, "stop") + usageFrame(20, 2, 10) + done)
+    ],
+    { compactOnOverflow: true }
+  );
+  const assistant = await turn(f);
+  assert.equal(assistant.status, "complete");
+  assert.equal(f.requests.length, 2);
+  assertCharges(f, assistant, [111, 22], false);
+  assert.deepEqual(assistant.usage, { prompt_tokens: 120, completion_tokens: 13, total_tokens: 133, cached_tokens: 70 });
+});
+
+test("流中上下文不足且撮要不成：只结算已打开的请求一次", async () => {
+  const f = setup([sse(event({}, "context_length") + usageFrame(100, 11, 60) + done)]);
+  const assistant = await turn(f);
+  assert.equal(assistant.status, "error");
+  assert.equal(f.requests.length, 1);
+  assertCharges(f, assistant, [111], false);
+});
+
+test("流中不足但未报量：以压缩前请求估算，不把失败流的思绪重复算进重发", async () => {
+  const f = setup(
+    [
+      sse(event({ reasoning_content: "错误前的思绪" }, "context_length") + done),
+      sse(event({ content: "已续上。", reasoning_content: "新的思绪" }, "stop") + done)
+    ],
+    { compactOnOverflow: true }
+  );
+  const assistant = await turn(f);
+  assert.equal(assistant.status, "complete");
+  assert.equal(f.requests.length, 2);
+  const first = f.requestSizes[0] + f.estimateTokens([{ content: "", reasoning_content: "错误前的思绪", tool_calls: [] }]);
+  const second = f.requestSizes[1] + f.estimateTokens([{ content: "已续上。", reasoning_content: "新的思绪", tool_calls: [] }]);
+  assertCharges(f, assistant, [first, second], true);
+});
+
+test("流中不足已记账，重发开流前用户按停：不虚估也不重复第一笔", async () => {
+  const f = setup(
+    [
+      sse(event({}, "context_length") + usageFrame(100, 11, 60) + done),
+      (signal, stop) => {
+        stop();
+        signal.throwIfAborted();
+      }
+    ],
+    { compactOnOverflow: true }
+  );
+  const assistant = await turn(f);
+  assert.equal(assistant.status, "stopped");
+  assert.equal(f.requests.length, 2);
+  assertCharges(f, assistant, [111], false);
+});

@@ -145,6 +145,12 @@ function tailKeyOf(at) {
     cut = rest.indexOf(":");
   return cut < 0 ? rest : rest.slice(cut + 1);
 }
+// 冲突备份的所有者段是合成名；不存在对应的页面锁，不能据此判断孤儿。
+/** @param {string} at */
+function isConflictTailKey(at) {
+  const prefix = TAIL_DRAFT_PREFIX + "conflict-";
+  return at.startsWith(prefix) && at.indexOf(":", prefix.length) > prefix.length;
+}
 /** 本页签某一键未寄出的续稿（没有即 undefined） @param {string} key @returns {Draft | undefined} */
 function tailDraft(key) {
   const draft = store.drafts?.[tailKey(key)];
@@ -188,6 +194,12 @@ function dropTailDrafts(key) {
 // 把它收成无页签旧续稿 tail:<键>，走同一道「取回旧续稿」入口，不静默删掉用户打的字。
 // 同一键有几格死页签续稿时取最新的一格（其余原样留着，不丢字）；该键已有旧续稿格时不盖。
 // 列不出活页签（没有 Web Locks，或查询失败）时整件事不做：分不清哪格是死页签，宁可原样留着。
+// 只收编本浏览器页签（名号带着本浏览器的 BROWSER_ID）留下的格：Web Locks 只在自家浏览器里看得见，
+// 别家浏览器的活页签在这儿查不到、不能当死页签；不带浏览器号的旧名号分不清出自哪家，同样原样留着。
+// 旧配置里可能是数值修订；新草稿用 ISO 字符串，Number(ISO) 会得 NaN。
+function draftTime(value) {
+  return Number(value) || Date.parse(String(value || "")) || 0;
+}
 async function adoptOrphanTails() {
   const locks = typeof navigator === "undefined" ? null : navigator.locks;
   if (typeof locks?.query !== "function" || !store.drafts) return 0;
@@ -202,16 +214,17 @@ async function adoptOrphanTails() {
     const name = String(lock?.name || "");
     if (name.startsWith(TAB_LOCK_PREFIX)) live.add(name.slice(TAB_LOCK_PREFIX.length));
   }
+  const ownTab = tab => !!BROWSER_ID && tab.startsWith(`${BROWSER_ID}~`);
   const newest = new Map();
   let pruned = 0;
   for (const [at, value] of Object.entries(store.drafts)) {
-    if (!at.startsWith(TAIL_DRAFT_PREFIX)) continue;
+    if (!at.startsWith(TAIL_DRAFT_PREFIX) || isConflictTailKey(at)) continue;
     const rest = at.slice(TAIL_DRAFT_PREFIX.length),
       cut = rest.indexOf(":");
     if (cut < 0) continue;
     const tab = rest.slice(0, cut),
       key = rest.slice(cut + 1);
-    if (!key || key.includes(":") || live.has(tab)) continue;
+    if (!key || key.includes(":") || live.has(tab) || !ownTab(tab)) continue;
     const draft = normalizeDraft(value);
     if (!draft.text && !draft.attachments.length && !draft.quote) {
       delete store.drafts[at];
@@ -219,7 +232,7 @@ async function adoptOrphanTails() {
       continue;
     }
     const prev = newest.get(key);
-    if (!prev || Number(draft.updatedAt || 0) > Number(prev.draft.updatedAt || 0)) newest.set(key, { at, draft });
+    if (!prev || draftTime(draft.updatedAt) > draftTime(prev.draft.updatedAt)) newest.set(key, { at, draft });
   }
   let adopted = 0;
   for (const [key, { at, draft }] of newest) {
@@ -244,14 +257,43 @@ function oldTailDraft(key) {
   const draft = store.drafts?.[TAIL_DRAFT_PREFIX + key];
   return draft ? normalizeDraft(draft) : undefined;
 }
-/** 取回这一键的旧续稿：搬成本页签的续稿、删掉旧格；眼前正看着这一键时输入框也换成它 @param {string} [key] @returns {boolean} */
+// 额外冲突格不是孤儿。没有本页私稿时，按需复制一份，仍保留原格。
+/** @param {string} key @returns {Draft|undefined} */
+function conflictTailDraft(key) {
+  if (!key || key.includes(":") || tailDraft(key)) return undefined;
+  const time = value => Number(value) || Date.parse(String(value || "")) || 0;
+  let newest;
+  for (const [at, value] of Object.entries(store.drafts || {})) {
+    if (!isConflictTailKey(at) || tailKeyOf(at) !== key) continue;
+    const draft = normalizeDraft(value);
+    if (!draft.text && !draft.attachments.length && !draft.quote) continue;
+    if (!newest || time(draft.updatedAt) > time(newest.updatedAt)) newest = draft;
+  }
+  return newest;
+}
+/** @param {string} key */
+function copyConflictTail(key) {
+  if (sendPreparing || key !== draftKey()) return false;
+  const draft = conflictTailDraft(key);
+  if (!draft) return false;
+  putTailDraft(key, { ...draft, attachments: draft.attachments.map(file => ({ ...file })) });
+  restoreDraft();
+  renderSendButtons();
+  return true;
+}
+/** 取回旧续稿；没有真正的旧格时，复制而不搬走冲突备份。 @param {string} [key] @returns {boolean} */
 function takeOldTail(key = draftKey()) {
   // 备寄期间不取（入口也已禁用）：寄出按点发送那一刻的稿相减，这时取回的旧稿会被剪掉刚发出的那段开头
   if (sendPreparing) return false;
   const draft = oldTailDraft(key);
-  if (!draft) return false;
+  if (!draft) return copyConflictTail(key);
   delete store.drafts[TAIL_DRAFT_PREFIX + key];
   putTailDraft(key, draft);
+  showRestoredTail(key, draft);
+  return true;
+}
+/** @param {string} key @param {Draft} draft */
+function showRestoredTail(key, draft) {
   if (key === draftKey()) {
     applyDraftExtras(draft);
     const input = currentConversation() ? $("#chatInput") : $("#welcomeInput");
@@ -264,13 +306,69 @@ function takeOldTail(key = draftKey()) {
   renderOldTail();
   // 取回的稿写进输入框不走 input 事件：发送印的「空 / 有稿」与禁用状态要在这里刷一回
   renderSendButtons();
+}
+// 旧版页签名号、其它浏览器和还没收编的其它页签续稿均不能确定已无人使用。
+// 只提供显式复制的候选，不搬、不删源格；同页签已拥有续稿时仍不得覆盖。
+/** @param {string} key @returns {{at: string, draft: Draft}[]} */
+function copyableTails(key) {
+  if (!key || key.includes(":") || tailDraft(key)) return [];
+  const own = tailKey(key);
+  return Object.entries(store.drafts || {})
+    .filter(([at]) => at !== own && at !== TAIL_DRAFT_PREFIX + key && tailKeyOf(at) === key)
+    .map(([at, value]) => ({ at, draft: normalizeDraft(value) }))
+    .filter(({ draft }) => draft.text || draft.attachments.length || draft.quote)
+    .sort((a, b) => draftTime(b.draft.updatedAt) - draftTime(a.draft.updatedAt));
+}
+/** 把选定的其它页签续稿复制到本页，不改源稿。菜单打开后候选变了、换了对话或存储根、开始备寄，均不得误取。
+ * @param {string} key @param {string} at @param {string} expected @param {any} scope */
+function copyOtherTail(key, at, expected, scope) {
+  if (sendPreparing || key !== draftKey() || scope !== bootstrap.store) return false;
+  const candidate = copyableTails(key).find(item => item.at === at);
+  if (!candidate || JSON.stringify(candidate.draft) !== expected) return false;
+  const draft = { ...candidate.draft, attachments: candidate.draft.attachments.map(file => ({ ...file })) };
+  putTailDraft(key, draft);
+  showRestoredTail(key, draft);
   return true;
+}
+/** @param {Element} anchor */
+function openCopyTailMenu(anchor) {
+  if (sendPreparing) return;
+  const key = draftKey(),
+    scope = bootstrap.store,
+    choices = copyableTails(key);
+  if (!choices.length) return;
+  openMenu(
+    anchor,
+    choices.map(({ at, draft }) => {
+      const expected = JSON.stringify(draft);
+      const preview = (draft.text || draft.quote?.text || draft.attachments.map(file => file.name).join("、"))
+        .replace(/\s+/g, " ")
+        .slice(0, 80);
+      return {
+        id: at,
+        label: preview || t("附件"),
+        note: draftTime(draft.updatedAt) ? localISO(draftTime(draft.updatedAt)).replace("T", " ") : undefined,
+        run: () => {
+          if (!copyOtherTail(key, at, expected, scope)) toast(t("续稿状态已变，请重新选择"));
+        }
+      };
+    }),
+    { align: "left", kind: "copy-other-tail", key }
+  );
 }
 // 输入框前那一行「取回旧续稿」：有旧稿才出现（不自动填进框里，也不动共享草稿）；备寄期间禁用，寄完恢复
 function renderOldTail() {
-  const has = !!oldTailDraft(draftKey());
+  const key = draftKey(),
+    hasOld = !!oldTailDraft(key),
+    hasConflict = !hasOld && !!conflictTailDraft(key);
   for (const el of document.querySelectorAll("[data-take-old-tail]")) {
-    el.classList.toggle("hidden", !has);
+    el.classList.toggle("hidden", !hasOld && !hasConflict);
+    el.textContent = hasConflict ? t("复制冲突备份") : t("取回旧续稿");
+    el.disabled = sendPreparing;
+  }
+  const canCopy = copyableTails(draftKey()).length > 0;
+  for (const el of document.querySelectorAll("[data-copy-other-tail]")) {
+    el.classList.toggle("hidden", !canCopy);
     el.disabled = sendPreparing;
   }
 }
@@ -313,6 +411,21 @@ function persistDraft() {
     markDraftSynced(input);
     // 本页续稿清空后，这一键的无页签旧稿又变得可取：入口随之露出来
     if (!tailDraft(key)) renderOldTail();
+    return;
+  }
+  // 聚焦时别处的共享稿已经换进 store、但本页输入框保住的仍是原来的字。
+  // 此时继续编辑是两份独立的稿：把本页的变化留在自己的格，不能盖掉已经落盘的另一份。
+  const shared = draftRecord(),
+    localDraft = { text, attachments, quote: pendingQuote };
+  if (
+    mainDraftScope === bootstrap.store &&
+    mainDraftAt === key &&
+    mainDraftSynced !== draftSignature(shared.text, shared.attachments, shared.quote) &&
+    !sameDraftContent(shared, localDraft)
+  ) {
+    putTailDraft(key, localDraft);
+    markDraftSynced(input);
+    renderOldTail();
     return;
   }
   store.drafts ||= {};
