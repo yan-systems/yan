@@ -202,7 +202,7 @@ test("learnReasoningLevels：从报错里认出接口支持的几档，被拒的
   // 旧版只有档位没有标记的：当手填的，绑在当前身份上
   const old = { model: "m", baseUrl: "https://x/v1", reasoningLevels: "low, high" };
   assert.equal(f.reasoningProbed(old), true);
-  assert.equal(old.reasoningProbed, "manual|openai|https://x/v1|m");
+  assert.equal(old.reasoningProbed, "manual|v2|openai|https://x/v1|m");
 });
 test("isReadOnlyCommand：开发与系统检查免确认，只放行纯展示管道", () => {
   assert.equal(f.isReadOnlyCommand("git status"), true);

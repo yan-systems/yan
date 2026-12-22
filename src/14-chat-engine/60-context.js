@@ -31,7 +31,7 @@ async function compactTranscript(messages) {
       messages.map(async m =>
         m.role === "user"
           ? // 回报（帮手、后台指令、定时）也是 user 消息，说的不是用户的话：照它各自的身份写，撮要才不把它当命
-            [t`${transcriptRoleName(m)}：${clip(m.relay?.length ? m.content : quotedText(m))}${attached(m)}`]
+            [t`${transcriptRoleName(m)}：${clip(isHumanQuestion(m) ? quotedText(m) : m.content)}${attached(m)}`]
           : [
               ...(await answerForApi(m)).map(entry =>
                 entry.role === "user" ? t`途中递来：${clip(entryText(entry))}` : t`助手：${clip(entry.content)}`
@@ -101,7 +101,7 @@ async function applyCompaction(c, source, stamp, summary) {
 /** @param {Conversation} c */
 async function compactContext(c, { auto = false, before = null, profile = activeProfile(), signal = null } = {}) {
   const source = compactable(c, before);
-  if (source.filter(m => m.role === "user").length < (before ? 1 : 2)) {
+  if (before ? !source.some(m => m.role === "user") : source.filter(isHumanQuestion).length < 2) {
     if (!auto) toast(t("对话还短，不必压缩"));
     return false;
   }
@@ -375,7 +375,7 @@ async function keepInWindow(profile, history, signal, overrides, { overflow = fa
       overrides.onFold?.(false);
     }
   }
-  const task = plainContent(history.slice(0, head).findLast(m => m.role === "user")?.content).slice(0, 4000);
+  const task = (overrides.currentTask?.() ?? plainContent(history.slice(0, head).findLast(m => m.role === "user")?.content)).slice(0, 4000);
   // 这次撮要替掉的步骤与它接回正文的位置（见 00-history.js 的 answerParts）：留下的那一轮从它自己的正文起，
   // 更早的步骤、连同先前几份笔记与被它们盖掉的步骤，都随这一段退场
   const keptMsg = history[cut],

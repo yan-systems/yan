@@ -139,3 +139,73 @@ test("这一段已被删掉时，回报另起一答也不开工", async () => {
   assert.deepEqual(started, [], "没有这一段，不开工");
   assert.equal(stale.heldReports, undefined);
 });
+
+function rootMailFixture() {
+  const started = [],
+    scheduled = [];
+  const f = load([
+    "wakeWithReports",
+    "mailReport",
+    "store",
+    `install: (claim, started, scheduled) => {
+      bootstrap.store = { root: "old" };
+      claimConversation = claim;
+      requestJob = () => null;
+      profiles = () => [];
+      activeProfile = () => ({ id: "p" });
+      quotaBlocked = () => false;
+      markDirty = saveStore = () => {};
+      renderHistory = () => {};
+      startTurn = (c, user) => started.push([c, user.content]);
+      setTimeout = (fn, ms) => scheduled.push({ fn, ms });
+      preparing = async action => action();
+    }`,
+    "switchRoot: c => { bootstrap.store = { root: 'new' }; store.conversations = [c]; store.drafts = {}; mailbags.clear(); }"
+  ]);
+  const old = { id: "A", messages: [{ id: "a1", role: "assistant", content: "", status: "complete", steps: [{ id: "s1" }] }] };
+  const next = structuredClone(old);
+  const item = { report: "only old root", step: { id: "s1", title: "后台任务", status: "done" } };
+  return { f, old, next, item, started, scheduled };
+}
+
+test("回报等认领回执时切存储根：同 id 与同一步骤的副本也不收旧根信", async () => {
+  const { f, old, next, item, started, scheduled } = rootMailFixture();
+  let release;
+  f.install(() => new Promise(resolve => (release = resolve)), started, scheduled);
+  f.store.conversations = [old];
+  const waking = f.wakeWithReports(old, [item]);
+  f.switchRoot(next);
+  release(true);
+  await waking;
+  assert.deepEqual(started, []);
+});
+
+test("回报等别页松手的重试窗口切根：旧根重试不去新根开工", async () => {
+  const { f, old, next, item, started, scheduled } = rootMailFixture();
+  let claims = 0;
+  f.install(async () => ++claims > 1, started, scheduled);
+  f.store.conversations = [old];
+  await f.wakeWithReports(old, [item]);
+  assert.equal(scheduled[0].ms, 5000);
+  f.switchRoot(next);
+  await scheduled[0].fn();
+  await Promise.resolve();
+  assert.equal(claims, 1);
+  assert.deepEqual(started, []);
+});
+
+test("旧根排队的收件袋不能把新根同名收件袋提早拿走", async () => {
+  const { f, old, next, item, started, scheduled } = rootMailFixture();
+  f.install(async () => true, started, scheduled);
+  f.store.conversations = [old];
+  f.mailReport(old, item);
+  f.switchRoot(next);
+  f.mailReport(next, { ...item, report: "new root" });
+  assert.equal(scheduled.length, 2);
+  await scheduled[0].fn();
+  await Promise.resolve();
+  assert.deepEqual(started, [], "旧袋回调不碰新袋");
+  await scheduled[1].fn();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(started, [[next, "new root"]]);
+});

@@ -117,7 +117,17 @@ function normalizeStoreData(value) {
         // 借 Codex CLI 登录的「Codex 订阅」换成了官方登录的「ChatGPT 订阅」
         ...(p.api === "codex" ? { api: "chatgpt" } : {}),
         ...(p.reasoning !== undefined ? { reasoning: normalizeReasoning(p.reasoning) } : {})
-      }));
+      }))
+      .map(p => {
+        // 旧键把非 Anthropic 的接口一并写成 openai|<地址>|<模型>（硅基流动、ChatGPT 订阅也在内），
+        // 新版按真实接口分开记。旧标记按旧版在同一个 api 下会写的键认得的，迁到新键；
+        // 曾改过接口又保留地址模型的此刻分不出，宁可先认下（下次改接口即失效），也别丢手填的档位。
+        const key = reasoningProbeKey(p),
+          oldKey = `${profileApi(p) === "anthropic" ? "anthropic" : "openai"}|${String(p.baseUrl || "").trim()}|${String(p.model || "").trim()}`;
+        if (p.reasoningProbed === oldKey) p.reasoningProbed = key;
+        if (p.reasoningProbed === "manual|" + oldKey) p.reasoningProbed = "manual|" + key;
+        return p;
+      });
     settings.presets = normalizePresets(settings.presets);
     if (!settings.presets.some(preset => preset.id === settings.presetId)) settings.presetId = "";
     settings.groups = (Array.isArray(settings.groups) ? settings.groups : [])

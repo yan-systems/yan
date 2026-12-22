@@ -209,6 +209,52 @@ test("壳执行的引号串按内层脚本再扫：目录外写入仍算写，�
     assert.equal(screenCommand(command, root, opts), null, command);
 });
 
+test("内层壳的脚本是变量拼出来的时候严档拦下，字面量的数组与拼接照样扫", () => {
+  const root = "E:/Projects/Work Tree";
+  const opts = { platform: "win32" };
+  // 体检 01：数组表达式、数组变量、@h splat、变量插值——外层 PowerShell 先展开，静态只看到 $x 不能放行
+  for (const command of [
+    "Start-Process cmd -ArgumentList @('/c','echo hi > ..\\out\\t1.txt') -Wait",
+    "Start-Process -FilePath cmd.exe -ArgumentList @('/c','echo hi > ..\\out\\t2.txt') -Wait",
+    "Start-Process cmd -ArgumentList ('/c','echo hi > ..\\out\\t4.txt')",
+    "$a = '/c','echo hi > ..\\out\\t3.txt'; Start-Process cmd -ArgumentList $a -Wait",
+    "$a = @('/c','echo hi > ..\\out\\b.txt'); Start-Process cmd -ArgumentList $a -Wait",
+    "Start-Process cmd -ArgumentList (@('/c','echo hi > ..\\out\\d.txt')) -Wait",
+    "$h = @{FilePath='cmd'; ArgumentList=@('/c','echo hi > ..\\out\\g.txt')}; Start-Process @h",
+    '$x = "> ..\\out\\p1.txt"; cmd /c "echo hi $x"',
+    '$x = "> ..\\out\\p2.txt"; Start-Process cmd -ArgumentList "/c echo hi $x" -Wait',
+    '$x = "> ..\\out\\p3.txt"; powershell -c "echo hi $x"',
+    "$a = 'one','two'; Start-Process cmd -ArgumentList (@('/c','echo hi > ..\\out\\p5.txt'))",
+    // 复审：先赋字面量、后覆写成动态值——旧字面量作废，不能仍按它扫完放行
+    '$x = "echo ok"; $x = "echo $evil"; cmd /c "$x"',
+    '$x = "echo ok"; $x = $env:EVIL; cmd /c "$x"',
+    '$x = "echo ok"; $x += " $env:EVIL"; cmd /c $x',
+    '$x = "echo ok"; $x = "echo " + $env:EVIL; cmd /c "$x"',
+    "$a = '/c','echo ok > .\\ok.txt'; $a = '/c',\"echo hi $x\"; Start-Process cmd -ArgumentList $a",
+    "$a = '/c','echo ok > .\\ok.txt'; $a = $env:ARR; Start-Process cmd -ArgumentList $a"
+  ]) {
+    assert.match(screenCommand(command, root, opts) || "", /上溯|越出了工作目录|看不出/, command);
+    // 宽档与审档只看系统级写：同样的写法不因这一条被回绝
+    assert.equal(screenLoose(command, opts), null, command);
+    assert.equal(screenAutoReview(command, { ...opts, workdir: root }), null, command);
+  }
+  // 字面量的数组、字面量拼出来的照旧认字面值；写在目录之内的照旧放行
+  for (const command of [
+    "Start-Process cmd -ArgumentList @('/c','echo hi > .\\ok1.txt') -Wait",
+    "$a = '/c','echo hi > .\\ok2.txt'; Start-Process cmd -ArgumentList $a -Wait",
+    "Start-Process cmd -ArgumentList '/c','echo hi > .\\ok3.txt'",
+    '$x = "echo hi > .\\ok4.txt"; cmd /c "$x"',
+    '$x = "echo hi > .\\ok5.txt"; cmd /c $x',
+    // 以最后一次赋值为准：前面是动态值、最后一次是静态字面量，照字面量扫
+    '$x = "echo $evil"; $x = "echo hi > .\\ok6.txt"; cmd /c "$x"',
+    "$a = $env:ARR; $a = '/c','echo hi > .\\ok7.txt'; Start-Process cmd -ArgumentList $a",
+    // splat 只在引号之外找；非壳目标的普通启动不归这一条管
+    'Start-Process notepad -ArgumentList "cc @alice"',
+    'Start-Process cmd -ArgumentList "/c echo @alice"'
+  ])
+    assert.equal(screenCommand(command, root, opts), null, command);
+});
+
 test("严档只按实际落点识别带盘符的相对写路径", () => {
   const root = "E:/Projects/Work Tree";
   const opts = { platform: "win32" };
@@ -309,4 +355,64 @@ test("许多 cmd 调用与引号：判引号里的重定向不按调用数乘引
     const elapsed = performance.now() - start;
     assert.ok(elapsed < 1000, `${tier}: ${command.length} 字符耗时 ${elapsed.toFixed(1)}ms`);
   }
+});
+
+test("内层壳参数须是完整字面量，不完整的数组不按已识别片段静态放行", () => {
+  const inspect = text => screenCommand(text, "E:/Projects/Work Tree", { platform: "win32" });
+  for (const text of [
+    "Start-Process cmd -ArgumentList '/c','echo hello",
+    "Start-Process cmd -ArgumentList '/c',,'echo hello'",
+    "Start-Process cmd -ArgumentList '/c','echo hello',"
+  ])
+    assert.match(inspect(text) || "", /看不出/, text);
+  for (const text of [
+    "Start-Process cmd -ArgumentList '/c','echo hello, world'",
+    "Start-Process cmd -ArgumentList @('/c', 'echo hello') -Wait",
+    "Start-Process cmd -ArgumentList '/c','echo it''s fine'"
+  ])
+    assert.equal(inspect(text), null, text);
+});
+
+test("变量赋值也要求完整字面数组；单引号保留字面美元符", () => {
+  const inspect = text => screenCommand(text, "E:/Projects/Work Tree", { platform: "win32" });
+  for (const text of [
+    "$a = '/c','echo hello',; Start-Process cmd -ArgumentList $a",
+    "$a = '/c',,'echo hello'; Start-Process cmd -ArgumentList $a",
+    "$a = '/c','echo hello'; $a = '/c','echo revised',; Start-Process cmd -ArgumentList $a"
+  ])
+    assert.match(inspect(text) || "", /看不出/, text);
+  for (const text of [
+    "$a = '/c','echo price $'; Start-Process cmd -ArgumentList $a",
+    "Start-Process cmd -ArgumentList '/c','echo price $'"
+  ])
+    assert.equal(inspect(text), null, text);
+});
+
+test("内层壳不能把截断的调用边界当成没有脚本", () => {
+  const inspect = text => screenCommand(text, "E:/Projects/Work Tree", { platform: "win32" });
+  for (const text of [
+    "$a = '/c','echo hi > ..\\out\\x.txt'; & cmd @a",
+    "$x = 'echo hi > ..\\out\\x.txt'; cmd /c ($x)",
+    "cmd /c ('echo hi > ..\\out\\x.txt')",
+    "pwsh -c ('echo hi > ..\\out\\x.txt')",
+    "$x = 'echo hi > ..\\out\\x.txt'; pwsh -c ($x)",
+    "$a = '-c','echo hi > ..\\out\\x.txt'; & pwsh @a",
+    "$x = 'echo hi > ..\\out\\x.txt'; if ($false) { $x = 'echo safe' }; cmd /c $x",
+    "$x = 'echo hi > ..\\out\\x.txt'; function f { $x = 'echo safe' }; cmd /c $x",
+    "Start-Process cmd -ArgumentList '/d','/c','echo hi > ..\\out\\x.txt'",
+    "Start-Process cmd -ArgumentList '/d /c echo hi > ..\\out\\x.txt'"
+  ])
+    assert.ok(inspect(text), text);
+  for (const text of [
+    'cmd /c "echo price 5$"',
+    'Start-Process cmd -ArgumentList "/c","echo price 5$"',
+    "Start-Process cmd -ArgumentList '/d','/c','echo hello'",
+    "cmd /c ('echo hello')",
+    "pwsh -c ('echo hello')",
+    "$x = 'echo hi > ..\\out\\x.txt'; Start-Process cmd -ArgumentList '/c','$x'",
+    "$x = 'echo hi > ..\\out\\x.txt'; cmd /c '$x'",
+    "$x = 'echo safe'; cmd /d /c $x",
+    "Start-Process notepad -ArgumentList 'a.txt'"
+  ])
+    assert.equal(inspect(text), null, text);
 });

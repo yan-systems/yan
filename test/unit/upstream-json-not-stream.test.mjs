@@ -329,3 +329,77 @@ test("上游 200 却是空事件流：没写出字落成 error，不是可续写
   assert.match(assistant.error, /未发送结束标志/);
   assert.equal(assistant.interruptedAt, undefined, "没写出字的不给续写");
 });
+
+test("HTTP 200 包裹报错：按公开机器码而非所选协议或含空 choices 来决定是否重试", async () => {
+  const cases = [
+    ["authentication_error", null, 401],
+    ["permission_error", null, 403],
+    ["invalid_request_error", null, 400],
+    ["rate_limit_error", null, 429],
+    ["overloaded_error", null, 503],
+    ["server_error", null, 500],
+    ["api_error", null, 500],
+    ["timeout_error", null, 504],
+    ["rate_limit_error", "insufficient_quota", 402],
+    ["invalid_request_error", "slow_down", 429],
+    ["invalid_request_error", "server_is_overloaded", 503],
+    ["service_unavailable_error", null, 503],
+    ["rate_limit_error", "organization_spend_limit_exceeded", 402],
+    ["rate_limit_error", "project_spend_limit_exceeded", 402],
+    ["rate_limit_error", "api_key_spend_limit_exceeded", 402],
+    ["rate_limit_error", "organization_usage_limit_exceeded", 402],
+    ["rate_limit_error", "enforced_spend_limit_reached", 402],
+    ["conflict_error", null, 400],
+    ["unknown_future_error", null, 400]
+  ];
+  for (const profile of [openai, anthropic]) {
+    for (const [type, code, status] of cases) {
+      const wire = { type: "error", choices: [], error: { type, code, message: "fixture error" } };
+      answer(JSON.stringify(wire), "application/json");
+      const res = await ask(profile);
+      assert.equal(res.status, status, `${profile.api || "openai"}: ${type}/${code}`);
+      assert.equal(res.json.error, "fixture error");
+      assert.equal(retryable(res.status), [429, 500, 503, 504].includes(status));
+    }
+  }
+});
+
+test("空 choices 或没有 message 的 choices 不造出 stop 和 DONE", async () => {
+  for (const choices of [[], {}, [{}], [{ message: null }]]) {
+    answer(JSON.stringify({ choices, usage: { total_tokens: 0 } }), "application/json");
+    const res = await ask(openai);
+    assert.equal(res.status, 415, JSON.stringify(choices));
+    assert.match(res.json.error, /不是事件流/);
+  }
+});
+
+test("流里的 error 即使和空 choices 或 stop 在同一块也不能冒充完成", async () => {
+  const { readSse } = load(["readSse"]);
+  for (const choices of [[], [{ delta: {}, finish_reason: "stop" }]]) {
+    const wire = `data: ${JSON.stringify({ choices, error: { message: "fixture error" } })}\n\ndata: [DONE]\n\n`;
+    answer(wire, "text/event-stream");
+    const res = await ask(openai);
+    assert.equal(res.status, 200);
+    await assert.rejects(readSse(new Response(res.text), { content: "" }, { live: false }), /fixture error/);
+  }
+});
+
+test("同一报错块已带来的正文与用量保留，不被错误优先丢掉", async () => {
+  const { readSse } = load(["readSse"]);
+  const wire = `data: ${JSON.stringify({ choices: [{ delta: { content: "partial" }, finish_reason: "stop" }], usage: { total_tokens: 12 }, error: { message: "fixture error" } })}\n\n`;
+  answer(wire, "text/event-stream");
+  const res = await ask(openai),
+    target = { content: "" };
+  await assert.rejects(readSse(new Response(res.text), target, { live: false }), /fixture error/);
+  assert.equal(target.content, "partial");
+  assert.equal(target.usage.total_tokens, 12);
+});
+
+test("包裹 HTTP 200 的未知具体机器码回退已知错误类型", async () => {
+  for (const profile of [openai, anthropic]) {
+    answer(JSON.stringify({ error: { code: "new_specific_detail", type: "server_error", message: "temporary" } }), "application/json");
+    const res = await ask(profile);
+    assert.equal(res.status, 500);
+    assert.ok(retryable(res.status));
+  }
+});

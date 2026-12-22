@@ -69,14 +69,52 @@ const card = id => `document.querySelector('#messages .tool-step-delegate[data-s
 await send("Page.navigate", { url: PAGE + "preview.html" });
 await sleep(500);
 await evalJs(seed);
+// 首次租约报到可能失败：事件已绑定、页面已画出并不代表孤儿已能安全收束。
+// 在同一真实浏览器中暂扣租约回话（桥接直连和复用总线均可走），先验未知租约时不误收束，再放行并等业务状态。
+const lateLease = await send("Page.addScriptToEvaluateOnNewDocument", {
+  source: `(() => {
+    const fetchReal = window.fetch.bind(window);
+    window.__helperResumeLeaseFailures = 0;
+    window.__helperResumeAllowLease = false;
+    window.fetch = (input, init) => {
+      const path = new URL(typeof input === "string" ? input : input.url || String(input), location.href).pathname;
+      let lease = path === "/api/chats/lease";
+      if (!lease && path === "/api/bus/send" && typeof init?.body === "string") {
+        try { lease = JSON.parse(init.body).path === "/api/chats/lease"; } catch {}
+      }
+      if (lease && !window.__helperResumeAllowLease) {
+        window.__helperResumeLeaseFailures++;
+        return Promise.reject(new TypeError("测试模拟租约报到失败"));
+      }
+      return fetchReal(input, init);
+    };
+  })()`
+});
 await send("Page.navigate", { url: PAGE });
-await waitFor(openTrails);
-await waitFor(`!!${card("r1")}`);
-const reload = JSON.parse(
-  await evalJs(
-    `(c => JSON.stringify({ status: ${card("r1")}.dataset.status, goon: !!${card("r1")}.querySelector(".tool-state.goon"), meta: ${card("r1")}.querySelector(".tool-meta").textContent, step: c.messages[1].steps[0].status, sub: c.messages[1].steps[0].sub.status }))(${chat("reload")})`
-  )
+await send("Page.removeScriptToEvaluateOnNewDocument", { identifier: lateLease.identifier });
+const readReload = async () =>
+  JSON.parse(
+    await evalJs(
+      `(c => JSON.stringify({ status: ${card("r1")}.dataset.status, goon: !!${card("r1")}.querySelector(".tool-state.goon"), meta: ${card("r1")}.querySelector(".tool-meta").textContent, step: c.messages[1].steps[0].status, sub: c.messages[1].steps[0].sub.status }))(${chat("reload")})`
+    )
+  );
+try {
+  await waitFor(openTrails);
+  await waitFor(`!!${card("r1")} && window.__helperResumeLeaseFailures > 0`);
+  const pending = await readReload();
+  check(
+    "without a lease reply the helper is not mistaken for an orphan",
+    pending.status === "running" && !pending.goon && pending.step === "running" && pending.sub === "streaming",
+    JSON.stringify(pending)
+  );
+} finally {
+  await evalJs("window.__helperResumeAllowLease = true; true");
+}
+// A successful subsequent lease heartbeat, not elapsed time or a first paint, makes the orphan safe to recover.
+await waitFor(
+  `(${openTrails}) && ${card("r1")}?.dataset.status === "interrupted" && !!${card("r1")}.querySelector(".tool-state.goon") && ${chat("reload")}.messages[1].steps[0].sub.status === "interrupted"`
 );
+const reload = await readReload();
 check(
   "a helper cut off by a page reload hangs with a resume mark, not an ×",
   reload.status === "interrupted" &&

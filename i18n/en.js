@@ -319,6 +319,8 @@ var YAN_EN = {
   编辑消息: "Edit message",
   请求失败: "Request failed",
   "连接中断，": "Connection lost. ",
+  "后文已有其他消息，不能在此直接续写。": "Later messages exist, so this answer cannot be continued in place.",
+  "可由此续写。": "You can continue from here.",
   "已写的部分都在，可由此续写。": "What was written is kept; you can continue from here.",
   复制已写的部分: "Copy what was written",
   续写: "Continue",
@@ -1834,6 +1836,8 @@ var YAN_EN = {
   "网页打不开（{0}）": "Can't open the page ({0})",
   没能取回网页内容: "Could not fetch the page content",
   请求内容过大: "Request too large",
+  "对话请求内容过大（上限 32 MB），请减少附件或压缩前文后重试":
+    "Chat request too large (32 MB limit). Reduce attachments or compact the conversation before retrying.",
   "请求 JSON 无效": "Invalid request JSON",
   文件不存在: "File doesn't exist",
   "可执行的文件不在此打开，请到资源管理器里自行处理": "Executables aren't opened from here; handle it in File Explorer",

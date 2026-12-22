@@ -152,7 +152,7 @@ test("附件读完时只开了卷宗面板：不报「原对话」，件仍在�
 test("卷宗附件读取期间案上已满：最终放入时重新校验并清理原件", async () => {
   const removed = [];
   const f = load([
-    "placeAttachment",
+    "placeAttachment: (key, file) => placeAttachment(attachmentPlacement(key), file)",
     "pending: () => pendingAttachments",
     `setup: removed => {
       currentId = 'A'; pendingAttachments = Array.from({length:10}, (_, i) => ({id:'old-' + i, size:1}));

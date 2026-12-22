@@ -166,3 +166,87 @@ test("[DONE] 之后底层流再被中止：已在结束标志处收尾，不再�
   assert.equal(ok, true, error?.message);
   assert.equal(target.content, "写完了");
 });
+
+test("finish_reason 之后不发 DONE、持续心跳：绝对宽限结束，仍保留较晚才到的用量", { timeout: 9000 }, async () => {
+  const f = setup();
+  const encoder = new TextEncoder();
+  let cancelled = 0,
+    heartbeat,
+    usage;
+  const response = new Response(
+    new ReadableStream({
+      start(controller) {
+        controller.enqueue(encoder.encode(event({ content: "写完了" }, "stop")));
+        heartbeat = setInterval(() => controller.enqueue(encoder.encode(": heartbeat\n\n")), 100);
+        usage = setTimeout(() => controller.enqueue(encoder.encode('data: {"choices":[],"usage":{"total_tokens":77}}\n\n')), 4000);
+      },
+      cancel() {
+        clearInterval(heartbeat);
+        clearTimeout(usage);
+        cancelled++;
+      }
+    }),
+    { headers: { "content-type": "text/event-stream" } }
+  );
+  const started = Date.now();
+  try {
+    const { target, ok, error } = await read(f, response);
+    assert.equal(ok, true, error?.message);
+    assert.equal(target.content, "写完了");
+    assert.equal(target.usage?.total_tokens, 77, "宽限内晚到的 usage 也要记下");
+    assert.equal(cancelled, 1);
+    assert.ok(Date.now() - started < 8000, "心跳不重置宽限");
+  } finally {
+    clearInterval(heartbeat);
+    clearTimeout(usage);
+  }
+});
+
+test("无 DONE 的终止原因保持其语义；完整工具调用可照常收尾", { timeout: 9000 }, async () => {
+  const cases = [
+    ["length", "length", {}],
+    ["context_length", "context_length", {}],
+    ["abort", "abort", {}],
+    ["tool_calls", null, { tool_calls: [{ index: 0, id: "call_x", function: { name: "probe", arguments: '{"x":1}' } }] }]
+  ];
+  // harness 的页面定时器 unref；这里维持测试进程直到静默流的绝对宽限结束。
+  const keepAlive = setInterval(() => {}, 1000);
+  try {
+    await Promise.all(
+      cases.map(async ([reason, fault, delta]) => {
+        const f = setup();
+        const wire = held(event(delta, reason));
+        const { ok, error, target } = await read(f, wire.response);
+        assert.equal(ok, !fault);
+        if (fault) assert.equal(error.finish, fault);
+        else assert.equal(target.toolCalls[0].arguments, '{"x":1}');
+        assert.equal(wire.cancelled(), 1);
+      })
+    );
+  } finally {
+    clearInterval(keepAlive);
+  }
+});
+
+test("finish_reason 宽限期用户按停：AbortError 不能吞掉", async () => {
+  const f = setup();
+  let timer;
+  const response = new Response(
+    new ReadableStream({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode(event({ content: "写完了" }, "stop")));
+        timer = setTimeout(() => controller.error(aborted()), 30);
+      },
+      cancel() {
+        clearTimeout(timer);
+      }
+    })
+  );
+  try {
+    const { ok, error } = await read(f, response);
+    assert.equal(ok, false);
+    assert.equal(error.name, "AbortError");
+  } finally {
+    clearTimeout(timer);
+  }
+});

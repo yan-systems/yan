@@ -58,6 +58,7 @@ async function switchStoreRoot(data) {
   // 拷贝时磁盘见过的时刻作废，三方合并的旧正文不作废：否则 B 里复制来的旧题会覆盖 A 尚未落盘的新题。
   if (data.adopted) for (const state of [dirtyChatIds, chatHashes, chatStamps, chatBases]) state.clear();
   resetChatLeases();
+  mailbags.clear();
   rewinding.clear();
   checkpointing.clear();
   resetEnvStatus();
