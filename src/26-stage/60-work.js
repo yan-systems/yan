@@ -64,6 +64,9 @@ const work = {
 // 编辑稿留在本页内存，切换页签、浏览器、对话不会抹去未保存的字。
 /** @type {Map<string, {scope:{workdir:string,path:string,roam:boolean}, base:string, text:string, sig:string, saving:boolean, sent?:string, office?:{parts:Record<string,string>, extension:string, original:string, preview:Awaited<ReturnType<typeof officeInlinePreview>>, position?:ReturnType<typeof workCapturePosition>}}>} */
 const workDrafts = new Map();
+// 改名在回执到达之前保有源、目的路径及原稿对象的归属。未存的稿会跨根保留，故不把这份归属随视图清空。
+const workMoves = new Set();
+const workOpened = new WeakMap();
 /** @type {Map<string, ReturnType<typeof workCapturePosition>>} */
 const workPositions = new Map();
 /** @type {Set<string>} */
@@ -912,6 +915,7 @@ async function workToggleEditor(path = "") {
   // 借看的回包可能迟到：只对点它时的那一份进编辑，期间切到了别处就作罢
   if (path && workPathKey(tab.path) !== workPathKey(path)) return;
   const draft = workDrafts.get(tab.path);
+  if (!draft && workMovePending(tab.path)) return toast(t("路径正在改名，请稍候"));
   if (draft) {
     if (draft.saving) return;
     if (!(await workLeaveDraft(tab))) return;
@@ -933,6 +937,7 @@ async function workToggleEditor(path = "") {
     viewerRevision === revision &&
     work.tabs[work.active] === tab &&
     tab.path === scope.path &&
+    !workMovePending(scope.path) &&
     !workDrafts.has(scope.path);
   try {
     const extension = fileExtension(tab.path),
@@ -1091,6 +1096,7 @@ async function workStaleAction(action) {
 async function workSaveEditor(tab) {
   const draft = tab && workDrafts.get(tab.path);
   if (!draft || draft.saving || !workDirty(tab.path)) return;
+  if (workMovePending(tab.path)) return toast(t("路径正在改名，请稍候"));
   const text = draft.text,
     // 这一趟照开始时的路径与指纹发：中途改了名，回执对应的是旧路，不能拿它去改新名下的基准
     scope = { ...draft.scope },
@@ -2030,12 +2036,15 @@ function workActivate(index, trigger = null) {
     showInFileViewer(t`${tab.path} · 这一答的改动`, html, trigger, t("览"), "stage");
     $("#fileViewerStage")._workDiffHtml = html;
   } else if (workDrafts.has(tab.path)) workRenderEditor(tab, trigger);
-  else
+  else {
+    // 刷新可能让同一张签读到另一份同名文件；重读也要换代。
+    workOpened.set(tab, {});
     return openFileViewer({ file: tab.path }, "", trigger, "stage", tab.raw).then(() => {
       if (work.open && work.tabs[work.active] === tab && workViewingTarget().same) {
         workRestorePosition(workPositions.get(tab.path));
       }
     });
+  }
 }
 // 单击只占一张临时页签；双击固定后，才为下一次查看留出新的临时页签。
 function workOpenPath(path, trigger = null, pin = false, diff = work.mode === "changes") {
@@ -2185,48 +2194,109 @@ function workMovedPath(root, path, fallback, name) {
   if (!rel) return joinFile(fallback, name);
   return /^(?:[a-z]:|\/)/i.test(rel) ? rel : joinFile(root, rel);
 }
-function workRebasePath(oldPath, newPath, isDir) {
-  const oldKey = workPathKey(oldPath),
-    depth = workParts(oldKey).length;
-  const swap = path => {
-    const key = workPathKey(path);
-    if (key === oldKey) return newPath;
-    if (!isDir || !key.startsWith(oldKey + "/")) return path;
-    // 别按比较键的字符长度切原路径：别名的写法可能长短不同，后缀取同样的层数、保留大小写。
-    return joinFile(newPath, workParts(workCleanDir(path)).slice(depth).join("/"));
+function workMoveSwap(path, from, to, isDir) {
+  const oldKey = workPathKey(from),
+    key = workPathKey(path);
+  if (key === oldKey) return to;
+  if (!isDir || !key.startsWith(oldKey + "/")) return path;
+  return joinFile(to, workParts(workCleanDir(path)).slice(workParts(oldKey).length).join("/"));
+}
+function workMoveMatches(path, target, isDir) {
+  return workPathMatchesPrefix(workPathKey(path), workPathKey(target), isDir);
+}
+function workMovePending(path, isDir = false) {
+  return [...workMoves].some(move => {
+    if (move.rootRev !== work.rootRev && ![...move.drafts].some(([key, draft]) => workDrafts.get(key) === draft)) return false;
+    return [move.from, move.to].some(target => workMoveMatches(path, target, move.isDir) || (isDir && workMoveMatches(target, path, true)));
+  });
+}
+function workCaptureMove(from, to, isDir) {
+  const matches = path => workMoveMatches(path, from, isDir),
+    drafts = new Map([...workDrafts].filter(([path]) => matches(path)));
+  if (workMovePending(from, isDir) || workMovePending(to, isDir)) return null;
+  // 目的处已有留存稿，或源稿正在保存，都不能贸然改名覆盖。
+  if ([...workDrafts].some(([path, draft]) => draft.saving && (matches(path) || workMoveMatches(path, to, isDir)))) return null;
+  if ([...workDrafts].some(([path, draft]) => workMoveMatches(path, to, isDir) && drafts.get(path) !== draft)) return null;
+  const receipt = {
+    from,
+    to,
+    isDir,
+    rootRev: work.rootRev,
+    drafts,
+    tabs: new Map(work.tabs.filter(tab => matches(tab.path)).map(tab => [tab, { path: tab.path, opened: workOpened.get(tab) }])),
+    positions: new Map([...workPositions].filter(([path]) => matches(path))),
+    textFiles: new Set([...workTextFiles].filter(matches)),
+    expanded: new Set([...work.expanded].filter(matches)),
+    branches: new Map([...work.branches].filter(([path]) => matches(path))),
+    terminalDir: work.terminalDir,
+    viewer: viewerSource,
+    revision: viewerRevision
   };
-  for (const tab of work.tabs) tab.path = swap(tab.path);
-  for (const [key, draft] of [...workDrafts.entries()]) {
+  workMoves.add(receipt);
+  return receipt;
+}
+function workRebasePath(receipt, newPath) {
+  const { from, isDir, rootRev } = receipt,
+    swap = path => workMoveSwap(path, from, newPath, isDir),
+    movedDrafts = new Set();
+  // 换根只让旧回执不能改眼前视图；磁盘上的改名仍属于原来那份未存的稿。
+  for (const [key, draft] of receipt.drafts) {
+    if (workDrafts.get(key) !== draft) continue;
     const next = swap(key);
     if (next !== key) {
+      if (workDrafts.has(next) && workDrafts.get(next) !== draft) continue;
       workDrafts.delete(key);
       workDrafts.set(next, draft);
     }
-    // 稿跟着文件走：保存请求按 scope.path 发出，这里不改，改名之后仍往旧路径写，桥接回 stale，稿一直存不进去
     if (draft.scope) draft.scope.path = swap(draft.scope.path);
+    movedDrafts.add(draft);
   }
-  for (const [key, position] of [...workPositions.entries()]) {
-    const next = swap(key);
-    if (next !== key) {
-      workPositions.delete(key);
-      workPositions.set(next, position);
+  if (work.rootRev !== rootRev) return;
+  // 同一张签重读过、没有原稿归属时，不拿旧路径回执冒充新文件。
+  const renewed = new Set();
+  for (const [tab, before] of receipt.tabs) {
+    if (!work.tabs.includes(tab) || tab.path !== before.path) continue;
+    const previousDraft = receipt.drafts.get(before.path);
+    if (previousDraft ? !movedDrafts.has(previousDraft) : workOpened.get(tab) !== before.opened || workDrafts.has(before.path)) {
+      renewed.add(workPathKey(before.path));
+      continue;
     }
+    const next = swap(tab.path);
+    const duplicate = work.tabs.find(other => other !== tab && other.diff === tab.diff && workPathKey(other.path) === workPathKey(next));
+    if (duplicate) {
+      duplicate.pinned ||= tab.pinned;
+      const active = work.tabs[work.active];
+      work.tabs.splice(work.tabs.indexOf(tab), 1);
+      work.active = work.tabs.indexOf(active === tab ? duplicate : active);
+    } else tab.path = next;
   }
-  // 嗅探为文本的记号按路径记：不跟着改名走，新名字下就既没有编辑入口，也显示不出保存按钮
-  for (const path of [...workTextFiles]) {
-    const next = swap(path);
-    if (next !== path) {
-      workTextFiles.delete(path);
-      workTextFiles.add(next);
+  const migrate = (current, captured) => {
+    for (const [key, value] of captured) {
+      if (current.get(key) !== value || renewed.has(workPathKey(key))) continue;
+      const next = swap(key);
+      if (next !== key && !current.has(next)) {
+        current.delete(key);
+        current.set(next, value);
+      }
     }
+  };
+  migrate(workPositions, receipt.positions);
+  migrate(work.branches, receipt.branches);
+  for (const [current, captured] of [
+    [workTextFiles, receipt.textFiles],
+    [work.expanded, receipt.expanded]
+  ]) {
+    for (const path of captured)
+      if (current.has(path) && !workDrafts.has(path) && !renewed.has(workPathKey(path))) {
+        const next = swap(path);
+        if (next !== path) {
+          current.delete(path);
+          current.add(next);
+        }
+      }
   }
-  work.expanded = new Set([...work.expanded].map(swap));
-  const nextBranches = new Map();
-  for (const [key, branch] of work.branches) nextBranches.set(swap(key), branch);
-  work.branches = nextBranches;
-  if (work.terminalDir) work.terminalDir = swap(work.terminalDir);
-  // 正看着的那一份就是它：预览器的来源跟着改名，否则工具条会把它当成「借看的另一份」
-  if (viewerSource?.file) {
+  if (work.terminalDir === receipt.terminalDir && work.terminalDir) work.terminalDir = swap(work.terminalDir);
+  if (viewerSource === receipt.viewer && viewerRevision === receipt.revision && viewerSource?.file) {
     const file = swap(viewerSource.file);
     if (file !== viewerSource.file) viewerSource = { ...viewerSource, file };
   }
@@ -2256,19 +2326,25 @@ async function workCommitInline() {
     const isDir = !!document.querySelector(`#workStrips .work-row.renaming[data-work-dir]`);
     work.renameSaving = true;
     const scope = work.root,
-      rootRev = work.rootRev;
+      rootRev = work.rootRev,
+      receipt = workCaptureMove(renaming, joinFile(parentDir(renaming) || scope, rawName), isDir);
+    if (!receipt) {
+      work.renameSaving = false;
+      toast(t("路径有未结清的编辑或改名，请先处理"));
+      return;
+    }
     try {
       const res = await bridge(
         "/api/archive/move",
         { root: scope, path: renaming, name: rawName, workspace: true },
         AbortSignal.timeout(8000)
       );
-      // 换过根（哪怕又回到同一路径）后，旧回执不能清新输入或重键新页签与稿。
-      if (work.rootRev !== rootRev) return;
+      // 先结清原来那份稿的路径；换过根后，旧回执不能重键新页签或清新输入。
       const nextPath = workMovedPath(scope, res.path, parentDir(renaming) || scope, rawName);
+      workRebasePath(receipt, nextPath);
+      if (work.rootRev !== rootRev) return;
       // 同根的旧操作仍要同步已经落盘的改名；输入与焦点只由当前那一趟收尾。
       if (ownsInline()) work.renaming = "";
-      workRebasePath(renaming, nextPath, isDir);
       await workRefresh();
       if (work.rootRev !== rootRev || !ownsInline()) return;
       const active = work.tabs[work.active];
@@ -2279,11 +2355,13 @@ async function workCommitInline() {
       toast(t`重命名失败：${errorDetail(error, 120)}`);
       workFocusRename(!isDir);
     } finally {
+      workMoves.delete(receipt);
       if (ownsInline()) work.renameSaving = false;
     }
     return;
   }
   if (!creating) return;
+  if (workMovePending(joinFile(creating.dir, rawName), creating.kind === "dir")) return toast(t("路径正在改名，请稍候"));
   // 建件要跨一趟桥接往返：回来时根可能已经换了（在 A 新建、没等回话就切到 B）。
   // 根代次、根与手上这次新建三者都对上，才接着做；清理也只清本次这一次
   const scope = work.root,

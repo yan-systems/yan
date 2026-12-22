@@ -1217,6 +1217,8 @@ var YAN_EN = {
   "文件名（如 notes.md、.gitignore）": "File name (e.g. notes.md, .gitignore)",
   重命名: "Rename",
   "重命名…": "Rename…",
+  "路径正在改名，请稍候": "This path is being renamed. Please wait.",
+  "路径有未结清的编辑或改名，请先处理": "Finish the pending edit or rename of this path first.",
   "重命名失败：{0}": "Rename failed: {0}",
   "创建失败：{0}": "Create failed: {0}",
   名称不能包含斜杠或空字符: "Name can't contain slashes or null characters",

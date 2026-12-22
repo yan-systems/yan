@@ -16,6 +16,7 @@ function setup(root) {
   let pendingPreview;
   const context = vm.createContext({
     AbortSignal,
+    t: value => value,
     CSS: { escape: String },
     $: selector =>
       ({
@@ -51,8 +52,8 @@ function setup(root) {
         return Promise.resolve({ sig: "read", text: "原文" });
       }
       if (api === "/api/archive/move") {
-        const { promise, resolve } = Promise.withResolvers();
-        moves.push({ body, resolve });
+        const { promise, resolve, reject } = Promise.withResolvers();
+        moves.push({ body, resolve, reject });
         return promise;
       }
       assert.equal(api, "/api/archive/list");
@@ -236,4 +237,74 @@ test("改名旧回执跨过换根再回来，不重键新页签或清掉新改�
   await second;
   assert.equal(active().path, `${root}/NewReply.txt`);
   assert.equal(work.renameSaving, false);
+});
+
+// Same path clicked/reloaded after the move began is a new read, even if the tab object was reused.
+test("late rename does not retarget a renewed preview; the path edit is reserved until the receipt", async () => {
+  const root = "C:/Work",
+    file = `${root}/Note.txt`;
+  const { open, active, context, reads, moves, rename } = setup(root);
+  const notices = [];
+  context.toast = message => notices.push(message);
+  await open(file);
+  const tab = active();
+  const pending = rename(file, "Moved.txt");
+  await context.workOpenPath(file, null, false, false); // same tab, new read generation
+  assert.equal(active(), tab);
+  await context.workToggleEditor();
+  assert.equal(reads.length, 0);
+  assert.equal(notices.length, 1);
+  moves[0].resolve({ path: "Moved.txt" });
+  await pending;
+  assert.equal(active().path, file);
+  await context.workToggleEditor();
+  assert.equal(reads.length, 1);
+  assert.equal(reads[0].path, file);
+});
+
+test("a retained draft follows its actual rename across a root change and reserves destination edits", async () => {
+  const root = "C:/Work",
+    file = `${root}/Note.txt`,
+    moved = `${root}/Moved.txt`;
+  const { open, context, active, workDrafts, reads, moves, rename } = setup(root);
+  const notices = [];
+  context.toast = message => notices.push(message);
+  await open(file);
+  await context.workToggleEditor();
+  const draft = workDrafts.get(file);
+  draft.text = "unsaved";
+  const pending = rename(file, "Moved.txt");
+  context.workEnterDir("C:/Other");
+  context.workEnterDir(root);
+  await open(moved);
+  await context.workToggleEditor();
+  assert.equal(reads.length, 1, "new target editor cannot claim the retained draft's destination");
+  assert.equal(notices.length, 1);
+  moves[0].resolve({ path: "Moved.txt" });
+  await pending;
+  assert.equal(workDrafts.has(file), false);
+  assert.equal(workDrafts.get(moved), draft);
+  assert.equal(draft.scope.path, moved);
+  assert.equal(draft.text, "unsaved");
+  assert.equal(active().path, moved);
+});
+
+// Reservations are path-scoped and released on an error receipt as well as success.
+test("an unrelated editor remains available and a failed move releases its path", async () => {
+  const root = "C:/Work",
+    file = `${root}/Note.txt`,
+    other = `${root}/Other.txt`;
+  const { open, context, reads, moves, rename } = setup(root);
+  context.toast = () => {};
+  context.errorDetail = String;
+  await open(file);
+  const pending = rename(file, "Moved.txt");
+  await open(other);
+  await context.workToggleEditor();
+  assert.equal(reads[0].path, other);
+  moves[0].reject(new Error("fixture failure"));
+  await pending;
+  await open(file);
+  await context.workToggleEditor();
+  assert.equal(reads[1].path, file, "failed receipt did not leave a stale lease");
 });
