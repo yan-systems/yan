@@ -44,7 +44,7 @@ function restoreScrollPosition(snapshot, { follow = true } = {}) {
 /** @param {Conversation} c */
 function renderChatMeta(c) {
   $("#chatMeta").innerHTML =
-    t`${escapeHtml(formatDay(c.createdAt))} · ${escapeHtml(chineseNumber(c.messages.filter(m => m.role === "user" && !m.relay).length, true))}问${visibleThreads(c).length ? ` · <button class="chat-meta-notes" type="button" data-open-notes title="${t(`打开旁注`)}">${t`旁注 ${visibleThreads(c).length}`}</button>` : ""}${isWork(c) ? intentGlance(c) : ""}`;
+    t`${escapeHtml(formatDay(c.createdAt))} · ${escapeHtml(chineseNumber(c.messages.filter(isHumanQuestion).length, true))}问${visibleThreads(c).length ? ` · <button class="chat-meta-notes" type="button" data-open-notes title="${t(`打开旁注`)}">${t`旁注 ${visibleThreads(c).length}`}</button>` : ""}${isWork(c) ? intentGlance(c) : ""}`;
   renderRunningHead();
   requestAnimationFrame(syncRunningHead);
 }
@@ -61,7 +61,7 @@ function renderRunningHead() {
     const notes = visibleThreads(c).length;
     head.querySelector(".running-head-title").textContent = c.title;
     head.querySelector(".running-head-meta").textContent =
-      t`${chineseNumber(c.messages.filter(m => m.role === "user" && !m.relay).length, true)}问${notes ? t` · 旁注 ${notes}` : ""}`;
+      t`${chineseNumber(c.messages.filter(isHumanQuestion).length, true)}问${notes ? t` · 旁注 ${notes}` : ""}`;
     head.querySelector(".running-head-intent").innerHTML = intentGlanceHtml(c, true);
   }
   syncRunningHead();

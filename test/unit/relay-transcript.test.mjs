@@ -60,3 +60,46 @@ test("撮要转写里同一份身份名，普通消息照旧", () => {
     "候到点 · 帮手回报"
   );
 });
+
+const human = { id: "question", role: "user", content: "Original question", timestamp: "" };
+const relay = { id: "report", role: "user", content: "Timer result", timestamp: "", relay: [{ step: "wake", kind: "timer" }] };
+
+test("relay stays in API history without claiming the human question", async () => {
+  const f = load(["isHumanQuestion", "historyForApi", "keptImageQuestion"]);
+  const source = [human, relay];
+  assert.equal(source.findLast(f.isHumanQuestion), human);
+  assert.equal(f.isHumanQuestion({ ...human, relay: [] }), true);
+  assert.equal(f.isHumanQuestion({ role: "assistant" }), false);
+
+  const img = { id: "f", kind: "image", name: "a.png", size: 1 };
+  assert.equal(
+    f.keptImageQuestion(
+      [
+        { ...human, attachments: [img] },
+        { ...relay, attachments: [img] }
+      ],
+      null
+    ),
+    human.id
+  );
+  const history = await f.historyForApi(source, human.id, 24000);
+  assert.equal(history[0].content, human.content);
+  assert.equal(history[1].role, "user");
+  assert.match(history[1].content, /Timer result/);
+});
+
+test("a relay cannot turn a one-question thread into two questions for manual compaction", async () => {
+  const f = load([
+    "compactContext",
+    "compactTranscript",
+    "isHumanQuestion",
+    "captureToast: messages => (toast = text => messages.push(text))"
+  ]);
+  const conversation = { id: "c", messages: [human, relay] };
+  const messages = [];
+  f.captureToast(messages);
+  assert.equal(await f.compactContext(conversation, { profile: null }), false);
+  assert.match(messages[0], /对话还短/);
+  assert.equal(conversation.messages.filter(f.isHumanQuestion).length, 1);
+  assert.match((await f.compactTranscript(conversation.messages)).join("\n"), /Timer result/);
+});

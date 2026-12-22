@@ -23,7 +23,7 @@ defineTool({
     const { conversation, assistant, signal } = ctx,
       workdir = workRoot(conversation),
       at = conversation.messages.indexOf(assistant),
-      user = (at < 0 ? conversation.messages : conversation.messages.slice(0, at)).findLast(m => m.role === "user"),
+      user = (at < 0 ? conversation.messages : conversation.messages.slice(0, at)).findLast(isHumanQuestion),
       ask = user ? quotedText(user) : "",
       held = intentRejects.get(conversation.id),
       prior = held?.answer === assistant.id && Array.isArray(args.nodes) ? held.items : null;

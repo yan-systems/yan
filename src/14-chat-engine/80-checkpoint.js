@@ -133,7 +133,7 @@ function rewindNotes(source) {
   return source
     .flatMap((m, index) => {
       if (m.role !== "assistant" || !m.rewound?.length) return [];
-      const asked = String(source.slice(0, index).findLast(item => item.role === "user")?.content || "")
+      const asked = String(source.slice(0, index).findLast(isHumanQuestion)?.content || "")
         .replace(/\s+/g, " ")
         .slice(0, 40);
       return m.rewound.map(r => ({

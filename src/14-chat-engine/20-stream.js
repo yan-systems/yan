@@ -57,7 +57,8 @@ async function runStreamReply(conversation, assistant, profile, { resume = false
     const budget = inlineTextBudget(profile),
       // 续写：这一答开工前的样子（已写的话与那时的行迹）。作答途中压了前文要重装时，照的仍是这一份，这一截新做的在历史后段
       resumed = resume ? { content: assistant.content, steps: [...(assistant.steps || [])] } : null;
-    let lastUserId = "";
+    let lastUserId = "",
+      task = "";
     // 这一问之前的历史：上次压缩的摘要、此后的往来、续写时已写的那截。开头装一次；作答途中压了前文（compactHead）再装一次
     const buildHead = async () => {
       // 只取这一答之前的：在中间某一答上点「继续生成」时，它后面的问答不能混进来
@@ -72,7 +73,9 @@ async function runStreamReply(conversation, assistant, profile, { resume = false
           // 刚发出就停下、一个字一步都没有的空答：不进历史（有的兼容接口拒收空的 assistant）
           !(m.role === "assistant" && !String(m.content || "").trim() && !m.steps?.length)
       );
-      lastUserId = source.findLast(m => m.role === "user")?.id;
+      const question = source.findLast(isHumanQuestion);
+      lastUserId = question?.id;
+      task = question ? quotedText(question) : "";
       const head = summaryMessages(contextIndex >= 0 ? before[contextIndex] : null);
       head.push(...(await historyForApi(source, lastUserId, budget, job.readDocument)));
       // 这一问的首段往后各问里一字不差，标作缓存点：下一问时连它在内的整段历史都从缓存读（桥接只给 Claude 留着这个标，别家去掉）。
@@ -111,6 +114,7 @@ async function runStreamReply(conversation, assistant, profile, { resume = false
       tools,
       reasoning: conversation.reasoning || "",
       head: headLength,
+      currentTask: () => task,
       // 撮要那一步由 keepInWindow 记进行迹（见 60-context.js 的 foldMark），这里只管重画与作业条上的一句
       onFold: busy => {
         setJobLabel(conversation, job, busy ? t("正删繁就简") : "");

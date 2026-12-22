@@ -1,5 +1,11 @@
 // 言 · 对话引擎 · 历史：每一问送给模型的历史怎么装（附件、引文、上一答的行迹、补言）
 // 本文件是 support.js 的一段，由桥接按文件名顺序拼进同一个闭包；无需模块系统
+
+// Relay reports use the model API user role, but are not questions from the person.
+/** @param {Message} message */
+function isHumanQuestion(message) {
+  return message.role === "user" && !message.relay?.length;
+}
 const HISTORY_TEXT_CHARS = 3000; // 与 server/files.js 的历史摘录一致
 // 旧版无摘要的分隔也截断发给模型的历史；页面只折叠确有摘要的前文。
 /** @param {Message[]} messages */
@@ -247,7 +253,7 @@ function placeSuffix(places, file) {
 // 再早的换成一行字。与工具交回的图同一条规矩（见 attachToolImages）；新的一批来了才换，前文不会每问都变，缓存只在那时断一回
 /** @param {Message[]} source @param {string|null|undefined} current 这一问（它的附件本就整份送） */
 function keptImageQuestion(source, current) {
-  return source.findLast(m => m.role === "user" && m.id !== current && m.attachments?.some(file => file.kind === "image"))?.id || "";
+  return source.findLast(m => isHumanQuestion(m) && m.id !== current && m.attachments?.some(file => file.kind === "image"))?.id || "";
 }
 // 上次压缩以来的往来装成送给接口的历史。每一答的行迹摘要不接在助手自己的话后面——那样模型会把「［行迹］…」学成自己回复的
 // 格式，答末照样写一行出来；而是冠在下一问的开头，当作系统附上的记录。末尾的一答后面没有下一问时（旁注锚在一答上）才退回接在它话后
