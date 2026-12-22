@@ -123,3 +123,97 @@ test("旧键按旧版在同一个接口下会写的拼法迁移；跨接口的�
     assert.deepEqual(f.profileReasoningLevels(restored), ["low", "medium", "high", "max"], api);
   }
 });
+
+function delayedProbe(f) {
+  let release, bodyReading;
+  const reading = new Promise(resolve => {
+    bodyReading = resolve;
+  });
+  const blocked = new Promise(resolve => {
+    release = resolve;
+  });
+  const response = new Response(
+    new ReadableStream({
+      async pull(controller) {
+        bodyReading();
+        await blocked;
+        controller.enqueue(
+          new TextEncoder().encode(JSON.stringify({ error: "Invalid reasoning_effort 'probe'. Supported values: low, high." }))
+        );
+        controller.close();
+      }
+    }),
+    { status: 400 }
+  );
+  f.setRequest(() => Promise.resolve(response));
+  return { reading, release };
+}
+
+test("能力探测读取错误正文期间手动填写的档位不可被覆盖", async () => {
+  const p = profile("https://relay.test/v1"),
+    f = load([
+      "probeReasoningLevels",
+      "reasoningProbeKey",
+      "setup: p => { store.profiles = [p]; saveStoreSoon = () => {}; }",
+      "setRequest: fn => { requestChat = fn; }"
+    ]);
+  f.setup(p);
+  const gate = delayedProbe(f),
+    pending = f.probeReasoningLevels(p);
+  await gate.reading;
+  // 确保探测已越过首次等待 response 头部的身份检查，并开始等正文。
+  await new Promise(resolve => setImmediate(resolve));
+  p.reasoningLevels = "max";
+  p.reasoningProbed = "manual|" + f.reasoningProbeKey(p);
+  gate.release();
+  const learned = await pending;
+  assert.equal(learned, null);
+  assert.equal(p.reasoningLevels, "max");
+  assert.equal(p.reasoningProbed, "manual|" + f.reasoningProbeKey(p));
+});
+
+test("能力探测回包时换存储根不投递给相同 ID 配置", async () => {
+  const p = profile("https://relay.test/v1"),
+    next = { ...p },
+    f = load([
+      "probeReasoningLevels",
+      "reasoningProbeKey",
+      "setup: p => { store.profiles = [p]; bootstrap.store = {root:'A'}; saveStoreSoon = () => {}; }",
+      "switchRoot: p => { store.profiles = [p]; bootstrap.store = {root:'B'}; }",
+      "setRequest: fn => { requestChat = fn; }"
+    ]);
+  f.setup(p);
+  const gate = delayedProbe(f),
+    pending = f.probeReasoningLevels(p);
+  await gate.reading;
+  await new Promise(resolve => setImmediate(resolve));
+  f.switchRoot(next);
+  gate.release();
+  const learned = await pending;
+  assert.equal(learned, null);
+  assert.equal(next.reasoningLevels, undefined);
+  assert.equal(p.reasoningLevels, undefined);
+});
+
+test("同一配置两次并行探测：先发后到不盖住较新一趟结果", async () => {
+  const p = profile("https://relay.test/v1"),
+    f = load([
+      "probeReasoningLevels",
+      "setup: p => { store.profiles = [p]; saveStoreSoon = () => {}; }",
+      "setRequest: fn => { requestChat = fn; }"
+    ]);
+  f.setup(p);
+  const gate = delayedProbe(f),
+    pending = f.probeReasoningLevels(p);
+  await gate.reading;
+  await new Promise(resolve => setImmediate(resolve));
+  f.setRequest(() =>
+    Promise.resolve(
+      new Response(JSON.stringify({ error: "Invalid reasoning_effort 'probe'. Supported values: medium, max." }), { status: 400 })
+    )
+  );
+  assert.deepEqual(await f.probeReasoningLevels(p, true), ["medium", "max"]);
+  gate.release();
+  assert.equal(await pending, null);
+  assert.equal(p.reasoningLevels, "medium, max");
+});

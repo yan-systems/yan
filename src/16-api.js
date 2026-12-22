@@ -320,6 +320,7 @@ function reasoningProbed(profile) {
 function reasoningManual(profile) {
   return !!profile?.model && profile.reasoningProbed === `manual|${reasoningProbeKey(profile)}`;
 }
+const reasoningProbeClaims = new Map();
 // 走到这里就是身份变了（或亲手要求重探）：此前记的档位是旧模型的，一律不沿用——接口照单全收就按通用四档，
 // 不然旧模型的 none 会跟着新模型走，把一个认档位的模型永远标成不认
 /**
@@ -328,7 +329,18 @@ function reasoningManual(profile) {
  */
 async function probeReasoningLevels(profile, force = false) {
   if (!profile?.model || (!force && reasoningProbed(profile))) return null;
-  const key = reasoningProbeKey(profile);
+  const key = reasoningProbeKey(profile),
+    scope = bootstrap.store,
+    owner = profile.id || profile,
+    claim = {},
+    originallyLive = profiles().some(item => item.id === profile.id);
+  reasoningProbeClaims.set(owner, claim);
+  // 所属根、身份、探测代次和手填状态在实际写入时必须仍匹配；HTTP 头和正文可能隔很久才到。
+  const current = () => {
+    if (bootstrap.store !== scope || reasoningProbeClaims.get(owner) !== claim) return false;
+    const live = profiles().find(item => item.id === profile.id);
+    return (!originallyLive || !!live) && ![profile, live].some(item => item && (reasoningProbeKey(item) !== key || reasoningManual(item)));
+  };
   const controller = new AbortController(),
     timer = setTimeout(() => controller.abort(), 20000);
   try {
@@ -339,8 +351,7 @@ async function probeReasoningLevels(profile, force = false) {
     });
     // 探着探着模型被换了：这份结果是旧模型的，作废；探着的时候用户亲手填了档位：手填的是定论，也作废。
     // 此刻表里那份也要看：配置同步可能刚把别处的改动带进来
-    const live = profiles().find(item => item.id === profile.id);
-    if ([profile, live].some(item => item && (reasoningProbeKey(item) !== key || reasoningManual(item)))) return null;
+    if (!current()) return null;
     let learned;
     if (response.ok) learned = REASONING_DEFAULT_LEVELS;
     else {
@@ -353,6 +364,7 @@ async function probeReasoningLevels(profile, force = false) {
       else if (/unknown|unrecognized|unsupported|not support|不支持|不认识/i.test(message)) learned = [];
       else learned = REASONING_DEFAULT_LEVELS;
     }
+    if (!current()) return null;
     recordReasoningLevels(profile, key, learned.length ? learned.join(", ") : "none");
     return learned;
   } catch {
@@ -360,6 +372,7 @@ async function probeReasoningLevels(profile, force = false) {
   } finally {
     clearTimeout(timer);
     controller.abort();
+    if (reasoningProbeClaims.get(owner) === claim) reasoningProbeClaims.delete(owner);
   }
 }
 /** @param {Profile} profile */
