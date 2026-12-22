@@ -170,6 +170,14 @@ async function runRoundsBody(target, history, run) {
         if (said.trim()) history.push({ role: "assistant", content: said }, { role: "user", content: prompt("assistant.resume") });
         status(error.finish === "length" ? t("写到输出上限 · 接着写") : t("网络不稳 · 稍候接着写"));
         if (error.finish !== "length") await restFor(2000 * resumed, signal);
+        // 等断线重连时没有新文字可等待，折箭头仍是一份真实的立即递送意图。
+        // 旧 round 的中止器已经失效，但它的 forced 记号不能随换轮丢掉：
+        // 直接把仍待寄的补言装入下一次请求，保留已经收下的半句，不让新轮再空写一段才读它。
+        if (forcedSteerRounds.has(round) && inbox?.queue.some(item => item.user)) {
+          signal.throwIfAborted();
+          await deliverSupplements(inbox, history, run.budget, host, { steer: true, target });
+          target.content = paragraphBreak(target.content);
+        }
         status();
         continue;
       }

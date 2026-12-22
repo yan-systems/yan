@@ -190,3 +190,55 @@ test("补言等待的句尾认英文句号与收尾引号，不认小数点", ()
     delete globalThis.__yanSteerTicks;
   }
 });
+
+// An immediate steering request delivered while the failed round awaits recovery
+// must reach the very next request, not wait for another generated sentence.
+test("immediate supplement during reconnect reaches next request before more generation", async () => {
+  const f = load([
+    "createRoundInbox",
+    "newTally",
+    "runRounds",
+    `install: ctx => {
+      requestJob = () => ctx.inbox;
+      setInterval = () => 1;
+      clearInterval = () => {};
+      restFor = async () => {
+        ctx.inbox.queue.push({ user: { content: "URGENT" }, step: { name: "user_note", status: "running" }, steer: true });
+        watchSteer(ctx.inbox, ctx.target);
+        sendSupplementNow();
+        ctx.oldRoundWasAborted = ctx.inbox.round.signal.aborted;
+      };
+      readReply = async (_p, history, signal, _o, target) => {
+        ctx.requests.push(history.map(message => message.content));
+        if (ctx.requests.length === 1) {
+          target.content = "Old partial sentence";
+          throw Object.assign(Error("Disconnected"), { midStream: true });
+        }
+        target.content += "continuation";
+      };
+      deliverSupplements = async (job, history) => {
+        for (const item of job.queue) history.push({ role: "user", content: item.user.content });
+        job.queue = [];
+      };
+      spendTokens = renderQuota = () => {};
+    }`
+  ]);
+  const inbox = f.createRoundInbox(),
+    target = { id: "a", content: "" },
+    history = [{ role: "user", content: "Question" }],
+    ctx = { inbox, target, requests: [] };
+  f.install(ctx);
+  await f.runRounds(target, history, {
+    profile: { id: "p" },
+    conversation: { id: "c" },
+    host: target,
+    signal: inbox.controller.signal,
+    overrides: { tools: null },
+    tally: f.newTally(),
+    inbox
+  });
+  assert.ok(ctx.oldRoundWasAborted, "immediate click was received");
+  assert.ok(ctx.requests[1].includes("URGENT"), JSON.stringify(ctx.requests));
+  assert.equal(inbox.queue.length, 0);
+  assert.match(target.content, /^Old partial sentence/);
+});
