@@ -356,3 +356,34 @@ test("许多 cmd 调用与引号：判引号里的重定向不按调用数乘引
     assert.ok(elapsed < 1000, `${tier}: ${command.length} 字符耗时 ${elapsed.toFixed(1)}ms`);
   }
 });
+
+test("内层壳参数须是完整字面量，不完整的数组不按已识别片段静态放行", () => {
+  const inspect = text => screenCommand(text, "E:/Projects/Work Tree", { platform: "win32" });
+  for (const text of [
+    "Start-Process cmd -ArgumentList '/c','echo hello",
+    "Start-Process cmd -ArgumentList '/c',,'echo hello'",
+    "Start-Process cmd -ArgumentList '/c','echo hello',"
+  ])
+    assert.match(inspect(text) || "", /看不出/, text);
+  for (const text of [
+    "Start-Process cmd -ArgumentList '/c','echo hello, world'",
+    "Start-Process cmd -ArgumentList @('/c', 'echo hello') -Wait",
+    "Start-Process cmd -ArgumentList '/c','echo it''s fine'"
+  ])
+    assert.equal(inspect(text), null, text);
+});
+
+test("变量赋值也要求完整字面数组；单引号保留字面美元符", () => {
+  const inspect = text => screenCommand(text, "E:/Projects/Work Tree", { platform: "win32" });
+  for (const text of [
+    "$a = '/c','echo hello',; Start-Process cmd -ArgumentList $a",
+    "$a = '/c',,'echo hello'; Start-Process cmd -ArgumentList $a",
+    "$a = '/c','echo hello'; $a = '/c','echo revised',; Start-Process cmd -ArgumentList $a"
+  ])
+    assert.match(inspect(text) || "", /看不出/, text);
+  for (const text of [
+    "$a = '/c','echo price $'; Start-Process cmd -ArgumentList $a",
+    "Start-Process cmd -ArgumentList '/c','echo price $'"
+  ])
+    assert.equal(inspect(text), null, text);
+});

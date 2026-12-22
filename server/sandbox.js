@@ -2843,60 +2843,55 @@ function psParenGroup(text, at) {
 // 原文取自扫描文本，引号里的逗号不拆；单引号内 '' 是一个单引号，双引号内反引号转义下一个字符。
 // 整个外面包着 @( … ) 或 ( … ) 的，先剥掉外壳再拆。
 function psArrayItems(raw) {
-  raw = psArrayInner(raw);
+  const input = psArrayInner(raw);
   const items = [];
-  for (let i = 0; i < raw.length; ) {
-    const ch = raw[i];
-    if (/[\s]/.test(ch) || ch === ",") {
-      i++;
-      continue;
-    }
-    if (ch === "'" || ch === '"') {
-      let value = "";
-      i++;
-      while (i < raw.length) {
-        if (raw[i] === ch) {
-          if (ch === "'" && raw[i + 1] === "'") {
-            value += "'";
-            i += 2;
+  let at = 0;
+  const spaces = () => {
+    while (at < input.length && /\s/.test(input[at])) at++;
+  };
+  spaces();
+  while (at < input.length) {
+    const quote = input[at];
+    let value = "";
+    if (quote === "'" || quote === '"') {
+      at++;
+      let closed = false;
+      while (at < input.length) {
+        const ch = input[at++];
+        if (ch === quote) {
+          if (input[at] === quote) {
+            value += quote;
+            at++;
             continue;
           }
-          i++;
+          closed = true;
           break;
         }
-        if (ch === '"' && raw[i] === "`" && i + 1 < raw.length) {
-          value += raw[i + 1];
-          i += 2;
-          continue;
-        }
-        value += raw[i++];
+        if (quote === '"' && ch === String.fromCharCode(96)) {
+          const escaped = input[at++];
+          if (escaped !== '"' && escaped !== "$" && escaped !== String.fromCharCode(96)) return null;
+          value += escaped;
+        } else value += ch;
       }
-      items.push(value);
-      continue;
+      if (!closed) return null;
+    } else {
+      const start = at;
+      while (at < input.length && !/[\s,]/.test(input[at])) at++;
+      value = input.slice(start, at);
+      if (!/^(?:[\p{L}\p{N}_./:\\-]+|\$(?:\{[\w:]+\}|[\w:]+))$/u.test(value)) return null;
     }
-    let word = "";
-    while (i < raw.length && !/[\s,]/.test(raw[i])) word += raw[i++];
-    if (word) items.push(word);
+    items.push(value);
+    spaces();
+    if (at === input.length) break;
+    if (input[at++] !== ",") return null;
+    spaces();
+    if (at === input.length) return null;
   }
   return items;
 }
-// 静态数组字面量：整段外面可包 @( … ) / ( … )，或逗号分隔的若干字面项；含表达式、管道、& 的都不算。
 function psStaticArray(raw) {
-  const inner = psArrayInner(raw);
-  let comma = false;
-  for (let i = 0; i < inner.length; ) {
-    const ch = inner[i];
-    if (ch === "'" || ch === '"') {
-      i = psQuotedEnd(inner, i);
-      continue;
-    }
-    if (ch === ",") comma = true;
-    else if (/[+|&]/.test(ch)) return null;
-    i++;
-  }
-  if (!comma && inner === raw) return null;
   const items = psArrayItems(raw);
-  return items.length ? items : null;
+  return items?.length && (items.length > 1 || psArrayInner(raw) !== raw) ? items : null;
 }
 // 这一层里每个变量最近一次赋值：静态字符串、静态数组，或值静态看不出（value: null）。
 // 只认语句里最后那一次赋值：先赋字面量、后覆写成动态值（插值、$env:…、表达式、+= 之类）之后，旧字面量即作废。
@@ -3011,7 +3006,7 @@ function innerShellScripts(scanned, calls) {
       .trim()
       .slice(0, 60);
     scripts.push({
-      dynamic: `交给 ${shell} 执行的命令含变量（${shot}），展开后写的路径静态看不出；请写成不含变量的字面命令`,
+      dynamic: `交给 ${shell} 执行的命令含变量或无法静态识别的参数（${shot}），静态看不出实际写入路径；请写成不含变量的字面命令`,
       shell
     });
   };
@@ -3099,9 +3094,13 @@ function innerShellScripts(scanned, calls) {
         if (group) raw = group;
       }
       let items = raw ? psArrayItems(raw) : [];
+      if (items === null) {
+        dynamic(shell, raw);
+        continue;
+      }
       if (!items.length) continue;
       // -ArgumentList $a：先认字面量数组，再认字符串字面量；认不出就是变量拼出来的，静态看不出写哪
-      if (items.length === 1 && /^\$(?:\{[\w:]+\}|[\w:]+)$/.test(items[0].trim())) {
+      if (items.length === 1 && /^\$(?:\{[\w:]+\}|[\w:]+)$/.test(raw.trim())) {
         const array = literalArrayOf(scan, items[0], call.nameStart);
         if (array) items = array;
         else {
