@@ -1,4 +1,5 @@
 import email.message
+import http.client
 import io
 import json
 import os
@@ -11,6 +12,7 @@ from unittest.mock import patch
 import xml.etree.ElementTree as ET
 
 import readme_traffic as traffic
+import readme_github_api as github_api
 
 
 def day(date, count):
@@ -76,9 +78,9 @@ class FetchRetryTests(unittest.TestCase):
                 raise item
             return io.BytesIO(item.encode("utf-8"))
 
-        with patch.object(traffic.urllib.request, "urlopen", side_effect=urlopen), \
+        with patch.object(github_api.urllib.request, "urlopen", side_effect=urlopen), \
                 patch.object(traffic.time, "sleep") as sleep, \
-                patch.object(traffic.sys, "stderr", new=io.StringIO()) as log:
+                patch.object(github_api.sys, "stderr", new=io.StringIO()) as log:
             try:
                 outcome = traffic.fetch_json("owner/repo", "traffic/clones?per=day", "token", deadline)
             except Exception as error:
@@ -96,6 +98,42 @@ class FetchRetryTests(unittest.TestCase):
         self.assertIn("secondary rate limit", log)
         self.assertIn("retry-after='3'", log)
 
+    def test_malformed_error_message_cannot_mask_rate_status(self):
+        for body in ('{"message": 42}', '{"message": ["oops"]}', '[]', 'not json'):
+            outcome, calls, sleep, _ = self.call_fetch(http_error(429, body, {"retry-after": "3"}), '{"clones": []}')
+            self.assertEqual(outcome, {"clones": []})
+            self.assertEqual(len(calls), 2)
+            sleep.assert_called_once_with(3)
+
+    def test_both_rate_headers_must_be_satisfied(self):
+        for after, reset, expected in ((3, 30, 31), (50, 30, 50)):
+            with patch.object(github_api.time, "time", return_value=1000):
+                outcome, calls, sleep, _ = self.call_fetch(
+                    http_error(403, headers={"retry-after": str(after), "x-ratelimit-remaining": "0",
+                                             "x-ratelimit-reset": str(1000 + reset)}),
+                    '{"clones": []}')
+            self.assertEqual(outcome, {"clones": []})
+            self.assertEqual(len(calls), 2)
+            sleep.assert_called_once_with(expected)
+
+    def test_truncated_error_body_keeps_retry_status_and_headers(self):
+        error = http_error(429, headers={"retry-after": "3"})
+        with patch.object(error, "read", side_effect=http.client.IncompleteRead(b"partial")):
+            outcome, calls, sleep, log = self.call_fetch(error, '{"clones": []}')
+        self.assertEqual(outcome, {"clones": []})
+        self.assertEqual(len(calls), 2)
+        sleep.assert_called_once_with(3)
+        self.assertIn("HTTP 429", log)
+
+    def test_unreadable_client_error_body_stays_terminal(self):
+        error = http_error(404)
+        with patch.object(error, "read", side_effect=TimeoutError("body read")):
+            outcome, calls, sleep, log = self.call_fetch(error)
+        self.assertIs(outcome, error)
+        self.assertEqual(len(calls), 1)
+        sleep.assert_not_called()
+        self.assertIn("HTTP 404", log)
+
     def test_waits_for_a_short_primary_limit_reset(self):
         reset = int(time.time()) + 5
         outcome, calls, sleep, _ = self.call_fetch(
@@ -107,13 +145,26 @@ class FetchRetryTests(unittest.TestCase):
         self.assertGreaterEqual(wait, 5)
         self.assertLessEqual(wait, 7)
 
-    def test_reports_the_last_refusal_after_backoff(self):
-        outcome, calls, sleep, log = self.call_fetch(
-            http_error(403), http_error(403), http_error(403))
+    def test_permission_denial_is_terminal(self):
+        outcome, calls, sleep, log = self.call_fetch(http_error(403))
         self.assertIsInstance(outcome, urllib.error.HTTPError)
-        self.assertEqual(len(calls), traffic.ATTEMPTS)
-        self.assertEqual([call.args[0] for call in sleep.call_args_list], [1, 2])
+        self.assertEqual(len(calls), 1)
+        sleep.assert_not_called()
         self.assertIn("Forbidden", log)
+
+    def test_bare_rate_limit_is_paced_or_abandoned_by_budget(self):
+        response = '{"clones": []}'
+        outcome, calls, sleep, log = self.call_fetch(http_error(429), response,
+                                                     deadline=time.time() + 150)
+        self.assertEqual(outcome, {"clones": []})
+        self.assertEqual(len(calls), 2)
+        sleep.assert_called_once_with(github_api.SECONDARY_WAIT)
+        outcome, calls, sleep, log = self.call_fetch(http_error(429), response,
+                                                     deadline=time.time() + 30)
+        self.assertIsInstance(outcome, urllib.error.HTTPError)
+        self.assertEqual(len(calls), 1)
+        sleep.assert_not_called()
+        self.assertIn("overrun the fetch budget", log)
 
     def test_reports_an_unretryable_client_error_immediately(self):
         outcome, calls, sleep, log = self.call_fetch(
@@ -122,6 +173,34 @@ class FetchRetryTests(unittest.TestCase):
         self.assertEqual(len(calls), 1)
         sleep.assert_not_called()
         self.assertIn("Not Found", log)
+
+    def test_retries_network_layer_failures(self):
+        outcome, calls, sleep, log = self.call_fetch(
+            urllib.error.URLError("timed out"),
+            TimeoutError("timed out"),
+            '{"clones": []}')
+        self.assertEqual(outcome, {"clones": []})
+        self.assertEqual(len(calls), 3)
+        self.assertEqual([call.args[0] for call in sleep.call_args_list], [1, 2])
+        self.assertIn("timed out", log)
+
+    def test_network_retry_respects_the_fetch_budget(self):
+        outcome, calls, sleep, log = self.call_fetch(
+            urllib.error.URLError("timed out"), '{"clones": []}',
+            deadline=time.time() + 0.5)
+        self.assertIsInstance(outcome, urllib.error.URLError)
+        self.assertEqual(len(calls), 1)
+        sleep.assert_not_called()
+        self.assertIn("fetch budget", log)
+
+    def test_retries_a_truncated_body(self):
+        outcome, calls, sleep, log = self.call_fetch(
+            http.client.IncompleteRead(b'{"clones": '),
+            '{"clones": []}')
+        self.assertEqual(outcome, {"clones": []})
+        self.assertEqual(len(calls), 2)
+        self.assertEqual([call.args[0] for call in sleep.call_args_list], [1])
+        self.assertIn("IncompleteRead", log)
 
     def test_gives_up_when_the_retry_would_overrun_the_fetch_budget(self):
         # 主限流 90 秒后才复位：等下去会挤掉发布那一步（作业总共 5 分钟），不再试
@@ -160,9 +239,9 @@ class FetchRetryTests(unittest.TestCase):
             timeouts.append(timeout)
             return io.BytesIO(b'{"clones": []}')
 
-        with patch.object(traffic.urllib.request, "urlopen", side_effect=urlopen):
-            traffic.fetch_json("owner/repo", "traffic/clones?per=day", "token", time.time() + 5)
-        self.assertLessEqual(timeouts[0], 5)
+        with patch.object(github_api.urllib.request, "urlopen", side_effect=urlopen):
+            traffic.fetch_json("owner/repo", "traffic/clones?per=day", "token", time.time() + 0.5)
+        self.assertLessEqual(timeouts[0], 0.5)
         self.assertGreater(timeouts[0], 0)
 
 

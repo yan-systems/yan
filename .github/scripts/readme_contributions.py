@@ -6,12 +6,11 @@ import json
 import os
 import pathlib
 import re
-import sys
 import textwrap
 import time
-import urllib.error
 import urllib.parse
-import urllib.request
+
+from readme_github_api import request_json
 
 AGENT_ACCOUNT = "Agent-Yan"
 # The project, its agent profile and Tianlai are not showcased upstream work.
@@ -33,78 +32,14 @@ CLA = re.compile(r"^(sign the cla|cla signature)", re.I)
 
 
 ATTEMPTS = 4
-# A primary limit that resets later than this would outlast the job anyway.
-RETRY_WAIT_CAP = 120
-# Abuse detection answers with a bare 403: no retry-after, no exhausted primary
-# budget, just "wait a few minutes". Doubling from one second lands inside the
-# same window and burns every attempt, so start at a minute instead.
-SECONDARY_WAIT = 60
-
-
-def transient(code):
-    """Rate limits and upstream outages deserve another ask; other 4xx do not."""
-    return code in (403, 429) or 500 <= code < 600
-
-
-def describe(error):
-    """GitHub's own words and limit headers; a red run has to explain itself."""
-    headers = error.headers or {}
-    body = error.read().decode("utf-8", "replace")
-    try:
-        message = (json.loads(body) or {}).get("message") or ""
-    except (ValueError, AttributeError):
-        message = ""
-    detail = " ".join((message or body).split())[:200]
-    fields = " ".join(f"{name}={headers.get(name)!r}"
-                      for name in ("retry-after", "x-ratelimit-remaining", "x-ratelimit-reset"))
-    return f"HTTP {error.code} {error.url}: {detail} ({fields})", detail
-
-
-def retry_wait(error, detail, attempt):
-    """Seconds to wait before asking again, or None when it is not worth it."""
-    headers = error.headers or {}
-
-    def seconds(name):
-        value = (headers.get(name) or "").strip()
-        return int(value) if value.isdigit() else None
-
-    wait = seconds("retry-after")
-    if wait is None and (headers.get("x-ratelimit-remaining") or "").strip() == "0":
-        reset = seconds("x-ratelimit-reset")
-        if reset is not None:
-            wait = max(0, reset - int(time.time())) + 1
-    if wait is None:
-        # A 403 or 429 without either header is abuse detection rather than
-        # a spent budget: GitHub asks for minutes, so pace the retries to match.
-        refused = re.sub(r"[\s_-]", "", detail.lower())
-        throttled = error.code in (403, 429) and ("ratelimit" in refused or not refused)
-        wait = min((SECONDARY_WAIT if throttled else 1) * 2 ** attempt, RETRY_WAIT_CAP)
-    return wait if wait <= RETRY_WAIT_CAP else None
 
 
 def api(path, **params):
-    """One GET, with the retries GitHub asks of clients that get refused."""
+    """One GET, with the shared GitHub retry policy."""
     url = "https://api.github.com/" + path
     if params:
         url += "?" + urllib.parse.urlencode(params)
-    for attempt in range(ATTEMPTS):
-        request = urllib.request.Request(url, headers={
-            "Authorization": "Bearer " + os.environ["GITHUB_TOKEN"],
-            "Accept": "application/vnd.github+json",
-            "X-GitHub-Api-Version": "2022-11-28",
-        })
-        try:
-            with urllib.request.urlopen(request, timeout=30) as response:
-                return json.load(response)
-        except urllib.error.HTTPError as error:
-            note, detail = describe(error)
-            again = transient(error.code) and attempt + 1 < ATTEMPTS
-            wait = retry_wait(error, detail, attempt) if again else None
-            if wait is None:
-                print(note, file=sys.stderr)
-                raise
-            print(f"{note}; retrying in {wait}s", file=sys.stderr)
-            time.sleep(wait)
+    return request_json(url, os.environ["GITHUB_TOKEN"], attempts=ATTEMPTS)
 
 
 INCOMPLETE_ATTEMPTS = 3

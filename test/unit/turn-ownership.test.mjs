@@ -68,7 +68,7 @@ test("用量记在此刻表里的那份模型上：作答途中配置同步换�
 
 test("附件读到一半换了对话：读好的归点选时那一段的草稿，不落进眼前这段", () => {
   const f = load([
-    "placeAttachment",
+    "placeAttachment: (key, file) => placeAttachment(attachmentPlacement(key), file)",
     "pending: () => pendingAttachments",
     "drafts: () => store.drafts",
     "open: (id, list = []) => { currentId = id; pendingAttachments = list; }"

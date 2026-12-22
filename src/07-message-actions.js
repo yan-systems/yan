@@ -64,6 +64,7 @@ const MESSAGE_ACTIONS = {
   resume: {
     brush: "forward",
     run: async ({ c, message }) => {
+      if (!canResumeAnswer(c, message)) return;
       if (conversationDry(c)) return toast(t("余墨已尽，请调高上限或更换模型"));
       const profile = composeProfile(c);
       if (!profile) return;
@@ -96,12 +97,7 @@ async function resumeAnswer(c, message, profile) {
   // 只等这一条消息的上一趟收尾，不占发送闸；人仍可去别的对话开工或切版本。
   const settling = replySettlements.get(message);
   if (settling) await settling.catch(() => {});
-  if (
-    !c.messages.includes(message) ||
-    !(await preparing(() => prepareTurn(c))) ||
-    !c.messages.includes(message) ||
-    conversationRunning(c.id)
-  )
+  if (!canResumeAnswer(c, message) || !(await preparing(() => prepareTurn(c))) || !canResumeAnswer(c, message) || conversationRunning(c.id))
     return;
   foldRelayTail(c, message);
   message.status = "streaming";

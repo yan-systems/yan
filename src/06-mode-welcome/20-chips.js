@@ -205,10 +205,19 @@ function workdirLocked(c) {
   );
 }
 // 对话中途绑上 / 解开目录：只是给对话记一个目录，下一问起工具与提示词随之而变，历史一字不丢
+const workdirSelections = new WeakMap();
 /** @param {Conversation} c */
 async function bindWorkdir(c, dir) {
   // 目录弹层可能在开答之前打开、开答之后才点定：落值时再看一回
   if (workdirLocked(c)) return toast(t("作答中，稍后再改"));
+  const selection = { scope: bootstrap.store, previous: c.workdir };
+  workdirSelections.set(c, selection);
+  const current = () =>
+    workdirSelections.get(c) === selection &&
+    selection.scope === bootstrap.store &&
+    store.conversations.includes(c) &&
+    c.workdir === selection.previous;
+  if (!current()) return;
   dir = String(dir || "").trim();
   if (!dir) {
     if (!isWork(c)) return;
@@ -222,7 +231,7 @@ async function bindWorkdir(c, dir) {
   if (activeProfile()?.tools === false) return toast(t("当前模型已关闭本机工具，请在模型高级配置中开启"));
   try {
     const prepared = await bridge("/api/work/prepare", { workdir: dir }, AbortSignal.timeout(8000));
-    if (prepared.workdir === c.workdir) return;
+    if (!current() || prepared.workdir === c.workdir) return;
     if (workdirLocked(c)) return toast(t("作答中，稍后再改"));
     c.workdir = prepared.workdir;
     c.commandPolicy = commandPolicyOf(c);
@@ -231,6 +240,7 @@ async function bindWorkdir(c, dir) {
     render();
     toast(t`已绑定 ${pathTail(prepared.workdir)}${prepared.created ? t("（新建）") : ""}，此后为行`);
   } catch (error) {
+    if (!current()) return;
     toast(t`工作目录不可用：${String(error.message || error)}`);
   }
 }

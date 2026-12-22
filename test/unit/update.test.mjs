@@ -787,6 +787,28 @@ test("旧程序目录凭据里的程序路径大小写不同也认作同一处",
   }
 });
 
+// 备份目录的名字也跟着启动拼写走：小写拼写启动的那一趟会落下 yan.old-…，从正常拼写 Yan 启动时前缀也得认它
+test("旧程序目录的名字前缀大小写不同也认", { skip: process.platform !== "win32" && "大小写不敏感只在 Windows 上" }, () => {
+  const parent = fs.realpathSync(os.tmpdir()),
+    base = fs.mkdtempSync(path.join(parent, "yan-old-casedir-"));
+  try {
+    const program = path.join(base, "Yan"),
+      older = path.join(base, "yan.old-1765000000000");
+    for (const dir of [program, older]) {
+      fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(path.join(dir, "package.json"), JSON.stringify({ version: dir === program ? "1.4.18" : "1.4.17" }));
+    }
+    const marker = `${older}.yan-retired`;
+    fs.writeFileSync(marker, JSON.stringify({ programDir: path.join(base, "yan"), version: "1.4.17" }));
+    assert.equal(sweepOldPrograms(program, "1.4.18"), 1);
+    assert.equal(fs.existsSync(older), false);
+    assert.equal(fs.existsSync(marker), false);
+  } finally {
+    if (path.dirname(fs.realpathSync(base)) !== parent || !path.basename(base).startsWith("yan-old-casedir-")) throw Error("测试清理越界");
+    fs.rmSync(base, { recursive: true, force: true });
+  }
+});
+
 test("旧程序目录这一回仍删不掉就跳过，下次启动再试", () => {
   const parent = fs.realpathSync(os.tmpdir()),
     base = fs.mkdtempSync(path.join(parent, "yan-old-busy-")),

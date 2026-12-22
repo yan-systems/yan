@@ -1702,6 +1702,20 @@ http
         setTimeout(() => res.destroy(), 60);
         return;
       }
+      // A proxy confirms termination, sends usage later, but keeps emitting heartbeats.
+      if (typeof lastUser === "string" && lastUser.includes("FINISHHEARTBEAT")) {
+        res.writeHead(200, { "Content-Type": "text/event-stream" });
+        res.write(
+          `data: ${JSON.stringify(delta({ content: "答复已完成。" }, { choices: [{ index: 0, delta: { content: "答复已完成。" }, finish_reason: "stop" }] }))}\n\n`
+        );
+        const usage = setTimeout(() => res.write(`data: ${JSON.stringify({ choices: [], usage: { total_tokens: 77 } })}\n\n`), 300);
+        const heartbeat = setInterval(() => res.write(": heartbeat\n\n"), 100);
+        res.on("close", () => {
+          clearTimeout(usage);
+          clearInterval(heartbeat);
+        });
+        return;
+      }
       if (typeof lastUser === "string" && lastUser.includes("NOEOL"))
         return sseNoEol(res, [
           delta({ content: "开头，" }),

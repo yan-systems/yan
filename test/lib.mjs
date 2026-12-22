@@ -36,7 +36,7 @@ export async function usageOf(kind, timeout = 8000) {
   }
 }
 
-export async function connect() {
+export async function connect(targetId) {
   let ws,
     seq = 0;
   const pending = new Map();
@@ -101,7 +101,9 @@ export async function connect() {
     }
   }
   const targets = await (await fetch(DEBUG + "/json")).json();
-  const page = targets.find(t => t.type === "page") || (await (await fetch(DEBUG + "/json/new?about:blank", { method: "PUT" })).json());
+  const page =
+    targets.find(t => t.type === "page" && (!targetId || t.id === targetId)) ||
+    (await (await fetch(DEBUG + "/json/new?about:blank", { method: "PUT" })).json());
   ws = new WebSocket(page.webSocketDebuggerUrl);
   await new Promise(r => (ws.onopen = r));
   ws.onmessage = e => {

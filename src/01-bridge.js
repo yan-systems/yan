@@ -104,6 +104,17 @@ function busReady() {
 const DIRECT_PATHS = new Set(["/api/chats/load", "/api/chats/trail/get", "/api/files/get"]);
 /** @returns {Promise<Response>} */
 async function bridgeFetch(path, body, signal) {
+  // /api/chat 桥接上限为 32 MiB（server/http.js 的 LARGE_REQUEST_LIMIT）。附件预算只是预估；
+  // 这里按最终 JSON 的 UTF-8 字节数守住整份请求，包括历史图片、正文、系统提示和工具定义。
+  // UTF-16 每代码单元至多占 3 个 UTF-8 字节，小请求不用再编码；超限按 413 返回，不抛网络错误触发重试。
+  const chatLimit = 32 * 1024 * 1024;
+  if (path === "/api/chat" && typeof body === "string" && body.length * 3 > chatLimit && new Blob([body]).size > chatLimit) {
+    signal?.throwIfAborted();
+    return new Response(JSON.stringify({ error: t("对话请求内容过大（上限 32 MB），请减少附件或压缩前文后重试") }), {
+      status: 413,
+      headers: { "Content-Type": "application/json" }
+    });
+  }
   const direct = () => fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body, signal });
   if (DIRECT_PATHS.has(path)) return direct();
   // 大文件与长对话直接送原请求，避免总线再包一层 JSON、服务端拆开后再复制一整份。
