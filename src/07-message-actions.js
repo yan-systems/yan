@@ -64,6 +64,7 @@ const MESSAGE_ACTIONS = {
   resume: {
     brush: "forward",
     run: async ({ c, message }) => {
+      if (!canResumeAnswer(c, message)) return;
       if (conversationDry(c)) return toast(t("余墨已尽，请调高上限或更换模型"));
       const profile = composeProfile(c);
       if (!profile) return;
@@ -97,9 +98,9 @@ async function resumeAnswer(c, message, profile) {
   const settling = replySettlements.get(message);
   if (settling) await settling.catch(() => {});
   if (
-    !c.messages.includes(message) ||
+    !canResumeAnswer(c, message) ||
     !(await preparing(() => prepareTurn(c))) ||
-    !c.messages.includes(message) ||
+    !canResumeAnswer(c, message) ||
     conversationRunning(c.id)
   )
     return;

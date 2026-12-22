@@ -93,13 +93,14 @@ function branchFor(message) {
 function paintAssistant(article, message, { steps = true, side = !!article.closest("#sideMessages"), branch = undefined } = {}) {
   if (branch === undefined) branch = side ? null : branchFor(message);
   const status = message.status || "complete",
+    canResume = !side && canResumeAnswer(currentConversation(), message),
     meta = `<div class="message-meta"><span class="meta-seal" aria-hidden="true">${t(`言`)}</span><span>${escapeHtml(message.modelName || t("模型"))} · ${formatTime(message.timestamp)}</span>${side ? "" : noteMarkHtml(message)}</div>`,
     // 旁注里的答：复制、重新生成（不分叉，直接换掉）；出错或停止了也能重来
     actions = side
       ? status === "streaming"
         ? ""
         : `${message.content ? actionIcon("copy", t("复制答复")) : ""}${actionIcon("regenerate", status === "complete" ? t("重写") : t("重试"))}`
-      : assistantActionsHtml(message) + branchNavHtml(branch),
+      : assistantActionsHtml(message, canResume) + branchNavHtml(branch),
     bar = actions ? `<div class="message-actions${branch ? " has-branch" : ""}">${actions}</div>` : "";
   /** @type {Part[]} */
   const parts = [
@@ -108,7 +109,7 @@ function paintAssistant(article, message, { steps = true, side = !!article.close
   ];
   if (bar) parts.push({ key: "actions", sig: bar, html: () => bar });
   syncParts(article, parts);
-  paintBlock(article.querySelector(":scope > .assistant-block"), message, { steps, animate: !!article._painted });
+  paintBlock(article.querySelector(":scope > .assistant-block"), message, { steps, animate: !!article._painted, canResume });
   const was = article.dataset.status;
   article.dataset.status = status;
   // 写完落印：只在眼看着它写完时盖一下，重画出来的旧答不再盖
@@ -120,7 +121,7 @@ function paintAssistant(article, message, { steps = true, side = !!article.close
  * 回复的身子：思绪、行迹、正文、成品、改动、出处
  * @param {Element} block
  * @param {Message} message
- * @param {{ steps: boolean, animate: boolean }} o
+ * @param {{ steps: boolean, animate: boolean, canResume: boolean }} o
  */
 function paintBlock(block, message, o) {
   // 正文开头带 <think> 的旧消息按思绪 + 正文拆开看（不改存下的原文）；开合、步骤这些仍记在消息本身
@@ -181,7 +182,7 @@ function paintBlock(block, message, o) {
   }
   const drafting = !work && streaming ? draftingLabel(message) : "";
   if (drafting) parts.push(draftingPart(drafting));
-  const note = assistantNoteHtml(message);
+  const note = assistantNoteHtml(message, o.canResume);
   if (note) parts.push({ key: "note", sig: note, enter: true, html: () => note });
   const deliver = deliverablesHtml(message);
   if (deliver) parts.push({ key: "deliver", sig: deliver, html: () => deliver });

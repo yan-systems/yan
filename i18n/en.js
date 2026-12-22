@@ -319,6 +319,7 @@ var YAN_EN = {
   编辑消息: "Edit message",
   请求失败: "Request failed",
   "连接中断，": "Connection lost. ",
+  "后文已有其他消息，不能在此直接续写。": "Later messages exist, so this answer cannot be continued in place.",
   "可由此续写。": "You can continue from here.",
   "已写的部分都在，可由此续写。": "What was written is kept; you can continue from here.",
   复制已写的部分: "Copy what was written",

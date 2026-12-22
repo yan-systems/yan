@@ -30,6 +30,7 @@ function fixture(conversation, props = {}) {
     "mailReport",
     "stopGeneration",
     "resumeAnswer",
+    "canResumeAnswer",
     "streamReply",
     `switchWithoutLayout: (conversation, index, step) => {
       const querySelector = document.querySelector;
@@ -164,7 +165,7 @@ for (const compact of [false, true])
     source.timer.state = "done";
     const report = "暂存的到点回报唯一串";
     const old = "早先的讨论：" + "旧文 ".repeat(1000);
-    const assistant = answer("a", "先前写过半句。", [], { status: "interrupted" });
+    const assistant = answer("a", "先前写过半句。", [], { status: "interrupted", error: "连接中断", interruptedAt: "2026-01-01" });
     const c = {
       id: "c",
       messages: [question("q1", old), answer("previous", "已经挂候。", [source]), question("q2", "继续安排"), assistant],
@@ -176,6 +177,9 @@ for (const compact of [false, true])
     });
     await f.resumeAnswer(c, assistant, f.p);
     assert.equal(assistant.status, "complete");
+    assert.equal(assistant.error, "");
+    assert.equal(assistant.interruptedAt, undefined);
+    assert.ok(c.messages.includes(assistant), "续写仍是同一条消息");
     assert.equal(f.requests.length, compact ? 2 : 1);
     assert.equal(
       c.messages.some(message => message.role === "context"),
@@ -270,4 +274,63 @@ test("回报候认领时切版：只投递仍在当前路径上的回报", { tim
   );
   assert.match(text(f.requests[0].at(-1)), /共用结果/);
   assert.doesNotMatch(user.content, /旧版独有结果/);
+});
+
+test("中断仍是最后一答：定时回报续原答并清掉旧中断，而不是另起一答", { timeout: 3000 }, async () => {
+  const clock = timer("t-step", "t1"),
+    interrupted = answer("a", "已经挂候。", [clock], { status: "interrupted", error: "连接中断", interruptedAt: "2026-01-01" }),
+    c = { id: "c", messages: [question("u", "挂候"), interrupted] },
+    ended = gate();
+  const f = fixture(c, { onEnd: (_c, message) => ended.resolve(message) });
+  assert.ok(f.canResumeAnswer(c, interrupted));
+  f.deliverTimer(due(c.id, clock, "回报"));
+  assert.equal(f.scheduled.length, 1);
+  f.scheduled.shift()();
+  assert.equal(await ended.promise, interrupted);
+  assert.deepEqual(c.messages.map(m => m.id), ["u", "a"]);
+  assert.equal(interrupted.status, "complete");
+  assert.equal(interrupted.interruptedAt, undefined);
+  assert.equal(interrupted.error, "");
+  assert.equal(f.requests.length, 1);
+});
+
+for (const kind of ["timer", "helper"]) {
+  test(`已另起一答的旧中断不再直接续写：实际${kind}回报仍投递到新答`, { timeout: 3000 }, async () => {
+    const clock = timer("t-step", "t1"), helper = { id: "h-step", name: "delegate", title: "帮手", status: "done" },
+      interrupted = answer("a", "旧答中断。", [clock, helper], { status: "interrupted", error: "连接中断", interruptedAt: "2026-01-01" }),
+      newer = answer("new", "另一起的已完成答复。"),
+      c = { id: "c", messages: [question("u", "挂候"), interrupted, question("q", "另一问"), newer] },
+      ended = gate();
+    const f = fixture(c, { onEnd: (_c, message) => ended.resolve(message) });
+    assert.equal(f.canResumeAnswer(c, interrupted), false);
+    await f.resumeAnswer(c, interrupted, f.p);
+    assert.equal(f.requests.length, 0, "旧按钮或迟到的调用也不能开工");
+    if (kind === "timer") f.deliverTimer(due(c.id, clock, "回报"));
+    else f.mailReport(c, { report: "帮手回报", step: helper, profile: f.p });
+    assert.equal(f.scheduled.length, 1);
+    f.scheduled.shift()();
+    const next = await ended.promise;
+    assert.notEqual(next, interrupted);
+    assert.equal(next.status, "complete");
+    assert.equal(c.messages.at(-2).relay[0].step, kind === "timer" ? clock.id : helper.id);
+    assert.equal(interrupted.content, "旧答中断。");
+    assert.equal(interrupted.status, "interrupted");
+    assert.equal(interrupted.interruptedAt, "2026-01-01");
+    assert.equal(f.canResumeAnswer(c, interrupted), false);
+  });
+}
+
+test("续写备寄途中已另起一问：认领返回后再核对可续写性", { timeout: 3000 }, async () => {
+  const interrupted = answer("a", "旧答。", [], { status: "interrupted" }),
+    c = { id: "c", messages: [question("u", "问"), interrupted] },
+    claiming = gate(), claim = gate();
+  const f = fixture(c, { claim: () => { claiming.resolve(); return claim.promise; } });
+  const pending = f.resumeAnswer(c, interrupted, f.p);
+  await claiming.promise;
+  c.messages.push(question("new", "新的真实问句"));
+  claim.resolve(true);
+  await pending;
+  assert.equal(f.requests.length, 0);
+  assert.equal(interrupted.status, "interrupted");
+  assert.equal(f.canResumeAnswer(c, interrupted), false);
 });

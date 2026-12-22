@@ -226,15 +226,28 @@ function returnHeldReports(conversation, host, taken, job) {
   conversation.heldReports = [...taken.map(({ report, relay }) => ({ report, relay })), ...(conversation.heldReports || [])];
 }
 // 续写一答时，它底下只有回报另起、又没写出东西就断了或停了的几答（断网时帮手回报的常见残留）：收回来，回报交给续上的这一答
-/** @param {Conversation} conversation @param {Message} message */
-function foldRelayTail(conversation, message) {
-  const at = conversation.messages.indexOf(message),
-    tail = conversation.messages.slice(at + 1),
+/** @param {Conversation|null} conversation @param {Message} message */
+function resumableRelayTail(conversation, message) {
+  const at = conversation?.messages.indexOf(message) ?? -1;
+  if (at < 0) return null;
+  const tail = conversation.messages.slice(at + 1),
     ids = new Set([message.id, ...tail.map(m => m.id)]);
   const empty = m =>
-    m.role === "user" ? !!m.relay?.length : m.role === "assistant" && m.status !== "streaming" && !m.content.trim() && !m.steps?.length;
-  if (at < 0 || !tail.length || !tail.every(empty) || (conversation.forks || []).some(fork => ids.has(fork.parentId))) return;
-  conversation.messages = conversation.messages.slice(0, at + 1);
+    m.role === "user" ? !!m.relay?.length : m.role === "assistant" && m.status !== "streaming" && !String(m.content || "").trim() && !String(m.reasoning || "").trim() && !m.steps?.length;
+  if (tail.length && (!tail.every(empty) || (conversation.forks || []).some(fork => ids.has(fork.parentId)))) return null;
+  return tail;
+}
+// Only the current answer (or the empty relay tail that can be folded back) may be
+// resumed in place. Later real turns must not silently inherit a rewritten past.
+/** @param {Conversation|null} conversation @param {Message} message */
+function canResumeAnswer(conversation, message) {
+  return (message.status === "interrupted" || message.status === "stopped") && resumableRelayTail(conversation, message) !== null;
+}
+/** @param {Conversation} conversation @param {Message} message */
+function foldRelayTail(conversation, message) {
+  const tail = resumableRelayTail(conversation, message);
+  if (!tail?.length) return;
+  conversation.messages = conversation.messages.slice(0, conversation.messages.indexOf(message) + 1);
   const folded = tail
     .filter(m => m.role === "user")
     .flatMap(m => (m.relay || []).map((relay, i) => ({ report: i ? "" : m.content, relay })));
