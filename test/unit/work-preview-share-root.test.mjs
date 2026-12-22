@@ -19,6 +19,17 @@ test("共享的根本身不可作预览的根，共享下的子目录照常", ()
   assert.equal(isShareRoot("\\\\?\\UNC\\nas\\share\\"), true);
   assert.equal(isShareRoot("\\\\?\\UNC\\NAS\\Share"), true);
   assert.equal(isShareRoot("\\\\?\\UNC\\nas\\share\\proj"), false);
+  // 设备写法（\\.\UNC\…）与正斜杠前缀写法（//?/UNC/…、//./UNC/…）同样归一后再判
+  assert.equal(isShareRoot("\\\\.\\UNC\\nas\\share"), true);
+  assert.equal(isShareRoot("\\\\.\\UNC\\nas\\share\\"), true);
+  assert.equal(isShareRoot("\\\\.\\UNC\\NAS\\Share"), true);
+  assert.equal(isShareRoot("\\\\.\\UNC\\nas\\share\\proj"), false);
+  assert.equal(isShareRoot("//?/UNC/nas/share"), true);
+  assert.equal(isShareRoot("//./UNC/nas/share"), true);
+  assert.equal(isShareRoot("//./UNC/nas/share/proj"), false);
+  // 扩展盘符路径不是共享根
+  assert.equal(isShareRoot("\\\\?\\C:\\proj"), false);
+  assert.equal(isShareRoot("\\\\.\\C:\\proj"), false);
   // 本机目录不受这条判据影响（盘符根与 POSIX 根另由 realRoot === path.parse(realRoot).root 挡）
   assert.equal(isShareRoot("C:\\proj"), false);
   assert.equal(isShareRoot("C:\\"), false);
