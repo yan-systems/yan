@@ -86,7 +86,8 @@ test("能力记录属于真实协议、地址和模型：前一配置的 none �
 
 test("旧 OpenAI 合并键不能证明档位来自当前接口；Anthropic 确切键可迁移", () => {
   const f = load(["reasoningProbeKey", "profileReasoningLevels", "profileReasoningText", "reasoningProbed", "normalizeStoreData"]);
-  const endpoint = "https://relay.test/v1", model = "qwen";
+  const endpoint = "https://relay.test/v1",
+    model = "qwen";
   // Old OpenAI ↔ ChatGPT switch kept both URL and model and did not invalidate
   // the collapsed key. The final api field cannot establish its provenance.
   for (const api of ["openai", "chatgpt", "siliconflow"]) {
@@ -100,7 +101,11 @@ test("旧 OpenAI 合并键不能证明档位来自当前接口；Anthropic 确�
     }
   }
   for (const prefix of ["", "manual|"]) {
-    const p = { ...profile(endpoint, "anthropic"), reasoningLevels: "low", reasoningProbed: prefix + "anthropic|" + endpoint + "|" + model };
+    const p = {
+      ...profile(endpoint, "anthropic"),
+      reasoningLevels: "low",
+      reasoningProbed: prefix + "anthropic|" + endpoint + "|" + model
+    };
     const restored = f.normalizeStoreData({ profiles: [p] }).profiles[0];
     assert.equal(restored.reasoningProbed, prefix + f.reasoningProbeKey(restored));
     assert.equal(f.reasoningProbed(restored), true);
