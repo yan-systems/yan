@@ -145,6 +145,12 @@ function tailKeyOf(at) {
     cut = rest.indexOf(":");
   return cut < 0 ? rest : rest.slice(cut + 1);
 }
+// 冲突备份的所有者段是合成名；不存在对应的页面锁，不能据此判断孤儿。
+/** @param {string} at */
+function isConflictTailKey(at) {
+  const prefix = TAIL_DRAFT_PREFIX + "conflict-";
+  return at.startsWith(prefix) && at.indexOf(":", prefix.length) > prefix.length;
+}
 /** 本页签某一键未寄出的续稿（没有即 undefined） @param {string} key @returns {Draft | undefined} */
 function tailDraft(key) {
   const draft = store.drafts?.[tailKey(key)];
@@ -205,7 +211,7 @@ async function adoptOrphanTails() {
   const newest = new Map();
   let pruned = 0;
   for (const [at, value] of Object.entries(store.drafts)) {
-    if (!at.startsWith(TAIL_DRAFT_PREFIX)) continue;
+    if (!at.startsWith(TAIL_DRAFT_PREFIX) || isConflictTailKey(at)) continue;
     const rest = at.slice(TAIL_DRAFT_PREFIX.length),
       cut = rest.indexOf(":");
     if (cut < 0) continue;
@@ -244,12 +250,36 @@ function oldTailDraft(key) {
   const draft = store.drafts?.[TAIL_DRAFT_PREFIX + key];
   return draft ? normalizeDraft(draft) : undefined;
 }
-/** 取回这一键的旧续稿：搬成本页签的续稿、删掉旧格；眼前正看着这一键时输入框也换成它 @param {string} [key] @returns {boolean} */
+// 额外冲突格不是孤儿。没有本页私稿时，按需复制一份，仍保留原格。
+/** @param {string} key @returns {Draft|undefined} */
+function conflictTailDraft(key) {
+  if (!key || key.includes(":") || tailDraft(key)) return undefined;
+  const time = value => Number(value) || Date.parse(String(value || "")) || 0;
+  let newest;
+  for (const [at, value] of Object.entries(store.drafts || {})) {
+    if (!isConflictTailKey(at) || tailKeyOf(at) !== key) continue;
+    const draft = normalizeDraft(value);
+    if (!draft.text && !draft.attachments.length && !draft.quote) continue;
+    if (!newest || time(draft.updatedAt) > time(newest.updatedAt)) newest = draft;
+  }
+  return newest;
+}
+/** @param {string} key */
+function copyConflictTail(key) {
+  if (sendPreparing || key !== draftKey()) return false;
+  const draft = conflictTailDraft(key);
+  if (!draft) return false;
+  putTailDraft(key, { ...draft, attachments: draft.attachments.map(file => ({ ...file })) });
+  restoreDraft();
+  renderSendButtons();
+  return true;
+}
+/** 取回旧续稿；没有真正的旧格时，复制而不搬走冲突备份。 @param {string} [key] @returns {boolean} */
 function takeOldTail(key = draftKey()) {
   // 备寄期间不取（入口也已禁用）：寄出按点发送那一刻的稿相减，这时取回的旧稿会被剪掉刚发出的那段开头
   if (sendPreparing) return false;
   const draft = oldTailDraft(key);
-  if (!draft) return false;
+  if (!draft) return copyConflictTail(key);
   delete store.drafts[TAIL_DRAFT_PREFIX + key];
   putTailDraft(key, draft);
   if (key === draftKey()) {
@@ -268,9 +298,12 @@ function takeOldTail(key = draftKey()) {
 }
 // 输入框前那一行「取回旧续稿」：有旧稿才出现（不自动填进框里，也不动共享草稿）；备寄期间禁用，寄完恢复
 function renderOldTail() {
-  const has = !!oldTailDraft(draftKey());
+  const key = draftKey(),
+    hasOld = !!oldTailDraft(key),
+    hasConflict = !hasOld && !!conflictTailDraft(key);
   for (const el of document.querySelectorAll("[data-take-old-tail]")) {
-    el.classList.toggle("hidden", !has);
+    el.classList.toggle("hidden", !hasOld && !hasConflict);
+    el.textContent = hasConflict ? t("复制冲突备份") : t("取回旧续稿");
     el.disabled = sendPreparing;
   }
 }
