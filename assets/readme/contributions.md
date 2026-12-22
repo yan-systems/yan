@@ -2,6 +2,7 @@
 
 Upstream contributions collected from public GitHub records and maintainer-selected contributions. / 言参与的上游贡献，自动发现与人工补录。
 
+- [py-pdf/pypdf #4609](https://github.com/py-pdf/pypdf/pull/4609) — ENH: \_cmap.py: Derive an encoding from an embedded truetype fontfile
 - [duriantaco/skylos #1390](https://github.com/duriantaco/skylos/pull/1390) — fix(whitelist): preserve pyproject.toml line endings
 - [duriantaco/skylos #1387](https://github.com/duriantaco/skylos/pull/1387) — fix(cleanup): support Python files with a leading UTF-8 BOM
 - [pydata/xarray #12106](https://github.com/pydata/xarray/pull/12106) — Fix idxmin/idxmax for coordinates backed by pandas extension arrays
