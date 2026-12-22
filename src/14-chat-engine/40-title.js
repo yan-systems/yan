@@ -20,7 +20,7 @@ async function maybeAutoTitle(conversation, profile) {
     return;
   }
   if (quotaExhausted(profile) || (conversation.titleTries || 0) >= 3) return;
-  const first = conversation.messages.find(m => m.role === "user"),
+  const first = conversation.messages.find(isHumanQuestion),
     reply = conversation.messages.find(m => m.role === "assistant" && m.status === "complete");
   if (!first) return;
   titlingIds.add(conversation.id);
@@ -50,7 +50,7 @@ async function maybeAutoTitle(conversation, profile) {
         ?.replace(/^[\s"'“”‘’《》「」【】#*]+|[\s"'“”‘’《》「」【】。！？!?.、,，]+$/g, "") || "";
     if (scope !== bootstrap.store || !title || renamedByHand(conversation)) return;
     // 拟题的这一会儿里首问变了：拟的是旧内容的题，不写，按新的再拟（同步可能原地改同一个 id）。
-    const currentFirst = conversation.messages.find(m => m.role === "user");
+    const currentFirst = conversation.messages.find(isHumanQuestion);
     if (
       currentFirst?.id !== firstId ||
       String(currentFirst.content || (currentFirst.attachments || []).map(a => a.name).join("、") || t("（附件）")) !== user

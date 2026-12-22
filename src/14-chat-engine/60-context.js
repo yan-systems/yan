@@ -31,7 +31,7 @@ async function compactTranscript(messages) {
       messages.map(async m =>
         m.role === "user"
           ? // 回报（帮手、后台指令、定时）也是 user 消息，说的不是用户的话：照它各自的身份写，撮要才不把它当命
-            [t`${transcriptRoleName(m)}：${clip(m.relay?.length ? m.content : quotedText(m))}${attached(m)}`]
+            [t`${transcriptRoleName(m)}：${clip(isHumanQuestion(m) ? quotedText(m) : m.content)}${attached(m)}`]
           : [
               ...(await answerForApi(m)).map(entry =>
                 entry.role === "user" ? t`途中递来：${clip(entryText(entry))}` : t`助手：${clip(entry.content)}`

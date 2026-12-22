@@ -6,6 +6,12 @@
 function isHumanQuestion(message) {
   return message.role === "user" && !message.relay?.length;
 }
+// 当前人的任务可跨正常摘要分隔继续，但不能跨旧版无摘要的主动清空边界。
+/** @param {Message[]} before */
+function humanTaskQuestion(before) {
+  const hardCut = before.findLastIndex(m => m.role === "context" && !m.summary);
+  return before.slice(hardCut + 1).findLast(m => m.status !== "error" && isHumanQuestion(m));
+}
 const HISTORY_TEXT_CHARS = 3000; // 与 server/files.js 的历史摘录一致
 // 旧版无摘要的分隔也截断发给模型的历史；页面只折叠确有摘要的前文。
 /** @param {Message[]} messages */

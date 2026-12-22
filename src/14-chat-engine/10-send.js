@@ -196,7 +196,7 @@ async function startTurn(c, user, profile, { follow = true } = {}) {
   if (currentId === c.id) render(follow || followBottom);
   else renderHistory();
   // 头一问一发出就拟题，与作答并行：侧栏里立刻是个像样的名字，不用等一答写完；没拟成的，那一答收尾时再试
-  if (c.messages.filter(m => m.role === "user").length === 1) void maybeAutoTitle(c, profile);
+  if (isHumanQuestion(user) && c.messages.filter(isHumanQuestion).length === 1) void maybeAutoTitle(c, profile);
   await streamReply(c, assistant, profile);
 }
 // 补言：模型作答途中用户再寄来的话，是引导不是排队。先落在行迹里它到达的那一刻（一步「补言 · 待寄」）；模型正在写着，

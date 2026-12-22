@@ -57,7 +57,7 @@ async function runStreamReply(conversation, assistant, profile, { resume = false
     const budget = inlineTextBudget(profile),
       // 续写：这一答开工前的样子（已写的话与那时的行迹）。作答途中压了前文要重装时，照的仍是这一份，这一截新做的在历史后段
       resumed = resume ? { content: assistant.content, steps: [...(assistant.steps || [])] } : null;
-    let lastUserId = "",
+    let compactBeforeId = "",
       task = "";
     // 这一问之前的历史：上次压缩的摘要、此后的往来、续写时已写的那截。开头装一次；作答途中压了前文（compactHead）再装一次
     const buildHead = async () => {
@@ -73,11 +73,14 @@ async function runStreamReply(conversation, assistant, profile, { resume = false
           // 刚发出就停下、一个字一步都没有的空答：不进历史（有的兼容接口拒收空的 assistant）
           !(m.role === "assistant" && !String(m.content || "").trim() && !m.steps?.length)
       );
-      const question = source.findLast(isHumanQuestion);
-      lastUserId = question?.id;
-      task = question ? quotedText(question) : "";
+      // 附件的最新版、真实任务原问、当前协议输入三者不是一回事：回报会开新的一答，却没有新的人类问句。
+      // 前文撮要应压到本次回报之前，而不能被最早那条真人问卡住；撮完之后，轮内笔记仍能认原任务。
+      const latestHuman = source.findLast(isHumanQuestion),
+        question = humanTaskQuestion(before);
+      compactBeforeId = source.findLast(m => m.role === "user")?.id || "";
+      task = question ? String(quotedText(question) || "") : "";
       const head = summaryMessages(contextIndex >= 0 ? before[contextIndex] : null);
-      head.push(...(await historyForApi(source, lastUserId, budget, job.readDocument)));
+      head.push(...(await historyForApi(source, latestHuman?.id, budget, job.readDocument)));
       // 这一问的首段往后各问里一字不差，标作缓存点：下一问时连它在内的整段历史都从缓存读（桥接只给 Claude 留着这个标，别家去掉）。
       // 目录记忆只附在这一问（之前的问不带，免得一份目录记忆背上几十遍），所以接在后面另起一段——冠在开头，这一问每问都变，缓存只接得到上一答之前。
       // 图也一样（见 19-intent/10-store.js）
@@ -128,7 +131,7 @@ async function runStreamReply(conversation, assistant, profile, { resume = false
       },
       // 放不下的是这一问之前的对话：压成摘要落成分隔（下一问也用得上）；只重装 history 的旧前缀，后面已递上的回报与本答往来仍保留
       compactHead: async signal => {
-        const user = conversation.messages.find(m => m.id === lastUserId);
+        const user = conversation.messages.find(m => m.id === compactBeforeId);
         if (!user || !(await compactContext(conversation, { auto: true, before: user, profile, signal }))) return false;
         const head = await buildHead();
         history.splice(0, overrides.head, ...head);

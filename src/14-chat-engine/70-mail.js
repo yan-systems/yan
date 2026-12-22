@@ -71,7 +71,7 @@ function relayClassText(relay) {
 // 一条消息在一段转写里挂什么头：回报按它各自的身份标，其余照角色
 /** @param {Message} message */
 function transcriptRoleName(message) {
-  if (message.relay?.length) return [...new Set(message.relay.map(relayClassText))].join(" · ");
+  if (message.role === "user" && !isHumanQuestion(message)) return [...new Set(message.relay.map(relayClassText))].join(" · ");
   return message.role === "user" ? t("用户") : t("助手");
 }
 // 收信的那一个（主答的消息，或帮手的 sub）在自己的时间线末落一小步「回报」，递上后打勾；回这一步
