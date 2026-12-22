@@ -8,6 +8,7 @@ from unittest.mock import patch
 import xml.etree.ElementTree as ET
 
 import readme_contributions as feed
+import readme_github_api as github_api
 
 
 def pr(number=1):
@@ -233,9 +234,9 @@ class ApiRetryTests(unittest.TestCase):
             return io.BytesIO(item.encode("utf-8"))
 
         with patch.dict(feed.os.environ, {"GITHUB_TOKEN": "token"}), \
-                patch.object(feed.urllib.request, "urlopen", side_effect=urlopen), \
+                patch.object(github_api.urllib.request, "urlopen", side_effect=urlopen), \
                 patch.object(feed.time, "sleep") as sleep, \
-                patch.object(feed.sys, "stderr", new=io.StringIO()) as log:
+                patch.object(github_api.sys, "stderr", new=io.StringIO()) as log:
             try:
                 outcome = feed.api("search/commits", q="author:Agent-Yan")
             except (urllib.error.URLError, http.client.HTTPException) as error:
@@ -252,6 +253,24 @@ class ApiRetryTests(unittest.TestCase):
         sleep.assert_called_once_with(3)
         self.assertIn("secondary rate limit", log)
         self.assertIn("retry-after='3'", log)
+
+    def test_malformed_error_message_cannot_mask_rate_status(self):
+        for body in ('{"message": 42}', '{"message": ["oops"]}', '[]', 'not json'):
+            outcome, calls, sleep, _ = self.call_api(http_error(429, body, {"retry-after": "3"}), '{"items": []}')
+            self.assertEqual(outcome, {"items": []})
+            self.assertEqual(len(calls), 2)
+            sleep.assert_called_once_with(3)
+
+    def test_both_rate_headers_must_be_satisfied(self):
+        for after, reset, expected in ((3, 30, 31), (50, 30, 50)):
+            with patch.object(github_api.time, "time", return_value=1000):
+                outcome, calls, sleep, _ = self.call_api(
+                    http_error(403, headers={"retry-after": str(after), "x-ratelimit-remaining": "0",
+                                             "x-ratelimit-reset": str(1000 + reset)}),
+                    '{"items": []}')
+            self.assertEqual(outcome, {"items": []})
+            self.assertEqual(len(calls), 2)
+            sleep.assert_called_once_with(expected)
 
     def test_truncated_error_body_keeps_retry_status_and_headers(self):
         error = http_error(429, headers={"retry-after": "3"})
@@ -301,7 +320,7 @@ class ApiRetryTests(unittest.TestCase):
             '{"total_count": 1, "items": []}')
         self.assertEqual(outcome, {"total_count": 1, "items": []})
         self.assertEqual(len(calls), 2)
-        sleep.assert_called_once_with(feed.SECONDARY_WAIT)
+        sleep.assert_called_once_with(github_api.SECONDARY_WAIT)
         self.assertIn("secondary rate limit", log)
 
     def test_waits_out_a_bare_429_secondary_limit(self):
@@ -312,7 +331,21 @@ class ApiRetryTests(unittest.TestCase):
                 http_error(429, body), '{"total_count": 1, "items": []}')
             self.assertEqual(outcome, {"total_count": 1, "items": []})
             self.assertEqual(len(calls), 2)
-            sleep.assert_called_once_with(feed.SECONDARY_WAIT)
+            sleep.assert_called_once_with(github_api.SECONDARY_WAIT)
+
+    def test_permission_denial_and_unidentified_403_are_terminal(self):
+        for body in ('{"message": "Forbidden"}', '{"message": "Resource not accessible by integration"}', ""):
+            outcome, calls, sleep, log = self.call_api(http_error(403, body))
+            self.assertIsInstance(outcome, urllib.error.HTTPError)
+            self.assertEqual(len(calls), 1)
+            sleep.assert_not_called()
+
+    def test_documented_secondary_limit_without_keyword_in_message(self):
+        body = '{"message":"Please wait","documentation_url":"https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api"}'
+        outcome, calls, sleep, _ = self.call_api(http_error(403, body), '{"items": []}')
+        self.assertEqual(outcome, {"items": []})
+        self.assertEqual(len(calls), 2)
+        sleep.assert_called_once_with(github_api.SECONDARY_WAIT)
 
     def test_retries_upstream_errors_with_backoff(self):
         outcome, calls, sleep, log = self.call_api(

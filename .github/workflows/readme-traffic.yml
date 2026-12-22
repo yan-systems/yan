@@ -7,12 +7,14 @@ on:
   pull_request:
     paths:
       - ".github/scripts/readme_traffic.py"
+      - ".github/scripts/readme_github_api.py"
       - ".github/scripts/test_readme_traffic.py"
       - ".github/workflows/readme-traffic.yml"
   push:
     branches: [main]
     paths:
       - ".github/scripts/readme_traffic.py"
+      - ".github/scripts/readme_github_api.py"
       - ".github/scripts/test_readme_traffic.py"
       - ".github/workflows/readme-traffic.yml"
 
