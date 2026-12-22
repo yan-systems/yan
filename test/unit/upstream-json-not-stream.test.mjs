@@ -394,3 +394,12 @@ test("同一报错块已带来的正文与用量保留，不被错误优先丢�
   assert.equal(target.content, "partial");
   assert.equal(target.usage.total_tokens, 12);
 });
+
+test("包裹 HTTP 200 的未知具体机器码回退已知错误类型", async () => {
+  for (const profile of [openai, anthropic]) {
+    answer(JSON.stringify({ error: { code: "new_specific_detail", type: "server_error", message: "temporary" } }), "application/json");
+    const res = await ask(profile);
+    assert.equal(res.status, 500);
+    assert.ok(retryable(res.status));
+  }
+});
