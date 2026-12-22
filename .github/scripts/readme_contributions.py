@@ -79,10 +79,12 @@ def retry_wait(error, attempt, rate_limited):
     primary_exhausted = (headers.get("x-ratelimit-remaining") or "").strip() == "0"
     if error.code == 403 and wait is None and not (primary_exhausted or rate_limited):
         return None
-    if wait is None and primary_exhausted:
+    if primary_exhausted:
         reset = seconds("x-ratelimit-reset")
         if reset is not None:
-            wait = max(0, reset - int(time.time())) + 1
+            # A secondary Retry-After does not lift an exhausted primary
+            # limit. Honor both restrictions before applying the wait cap.
+            wait = max(wait or 0, max(0, reset - int(time.time())) + 1)
     if wait is None:
         # Explicit secondary limits may omit both headers. GitHub asks
         # clients to wait at least a minute before making another request.

@@ -263,6 +263,29 @@ class ApiRetryTests(unittest.TestCase):
         self.assertGreaterEqual(wait, 5)
         self.assertLessEqual(wait, 7)
 
+    def test_waits_for_both_rate_limit_headers(self):
+        # A shorter Retry-After must not consume another request while
+        # the primary limit is still exhausted.
+        with patch.object(feed.time, "time", return_value=1000):
+            outcome, calls, sleep, _ = self.call_api(
+                http_error(403, '{"message":"API rate limit exceeded"}',
+                           {"retry-after": "3", "x-ratelimit-remaining": "0",
+                            "x-ratelimit-reset": "1010"}),
+                '{}')
+        self.assertEqual(outcome, {})
+        self.assertEqual(len(calls), 2)
+        sleep.assert_called_once_with(11)
+
+    def test_either_rate_limit_header_over_cap_stops_retry(self):
+        with patch.object(feed.time, "time", return_value=1000):
+            outcome, calls, sleep, _ = self.call_api(
+                http_error(403, '{"message":"API rate limit exceeded"}',
+                           {"retry-after": "3", "x-ratelimit-remaining": "0",
+                            "x-ratelimit-reset": "2000"}))
+        self.assertIsInstance(outcome, urllib.error.HTTPError)
+        self.assertEqual(len(calls), 1)
+        sleep.assert_not_called()
+
     def test_fails_instead_of_waiting_out_a_long_limit(self):
         reset = int(time.time()) + 3600
         outcome, calls, sleep, log = self.call_api(
