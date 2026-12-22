@@ -40,11 +40,14 @@ function mailReport(conversation, item) {
     return;
   if (job) return void deliverInline(conversation, job, item);
   if (bag) return void bag.push(item);
-  mailbags.set(conversation.id, [item]);
+  // 回报的收件袋归它入袋时的存储根。换根时同 id 也可能是另一份对话；迟到的回调不得拿走新根的袋。
+  const scope = bootstrap.store,
+    items = [item];
+  mailbags.set(conversation.id, items);
   setTimeout(() => {
-    const items = mailbags.get(conversation.id) || [];
+    if (bootstrap.store !== scope || mailbags.get(conversation.id) !== items) return;
     mailbags.delete(conversation.id);
-    wakeWithReports(conversation, items);
+    wakeWithReports(conversation, items, scope);
   }, 0);
 }
 /** @returns {Relay} */
@@ -135,16 +138,20 @@ function sleepUntilMail(box) {
   });
 }
 /** @param {Conversation} conversation */
-async function wakeWithReports(conversation, items) {
-  if (!items.length || !store.conversations.some(c => c.id === conversation.id)) return;
+async function wakeWithReports(conversation, items, scope = bootstrap.store) {
+  if (bootstrap.store !== scope || !items.length || !store.conversations.some(c => c.id === conversation.id)) return;
   // 几处页面同开：照发送的规矩先认领，别处正在这段里作答就等它松手（报到每几秒一回，见 syncLeases）再来。
   // 等过之后按 id 重找：别处写过的，这边读回来已换了一个对象。这段或相交的目录正退回的也等它退完（认领之后再看，等的工夫里可能点了退回）
-  if (!requestJob(conversation.id) && (remoteBusy.has(conversation.id) || !(await claimTurn(conversation, { quiet: true }))))
+  if (!requestJob(conversation.id) && (remoteBusy.has(conversation.id) || !(await claimTurn(conversation, { quiet: true })))) {
+    if (bootstrap.store !== scope) return;
     return void setTimeout(() => {
+      if (bootstrap.store !== scope) return;
       const fresh = store.conversations.find(c => c.id === conversation.id);
-      if (fresh) void wakeWithReports(fresh, items);
+      if (fresh) void wakeWithReports(fresh, items, scope);
     }, 5000);
-  // 认领的工夫里对象也可能被换过：往下都写当前这一份
+  }
+  // 同根内对象换代照旧按 id 重找；换根后即使复制来的对话与步骤 id 一样，也不是同一个投递地址。
+  if (bootstrap.store !== scope) return;
   const live = store.conversations.find(c => c.id === conversation.id);
   if (!live) return;
   conversation = live;

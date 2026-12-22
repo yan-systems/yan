@@ -449,12 +449,23 @@ function responsesRequest(payload) {
 // Responses 事件流 → OpenAI 风格的 SSE 分块：正文、思考摘要、函数调用（按出现顺序编号）、收尾的用量与结束原因
 function responsesToOpenAiStream(model = "") {
   let summaries = 0;
-  const calls = new Map();
+  const calls = new Map(),
+    refusals = new Set();
   return translateSse(model, (out, data) => {
     const type = data.type,
       item = data.item;
     if (type === "response.output_text.delta" && data.delta) out.chunk({ content: data.delta });
-    else if (type === "response.reasoning_summary_part.added" && summaries++) out.chunk({ reasoning_content: "\n\n" });
+    else if (type === "response.refusal.delta" || type === "response.refusal.done") {
+      const key = `${data.item_id}:${data.content_index}`;
+      // done 附带整份原文，不再重复已经送出的 delta；只收到 done 的中转也保留其拒绝原文。
+      if (type === "response.refusal.delta" && data.delta) {
+        refusals.add(key);
+        out.chunk({ refusal: data.delta });
+      } else if (type === "response.refusal.done" && !refusals.has(key) && data.refusal) {
+        refusals.add(key);
+        out.chunk({ refusal: data.refusal });
+      }
+    } else if (type === "response.reasoning_summary_part.added" && summaries++) out.chunk({ reasoning_content: "\n\n" });
     else if (type === "response.reasoning_summary_text.delta" && data.delta) out.chunk({ reasoning_content: data.delta });
     else if (type === "response.output_item.added" && item?.type === "function_call") {
       const call = { slot: calls.size, streamed: false };

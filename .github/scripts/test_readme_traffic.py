@@ -1,4 +1,5 @@
 import email.message
+import http.client
 import io
 import json
 import os
@@ -122,6 +123,34 @@ class FetchRetryTests(unittest.TestCase):
         self.assertEqual(len(calls), 1)
         sleep.assert_not_called()
         self.assertIn("Not Found", log)
+
+    def test_retries_network_layer_failures(self):
+        outcome, calls, sleep, log = self.call_fetch(
+            urllib.error.URLError("timed out"),
+            TimeoutError("timed out"),
+            '{"clones": []}')
+        self.assertEqual(outcome, {"clones": []})
+        self.assertEqual(len(calls), 3)
+        self.assertEqual([call.args[0] for call in sleep.call_args_list], [1, 2])
+        self.assertIn("timed out", log)
+
+    def test_network_retry_respects_the_fetch_budget(self):
+        outcome, calls, sleep, log = self.call_fetch(
+            urllib.error.URLError("timed out"), '{"clones": []}',
+            deadline=time.time() + 0.5)
+        self.assertIsInstance(outcome, urllib.error.URLError)
+        self.assertEqual(len(calls), 1)
+        sleep.assert_not_called()
+        self.assertIn("fetch budget", log)
+
+    def test_retries_a_truncated_body(self):
+        outcome, calls, sleep, log = self.call_fetch(
+            http.client.IncompleteRead(b'{"clones": '),
+            '{"clones": []}')
+        self.assertEqual(outcome, {"clones": []})
+        self.assertEqual(len(calls), 2)
+        self.assertEqual([call.args[0] for call in sleep.call_args_list], [1])
+        self.assertIn("IncompleteRead", log)
 
     def test_gives_up_when_the_retry_would_overrun_the_fetch_budget(self):
         # 主限流 90 秒后才复位：等下去会挤掉发布那一步（作业总共 5 分钟），不再试

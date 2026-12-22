@@ -446,7 +446,11 @@ async function readSse(response, assistant, { onFrame = null, live = true } = {}
     dataLines = [],
     scheduled = false,
     ended = false,
-    finishReason = "";
+    finishReason = "",
+    finishDeadline = Infinity;
+  // finish_reason 已明确收尾，宽限几秒读随后来的 usage / DONE。按绝对时刻计，
+  // 代理的心跳或别的空事件不能不断延长等待（它可能永远不发 DONE 或关连接）。
+  const FINISH_GRACE_MS = 5000;
   // 落墨节奏：正文不按网络分块一坨坨出现，而是每帧按积压量的一定比例匀速写出（积压越多写得越快，最多滞后零点几秒）；新写出的字带短暂渐显，末尾跟一支笔尖光标
   // live: false 的是不进页面的答复（拟题、撮要、审查）：一次落下，不按帧写、不为它存盘
   const paced = live && !inkMotionOff();
@@ -498,6 +502,8 @@ async function readSse(response, assistant, { onFrame = null, live = true } = {}
   // 与 vLLM 拆 DeepSeek 的规矩一样：这一轮正文里先出现一个裸的 </think>、前面没有 <think>，它之前的都是思考（bare）。
   // 挪走的思考不进历史，免得下一轮模型照着正文里的思考接着往正文里想
   const roundStart = assistant.content.length;
+  // 有些协议把正常结束的拒绝原文放在独立的 refusal 字段，不能当空白成功或断线继续请求。
+  let refusalSeen = false;
   const think = { mode: "probe", held: "", last: "", bare: true, tail: "", beforeTail: assistant.content[roundStart - 1] || "" };
   const ingest = text => {
     // 刚收住思考：结束标签后的空行可能分几块到，正文从头一个字起
@@ -602,10 +608,16 @@ async function readSse(response, assistant, { onFrame = null, live = true } = {}
   // 流静默太久（桥接那头 Node 自带五分钟的读超时）：五分钟一个字节都没有就当断了，按中断处理、可续写
   const readChunk = () =>
     new Promise((resolve, reject) => {
-      const timer = setTimeout(() => {
-        reader.cancel().catch(() => {});
-        reject(Error("接口静默超过五分钟，连接已中断"));
-      }, SSE_IDLE_MS);
+      const remaining = finishDeadline - performance.now();
+      const grace = remaining <= SSE_IDLE_MS;
+      const timer = setTimeout(
+        () => {
+          reader.cancel().catch(() => {});
+          if (grace) resolve({ done: true, value: undefined });
+          else reject(Error("接口静默超过五分钟，连接已中断"));
+        },
+        Math.max(0, Math.min(SSE_IDLE_MS, remaining))
+      );
       reader
         .read()
         .then(resolve, reject)
@@ -624,7 +636,7 @@ async function readSse(response, assistant, { onFrame = null, live = true } = {}
     });
     flushThink();
     if (!ended) throw Error("接口未发送结束标志，连接已中断");
-    const fault = finishFault(finishReason);
+    const fault = finishFault(refusalSeen ? "refusal" : finishReason);
     if (fault) throw fault;
   } catch (error) {
     flushThink();
@@ -632,6 +644,7 @@ async function readSse(response, assistant, { onFrame = null, live = true } = {}
     inkReveal.delete(assistant.id);
     // 半途出错（流里的报错事件）：把还开着的连接收掉，别让桥接那头替一个没人读的流继续转发
     reader.cancel().catch(() => {});
+    if (refusalSeen && error.name !== "AbortError") error.finish = "refusal";
     throw error;
   }
   async function pump() {
@@ -681,6 +694,7 @@ async function readSse(response, assistant, { onFrame = null, live = true } = {}
           const delta = json.choices?.[0]?.delta;
           if (json.choices?.[0]?.finish_reason) {
             finishReason = json.choices[0].finish_reason;
+            if (!ended) finishDeadline = performance.now() + FINISH_GRACE_MS;
             ended = true;
           }
           const text = normalizeContent(delta?.content),
@@ -691,6 +705,11 @@ async function readSse(response, assistant, { onFrame = null, live = true } = {}
           }
           if (text) {
             ingest(text);
+            refresh();
+          }
+          if (typeof delta?.refusal === "string" && delta.refusal) {
+            refusalSeen = true;
+            ingest(delta.refusal);
             refresh();
           }
           // Anthropic、ChatGPT 订阅的思考块（带签名，或被遮蔽的只有密文）：这一轮带工具调用时要原样回传，记在消息上
@@ -721,6 +740,11 @@ async function readSse(response, assistant, { onFrame = null, live = true } = {}
         if (failure) throw streamFailure(failure, json.error);
       }
       if (done) break;
+      // 即使连续不断有字节（read 从不阻塞），同样在宽限到时退出并收掉流。
+      if (performance.now() >= finishDeadline) {
+        reader.cancel().catch(() => {});
+        return;
+      }
     }
   }
   // 流结束后把积压的字写完再返回，收尾和下一轮工具调用都等在这后面；标签页不可见时直接补齐

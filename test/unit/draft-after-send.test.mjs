@@ -274,7 +274,7 @@ test("重画与配置同步保留本页发送后新增的附件和引文", t => 
 test("本页未寄出的稿：补言放回、别处置入附件都落在它上面，不动共享草稿", () => {
   const f = load([
     "putSupplementsBack",
-    "placeAttachment",
+    "placeAttachment: (key, file) => placeAttachment(attachmentPlacement(key), file)",
     "tailDraft",
     "putTailDraft",
     "store",

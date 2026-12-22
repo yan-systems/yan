@@ -455,7 +455,9 @@ function sweepOldPrograms(programDir, version) {
   }
   let removed = 0;
   for (const entry of entries) {
-    if (!entry.isDirectory() || !entry.name.startsWith(prefix) || !/^\d+$/.test(entry.name.slice(prefix.length))) continue;
+    // 目录名也要按平台口径比（Windows 上 process.execPath 保留启动拼写，小写启动的那一趟会落下 yan.old-…）
+    if (!entry.isDirectory() || !pathKey(entry.name).startsWith(pathKey(prefix)) || !/^\d+$/.test(entry.name.slice(prefix.length)))
+      continue;
     const dir = path.join(base, entry.name);
     const marker = `${dir}.yan-retired`;
     try {

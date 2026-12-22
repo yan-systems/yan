@@ -2,6 +2,7 @@
 from collections import defaultdict, deque
 import datetime
 import html
+import http.client
 import json
 import os
 import pathlib
@@ -104,6 +105,18 @@ def api(path, **params):
                 print(note, file=sys.stderr)
                 raise
             print(f"{note}; retrying in {wait}s", file=sys.stderr)
+            time.sleep(wait)
+        except (urllib.error.URLError, TimeoutError, ConnectionError, http.client.HTTPException) as error:
+            # The network layer (timeouts, resets, DNS, a body cut off mid-read)
+            # sends no status code and no limit headers; retry it like an
+            # upstream 5xx, doubling from a second, and surface the last error
+            # when the retries run out.
+            again = attempt + 1 < ATTEMPTS
+            wait = min(2 ** attempt, RETRY_WAIT_CAP) if again else None
+            if wait is None:
+                print(f"request failed: {error}", file=sys.stderr)
+                raise
+            print(f"request failed: {error}; retrying in {wait}s", file=sys.stderr)
             time.sleep(wait)
 
 
