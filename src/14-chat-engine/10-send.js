@@ -22,8 +22,9 @@ async function preparing(task) {
 // 开工前：工作目录立起来，再向桥接认领这段对话——两页同时开工，桥接按先来后到只放一页（见 claimConversation）
 /** @param {Conversation} c */
 async function prepareTurn(c, { fresh = false } = {}) {
-  if (!(await ensureWorkReady(c))) return false;
-  if (!(await claimTurn(c))) return false;
+  const scope = bootstrap.store;
+  if (!(await ensureWorkReady(c)) || bootstrap.store !== scope) return false;
+  if (!(await claimTurn(c)) || bootstrap.store !== scope) return false;
   return !conversationRunning(c.id) && (fresh || store.conversations.includes(c));
 }
 // 任何开工入口都认这一道：正文、新对话、旁注、续帮手与回报。目录准备由各入口按需做；

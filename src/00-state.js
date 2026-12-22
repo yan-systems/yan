@@ -331,12 +331,27 @@ const PAGE_ID = uid();
 // 所以名号还要在浏览器里占住：页面活着时一直攥着 Web Lock「yan-tab:<名号>」，页面一结束（刷新、关掉、崩掉）
 // 由浏览器自动放开，不靠离页事件去清什么登记。启动时（boot 里，动草稿之前）试拿：拿得到才算自己的号，
 // 拿不到（另一活页正攥着）就换一个新号。寄出后本页新打的续稿认名号作主（见 02-conversation.js）
+// 名号里带上浏览器自己的号（BROWSER_ID，记在 localStorage，同一浏览器各页签共用、跨会话不变）：
+// 「<浏览器号>~<页签号>」。Web Locks 只在自家浏览器里看得见，别家浏览器的页签还活着没有查不出；
+// 收编死页签的续稿只认带本浏览器号的那几格（见 adoptOrphanTails），别家的一律原样留着。
 const TAB_LOCK_PREFIX = "yan-tab:";
+const BROWSER_ID = (() => {
+  try {
+    const saved = localStorage.getItem("yan-browser");
+    if (saved) return saved;
+    const id = uid();
+    localStorage.setItem("yan-browser", id);
+    return id;
+  } catch {
+    return "";
+  }
+})();
+const newTabId = () => (BROWSER_ID ? `${BROWSER_ID}~${uid()}` : uid());
 let TAB_ID = (() => {
   try {
     const saved = sessionStorage.getItem("yan-tab");
     if (saved) return saved;
-    const id = uid();
+    const id = newTabId();
     sessionStorage.setItem("yan-tab", id);
     return id;
   } catch {
@@ -371,7 +386,7 @@ function holdTabLock(id) {
 // 被另一活页占着（复制标签页带来的同号）就换一个新号记进 sessionStorage 再拿
 async function claimTabId() {
   if (await holdTabLock(TAB_ID)) return TAB_ID;
-  TAB_ID = uid();
+  TAB_ID = newTabId();
   try {
     sessionStorage.setItem("yan-tab", TAB_ID);
   } catch {}

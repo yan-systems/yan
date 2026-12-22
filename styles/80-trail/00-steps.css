@@ -416,3 +416,8 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+
+/* A remote lease means the live actions belong to the writing page, not this follower. */
+.following-conversation :is([data-note-now], [data-approve], [data-helper-resume]) {
+  display: none;
+}

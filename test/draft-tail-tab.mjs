@@ -24,6 +24,9 @@ const seed = `localStorage.setItem("yan-chat-v1", JSON.stringify({ version: 5, s
 // 自己连一个页面 target（另开的标签页，不共用 connect 的那一页）
 async function openTarget(url) {
   const target = await (await fetch(DEBUG + "/json/new?" + encodeURIComponent(url), { method: "PUT" })).json();
+  return attachTarget(target);
+}
+async function attachTarget(target) {
   const ws = new WebSocket(target.webSocketDebuggerUrl);
   await new Promise(r => (ws.onopen = r));
   let seq = 0;
@@ -321,5 +324,172 @@ check(
   reloadedSend.value === "abc 旧稿的后半" && reloadedSend.entry === false,
   JSON.stringify(reloadedSend)
 );
+// 旧格式与外浏览器活续稿不再被静默藏起，明确复制而非搬走。
+const copyConv = { ...conversation, id: "tail-copy", title: "复制续稿", messages: [] };
+await post("/api/chats/save", { root: "", savedAt: Date.now(), conversation: copyConv });
+const browserSocket = new WebSocket((await (await fetch(DEBUG + "/json/version")).json()).webSocketDebuggerUrl);
+await new Promise((resolve, reject) => {
+  browserSocket.onopen = resolve;
+  browserSocket.onerror = reject;
+});
+let browserSeq = 0;
+const browserPending = new Map();
+browserSocket.onmessage = event => {
+  const m = JSON.parse(event.data);
+  if (browserPending.has(m.id)) {
+    const p = browserPending.get(m.id);
+    browserPending.delete(m.id);
+    m.error ? p.reject(Error(m.error.message)) : p.resolve(m.result);
+  }
+};
+const browserSend = (method, params = {}) =>
+  new Promise((resolve, reject) => {
+    const id = ++browserSeq;
+    browserPending.set(id, { resolve, reject });
+    browserSocket.send(JSON.stringify({ id, method, params }));
+  });
+const { browserContextId } = await browserSend("Target.createBrowserContext");
+let foreign, copyPage;
+const copyOpen = async (e, w) => {
+  await w(`!!document.querySelector('[data-conversation="tail-copy"]')`, 8000);
+  await e(`document.querySelector('[data-conversation="tail-copy"] .history-open').click(); true`);
+  await until(() => e(`!document.querySelector("#composerArea").classList.contains("hidden")`), 8000);
+  await sleep(250);
+};
+const waitPage = e => (expr, ms) => until(() => e(expr), ms);
+const copyVisible = `!document.querySelector("#composerArea [data-copy-other-tail]").classList.contains("hidden")`;
+const openCopy = `document.querySelector("#composerArea [data-copy-other-tail]").click(); true`;
+const selectCopy = label => `(() => {
+  const el = [...document.querySelectorAll(".chip-pop [data-menu-index]")].find(el => el.textContent.includes(${JSON.stringify(label)}));
+  if (!el) return false;
+  el.click(); return true;
+})()`;
+try {
+  const { targetId } = await browserSend("Target.createTarget", { url: PAGE + "preview.html", browserContextId });
+  const foreignInfo = await until(async () => (await (await fetch(DEBUG + "/json/list")).json()).find(t => t.id === targetId));
+  foreign = await attachTarget(foreignInfo);
+  await previewReady(foreign);
+  await foreign.evalJs(seed);
+  await foreign.send("Page.navigate", { url: PAGE });
+  await until(() => booted(foreign.evalJs));
+  await copyOpen(foreign.evalJs, waitPage(foreign.evalJs));
+  const foreignTab = await foreign.evalJs(`sessionStorage.getItem("yan-tab")`);
+  const foreignAt = "tail:" + foreignTab + ":tail-copy";
+  check(
+    "foreign Chromium context has its own browser identity",
+    (await evalJs(`localStorage.getItem("yan-browser")`)) !== (await foreign.evalJs(`localStorage.getItem("yan-browser")`))
+  );
+  await foreign.evalJs(`(() => {
+    const drafts = __yanState().drafts;
+    drafts["tail-copy"] = { text: "shared copy test", attachments: [], quote: null, updatedAt: new Date().toISOString() };
+    drafts[${JSON.stringify(foreignAt)}] = { text: "foreign live draft", attachments: [], quote: null, updatedAt: new Date().toISOString() };
+    drafts["tail:closed-pre-upgrade-tab:tail-copy"] = { text: "legacy earlier draft", attachments: [], quote: { text: "legacy quote", messageId: "" }, updatedAt: "2026-01-01T00:00:00Z" };
+    drafts["tail:older-legacy:tail-copy"] = { text: "older legacy draft", attachments: [], quote: null, updatedAt: "2025-01-01T00:00:00Z" };
+    __yanSave(); return true;
+  })()`);
+  await sleep(500);
+  await foreign.send("Page.reload");
+  await until(() => booted(foreign.evalJs));
+  await copyOpen(foreign.evalJs, waitPage(foreign.evalJs));
+  check(
+    "foreign live tab still sees its own draft",
+    (await foreign.evalJs(`document.querySelector("#chatInput").value`)) === "foreign live draft"
+  );
+  await send("Page.reload");
+  await until(() => booted(evalJs));
+  await copyOpen(evalJs, waitFor);
+  check(
+    "legacy and foreign tails show copy entry without replacing the shared draft",
+    (await evalJs(copyVisible)) && (await evalJs(`document.querySelector("#chatInput").value`)) === "shared copy test"
+  );
+  await evalJs(openCopy);
+  const choices = await evalJs(`[...document.querySelectorAll(".chip-pop [data-menu-index]")].map(el => el.textContent)`);
+  check(
+    "multiple named draft previews are selectable",
+    choices.some(s => s.includes("legacy earlier draft")) &&
+      choices.some(s => s.includes("older legacy draft")) &&
+      choices.some(s => s.includes("foreign live draft")),
+    JSON.stringify(choices)
+  );
+  check("choose the legacy draft", await evalJs(selectCopy("legacy earlier draft")));
+  await sleep(300);
+  const own = await evalJs(
+    `({ value: document.querySelector("#chatInput").value, quote: document.querySelector("#composerQuote .composer-quote-text").textContent, shared: __yanState().drafts["tail-copy"]?.text, source: __yanState().drafts["tail:closed-pre-upgrade-tab:tail-copy"]?.text, visible: ${copyVisible} })`
+  );
+  check(
+    "legacy copy restores text and quote without erasing shared or source",
+    own.value === "legacy earlier draft" &&
+      own.quote === "legacy quote" &&
+      own.shared === "shared copy test" &&
+      own.source === "legacy earlier draft" &&
+      !own.visible,
+    JSON.stringify(own)
+  );
+  await evalJs("__yanSave(); true");
+  await sleep(300);
+  await send("Page.reload");
+  await until(() => booted(evalJs));
+  await copyOpen(evalJs, waitFor);
+  check(
+    "copied legacy tail persists across reload and cannot be overwritten",
+    (await evalJs(`document.querySelector("#chatInput").value`)) === "legacy earlier draft" && !(await evalJs(copyVisible))
+  );
+  copyPage = await openTarget(PAGE + "preview.html");
+  await previewReady(copyPage);
+  await copyPage.send("Page.navigate", { url: PAGE });
+  await until(() => booted(copyPage.evalJs));
+  await copyOpen(copyPage.evalJs, waitPage(copyPage.evalJs));
+  await copyPage.evalJs(openCopy);
+  check("another tab can explicitly copy the still-live foreign source", await copyPage.evalJs(selectCopy("foreign live draft")));
+  await sleep(300);
+  check(
+    "both tabs retain independent text",
+    (await copyPage.evalJs(`document.querySelector("#chatInput").value`)) === "foreign live draft" &&
+      (await foreign.evalJs(`document.querySelector("#chatInput").value`)) === "foreign live draft"
+  );
+  await foreign.evalJs(
+    `(i => { i.focus(); i.value += " changed"; i.dispatchEvent(new Event("input")); })(document.querySelector("#chatInput")); __yanSave(); true`
+  );
+  await until(
+    async () => (await post("/api/store/config/load", { root: "" })).config?.drafts?.[foreignAt]?.text === "foreign live draft changed",
+    12000
+  );
+  await copyPage.send("Page.reload");
+  await until(() => booted(copyPage.evalJs));
+  await copyOpen(copyPage.evalJs, waitPage(copyPage.evalJs));
+  const separate = await copyPage.evalJs(
+    `({ own: document.querySelector("#chatInput").value, source: __yanState().drafts[${JSON.stringify(foreignAt)}]?.text, shared: __yanState().drafts["tail-copy"]?.text })`
+  );
+  check(
+    "foreign source can keep typing without affecting the copy or shared draft",
+    separate.own === "foreign live draft" && separate.source === "foreign live draft changed" && separate.shared === "shared copy test",
+    JSON.stringify(separate)
+  );
+  foreign.close();
+  foreign = null;
+  await browserSend("Target.disposeBrowserContext", { browserContextId });
+  const fresh = await openTarget(PAGE + "preview.html");
+  try {
+    await previewReady(fresh);
+    await fresh.send("Page.navigate", { url: PAGE });
+    await until(() => booted(fresh.evalJs));
+    await copyOpen(fresh.evalJs, waitPage(fresh.evalJs));
+    await fresh.evalJs(openCopy);
+    check("closed foreign context remains recoverable in a fresh tab", await fresh.evalJs(selectCopy("foreign live draft changed")));
+    check(
+      "fresh tab sees the latest foreign source copy",
+      (await fresh.evalJs(`document.querySelector("#chatInput").value`)) === "foreign live draft changed"
+    );
+  } finally {
+    fresh.close();
+    await fetch(DEBUG + "/json/close/" + fresh.id).catch(() => {});
+  }
+} finally {
+  copyPage?.close();
+  if (copyPage) await fetch(DEBUG + "/json/close/" + copyPage.id).catch(() => {});
+  foreign?.close();
+  await browserSend("Target.disposeBrowserContext", { browserContextId }).catch(() => {});
+  browserSocket.close();
+}
 await close();
 process.exit(0);

@@ -242,6 +242,7 @@ function stageNoteBoxes() {
 // 引进输入框：一条引文（游目的那句给人看，带位置的那份给模型），连同一张画面叠朱笔的图——图是附件、画在引文里（见 renderQuote）；
 // 再圈一处，引文换新，先前那幅随之撤下
 async function stageQuote() {
+  const target = attachmentPlacement();
   const tab = stage.tabs.get(stage.current);
   if (!tab || !stageNotes.length) return;
   const host = stageHost(tab.url),
@@ -276,9 +277,10 @@ async function stageQuote() {
   renderQuote();
   // 附图：此刻的画面，叠上朱笔
   const blob = await stageInkImage();
-  if (pendingQuote !== made) return;
+  if (!attachmentPlacementCurrent(target) || pendingQuote !== made) return;
   if (blob) {
-    const file = await ingestFile(new File([blob], name, { type: "image/jpeg" })).catch(() => null);
+    const file = await ingestFile(new File([blob], name, { type: "image/jpeg" }), target).catch(() => null);
+    if (!attachmentPlacementCurrent(target)) return;
     if (file && pendingQuote === made) {
       pendingAttachments = [...pendingAttachments, { ...file, quoted: true }];
       made.image = file.id;

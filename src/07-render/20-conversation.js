@@ -205,7 +205,8 @@ const UI_STATE_FIELDS = new Set(["toolsOpen", "toolsTouched", "reasoningOpen", "
 /** @param {Message} message */
 function messageSig(message, branch) {
   const density = message.role === "assistant" ? `${compactTrail()}|` : "";
-  return `${density}${branch ? `${branch.at}/${branch.total}|` : ""}${editingMessageId === message.id ? `e${editingDropped.size}|` : ""}${noteCounts.get(message.id) || 0}|${JSON.stringify(message, (key, value) => (UI_STATE_FIELDS.has(key) ? undefined : value))}`;
+  const continuation = message.role === "assistant" && canResumeAnswer(currentConversation(), message) ? "resume|" : "";
+  return `${density}${continuation}${branch ? `${branch.at}/${branch.total}|` : ""}${editingMessageId === message.id ? `e${editingDropped.size}|` : ""}${noteCounts.get(message.id) || 0}|${JSON.stringify(message, (key, value) => (UI_STATE_FIELDS.has(key) ? undefined : value))}`;
 }
 /** @param {Conversation} c */
 function syncMessages(c, converged, foldAt) {
@@ -348,15 +349,19 @@ function inlineThinkView(message) {
   return split ? { ...message, ...split } : message;
 }
 /** @param {Message} message */
-function assistantNoteHtml(message) {
-  return message.status === "error"
-    ? `<div class="message-error">${escapeHtml(message.error ? tr(message.error) : t("请求失败"))}</div>`
-    : message.status === "interrupted"
-      ? `<div class="resume-note">${message.error ? `${escapeHtml(tr(message.error).replace(/[。.\s]+$/, ""))}${LANG === "en" ? ". " : "。"}` : t("连接中断，")}${t(`已写的部分都在，可由此续写。`)}</div>`
-      : "";
+function assistantNoteHtml(message, canResume = false) {
+  // 旧记录把保留正文的提示也存进了错误字段，渲染时不要再重复它。
+  const error = message.error === "页面刷新或连接中断，已写的部分都在" ? "页面刷新或连接中断" : message.error;
+  if (message.status === "error")
+    return `<div class="message-error">${escapeHtml(message.error ? tr(message.error) : t("请求失败"))}</div>`;
+  if (message.status !== "interrupted") return "";
+  const why = error ? `${escapeHtml(tr(error).replace(/[。.\s]+$/, ""))}${LANG === "en" ? ". " : "。"}` : t("连接中断，"),
+    written = message.content || message.reasoning || message.steps?.length;
+  if (!canResume) return `<div class="resume-note historical-interruption">${why}${t("后文已有其他消息，不能在此直接续写。")}</div>`;
+  return `<div class="resume-note">${why}${written ? t(`已写的部分都在，可由此续写。`) : t(`可由此续写。`)}</div>`;
 }
 /** @param {Message} message */
-function assistantActionsHtml(message) {
+function assistantActionsHtml(message, canResume) {
   // 动过文件的一答（记了检查点）：无论答完、停了、断了、出错，都可把目录退回到它开工前
   // 先前言里记下的（根是卷宗）不给退，见 80-checkpoint.js
   const rewind = message.checkpoint && message.checkpoint.root !== archiveDir() ? actionIcon("rewind", t("退回到这一答开工前")) : "";
@@ -365,8 +370,8 @@ function assistantActionsHtml(message) {
     : message.status === "error"
       ? `${actionIcon("retry", t("重试"))}${rewind}`
       : message.status === "interrupted"
-        ? `${message.content ? actionIcon("copy", t("复制已写的部分")) : ""}${actionIcon("resume", t("续写"))}${actionIcon("retry", t("从头重写"))}${rewind}`
-        : `${actionIcon("copy", t("复制答复"))}${message.status === "stopped" && (message.content || message.steps?.length) ? actionIcon("resume", t("续写")) : ""}${actionIcon("regenerate", t("重新生成"))}${rewind}${actionIcon("note", t("旁注"))}${messageCostHtml(message)}`;
+        ? `${message.content ? actionIcon("copy", t("复制已写的部分")) : ""}${canResume ? actionIcon("resume", t("续写")) : ""}${actionIcon("retry", t("从头重写"))}${rewind}`
+        : `${actionIcon("copy", t("复制答复"))}${canResume && message.status === "stopped" && (message.content || message.steps?.length) ? actionIcon("resume", t("续写")) : ""}${actionIcon("regenerate", t("重新生成"))}${rewind}${actionIcon("note", t("旁注"))}${messageCostHtml(message)}`;
 }
 // 这一答耗了多少墨：各轮请求的用量之和（含帮手），接口报了用量就用实数，没报则按字数估。
 // 只记数、不着朱：多轮的和与上下文大小无关，带工具的一答几乎都过万；上下文重不重只由右下角的计数按模型窗口判

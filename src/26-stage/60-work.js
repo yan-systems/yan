@@ -921,12 +921,24 @@ async function workToggleEditor(path = "") {
     await workActivate(work.active);
     return;
   }
-  const scope = { workdir: work.root, path: tab.path, roam: false };
+  const scope = { workdir: work.root, path: tab.path, roam: false },
+    rootRev = work.rootRev,
+    revision = viewerRevision;
+  // 改名会原地改页签的 path，同一张签不等于同一份读取请求。借看别件也不一定换签。
+  // 只为当时的路径、根与预览装编辑稿，否则旧 scope 会让新名字下的稿一直保存失败。
+  const stillOpening = () =>
+    work.open &&
+    work.rootRev === rootRev &&
+    work.root === scope.workdir &&
+    viewerRevision === revision &&
+    work.tabs[work.active] === tab &&
+    tab.path === scope.path &&
+    !workDrafts.has(scope.path);
   try {
     const extension = fileExtension(tab.path),
       office = ["docx", "xlsx", "odt", "ods"].includes(extension);
     const data = await bridge("/api/work/read", { ...scope, editor: office ? "office" : true }, AbortSignal.timeout(8000));
-    if (!work.open || work.tabs[work.active] !== tab || workDrafts.has(tab.path)) return;
+    if (!stillOpening()) return;
     if (typeof data.sig !== "string" || !data.sig) throw Error(t("取回失败"));
     workRememberPosition();
     if (office) {
@@ -934,7 +946,7 @@ async function workToggleEditor(path = "") {
         text = JSON.stringify(fields.map(field => field.value)),
         reader = await viewerReader({ file: tab.path }),
         preview = await officeInlinePreview(reader, tab.path.split("/").pop(), data.parts, extension, fields);
-      if (!work.open || work.tabs[work.active] !== tab || workDrafts.has(tab.path) || viewerHost !== "stage") return;
+      if (!stillOpening() || viewerHost !== "stage") return;
       const position = workPositions.get(tab.path) || workCapturePosition();
       workDrafts.set(tab.path, {
         scope,
@@ -953,7 +965,7 @@ async function workToggleEditor(path = "") {
     workActivate(work.active);
     $("#fileViewerStage .work-file-editor")?.focus({ preventScroll: true });
   } catch (error) {
-    toast(t`打开失败：${errorDetail(error, 120)}`);
+    if (stillOpening()) toast(t`打开失败：${errorDetail(error, 120)}`);
   }
 }
 // 有未存的稿要离开（退出编辑、叉掉页签）：问「存还是弃」——点别处即留下接着改。
@@ -2331,24 +2343,37 @@ function workTabsAfterRemoval(tabs, active, removed) {
 }
 async function workDeletePath(targetPath, isDir) {
   if (!work.root || !targetPath || targetPath === work.root) return;
-  const name = targetPath.split("/").pop() || targetPath,
-    dirtyAffected = [...workDrafts.keys()].some(path => workPathMatchesPrefix(path, targetPath, isDir) && workDirty(path)),
+  const scope = work.root,
+    rootRev = work.rootRev,
+    matches = path => workPathMatchesPrefix(path, targetPath, isDir),
+    name = targetPath.split("/").pop() || targetPath,
+    dirtyAffected = [...workDrafts.keys()].some(path => matches(path) && workDirty(path)),
     baseBody = isDir ? t("将一并删除其中的全部文件，且无法恢复。") : t("删除后将从磁盘移除，无法恢复。"),
     ok = await askConfirm({
       title: isDir ? t`删除文件夹「${name}」？` : t`删除文件「${name}」？`,
       body: dirtyAffected ? baseBody + "\n" + t("包含尚未保存的修改。") : baseBody,
       ok: t("删除")
     });
-  if (!ok) return;
+  if (!ok || work.rootRev !== rootRev || work.root !== scope) return;
+  // 删除回执只清这一次确认时已有的对象。同名文件可能已被另一个程序重建，
+  // 人也可能在回执抵达前重新打开并打了字。不能按路径把后来产生的稿一并删掉。
+  const drafts = [...workDrafts.entries()]
+      .filter(([path]) => matches(path))
+      .map(([path, draft]) => ({ path, draft, text: draft.text, sig: draft.sig })),
+    tabs = new Set(work.tabs.filter(tab => matches(tab.path)));
   try {
-    await bridge("/api/archive/remove", { root: work.root, path: targetPath, kind: isDir ? "dir" : "file" }, AbortSignal.timeout(8000));
-    for (const key of [...workDrafts.keys()]) if (workPathMatchesPrefix(key, targetPath, isDir)) workDrafts.delete(key);
+    await bridge("/api/archive/remove", { root: scope, path: targetPath, kind: isDir ? "dir" : "file" }, AbortSignal.timeout(8000));
+    // 工作根换过了（即使换回来）：旧回执不该撤新工作区里重新打开的稿、页签或树。
+    if (work.rootRev !== rootRev || work.root !== scope) return;
+    for (const { path, draft, text, sig } of drafts) {
+      if (workDrafts.get(path) === draft && draft.text === text && draft.sig === sig) workDrafts.delete(path);
+    }
     if (isDir) {
       for (const path of [...work.expanded]) if (workPathMatchesPrefix(path, targetPath, true)) work.expanded.delete(path);
       for (const path of [...work.branches.keys()]) if (workPathMatchesPrefix(path, targetPath, true)) work.branches.delete(path);
       if (work.terminalDir && workPathMatchesPrefix(work.terminalDir, targetPath, true)) work.terminalDir = "";
     }
-    const gone = workTabsAfterRemoval(work.tabs, work.active, tab => workPathMatchesPrefix(tab.path, targetPath, isDir)),
+    const gone = workTabsAfterRemoval(work.tabs, work.active, tab => tabs.has(tab) && matches(tab.path) && !workDrafts.has(tab.path)),
       activeRemoved = gone.removed;
     work.tabs = gone.tabs;
     work.active = gone.index;
