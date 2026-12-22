@@ -4435,5 +4435,6 @@ module.exports = {
   screenPath,
   screenStorePath,
   screenStoreRoot,
-  screenStoreCommand
+  screenStoreCommand,
+  withoutExtendedPrefix
 };

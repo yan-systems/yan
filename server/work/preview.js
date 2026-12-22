@@ -10,7 +10,7 @@ const http = require("node:http");
 const path = require("node:path");
 const { randomBytes } = require("node:crypto");
 const { fileMime, sendFile, jsonRoute, onResponseSettled } = require("../http.js");
-const { screenPath, screenStorePath } = require("../sandbox.js");
+const { screenPath, screenStorePath, withoutExtendedPrefix } = require("../sandbox.js");
 const { resolveFile, pathIsInside, relPath } = require("./paths.js");
 
 const ID = /^[a-f0-9]{32}$/,
@@ -60,9 +60,7 @@ const isShareRoot = file => {
   // 扩展长度路径 \\?\UNC\主机\共享 与设备写法 \\.\UNC\主机\共享 先归一成 \\主机\共享：
   // path.win32 对它们的 root 只认出 \\?\UNC\（或 \\.\UNC\），与路径本身比不相等就会漏判
   // （fs.realpath 在 Windows 上也可能回这两种）。前缀写法与 server/sandbox.js 的 withoutExtendedPrefix 同一口径。
-  const raw = String(file || ""),
-    lead = /^[\\/]{2}[?.][\\/](?:UNC[\\/])?/i.exec(raw),
-    text = lead ? (/unc/i.test(lead[0]) ? "\\\\" : "") + raw.slice(lead[0].length) : raw;
+  const text = withoutExtendedPrefix(file);
   if (!/^[\\/]{2}/.test(text)) return false;
   const root = path.win32.parse(text).root;
   return !!root && root.replace(/[\\/]+$/, "").toLowerCase() === text.replace(/[\\/]+$/, "").toLowerCase();
