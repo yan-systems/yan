@@ -568,6 +568,7 @@ var YAN_EN = {
   "清理失败：{0}": "Cleanup failed: {0}",
   "有对话或后台指令正在运行，暂不能清理全部草稿": "A chat or background command is still running. Try again when it finishes.",
   草稿目录不能是链接: "The scratch folder can't be a link",
+  复制冲突备份: "Copy conflict backup",
   无效的草稿编号: "Invalid scratch folder ID",
   "{0} 超过 {1}，未收入": "{0} is larger than {1} and was not added",
   "{0} 收入失败：{1}": "Failed to add {0}: {1}",
