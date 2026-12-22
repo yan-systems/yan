@@ -75,11 +75,24 @@ try {
   );
 
   // 往下回到 80px 内即接着跟，不要求追上正在长的最后一像素。
-  const beforeDown = await evalJs(gap);
-  if (beforeDown > 80) await wheel(beforeDown - 60);
-  const near = await evalJs(gap);
+  // 不同平台的原生滚轮位移可能有倍率和取整。
+  // 根据实际离底距离逐步靠近，不假定滚轮的每一 delta 都等于一个像素。
+  let beforeDown = await evalJs(gap);
+  for (let i = 0; i < 12 && beforeDown <= 80; i++) {
+    await wheel(-24);
+    beforeDown = await evalJs(gap);
+  }
+  let near = beforeDown;
+  for (let i = 0; i < 80 && near >= 80; i++) {
+    await wheel(Math.min(24, Math.max(1, Math.floor((near - 60) / 4))));
+    near = await evalJs(gap);
+  }
   const followed = await grow("A");
-  check("scrolling down near the bottom resumes following", near > 48 && near < 80 && followed.gap < 2, `${near} → ${followed.gap}`);
+  check(
+    "scrolling down near the bottom resumes following",
+    beforeDown > 80 && near > 8 && near < 80 && followed.gap < 2,
+    `${beforeDown} → ${near} → ${followed.gap}`
+  );
 
   await click('#helperNav [data-helper-step="1"]');
   await waitFor(

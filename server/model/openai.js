@@ -4,12 +4,32 @@
 const { claudeModel, markOpenAiCache, stripCacheMarks } = require("./anthropic.js");
 
 // DashScope（通义）兼容模式不认 reasoning_effort，认 enable_thinking + thinking_budget；档位没有可探的枚举，按通用四档列
-const DASHSCOPE = /dashscope|aliyuncs/i;
+// A relay's arbitrary hostname, query, or path is not its upstream protocol.
+const DASHSCOPE_HOSTS = new Set(["dashscope.aliyuncs.com", "dashscope-intl.aliyuncs.com", "dashscope-us.aliyuncs.com"]);
+const SILICONFLOW_HOSTS = new Set(["api.siliconflow.cn", "api.siliconflow.com"]);
+function endpointDialect(config) {
+  if (config.api === "siliconflow") return "siliconflow";
+  let host;
+  try {
+    host = new URL(String(config.baseUrl || "").trim()).hostname.toLowerCase().replace(/\.$/, "");
+  } catch {
+    return "openai";
+  }
+  if (SILICONFLOW_HOSTS.has(host)) return "siliconflow";
+  // Shared, coding plan and workspace-dedicated Model Studio domains.
+  if (
+    DASHSCOPE_HOSTS.has(host) ||
+    /^[a-z0-9-]+\.dashscope\.aliyuncs\.com$/.test(host) ||
+    /^[a-z0-9-]+\.[a-z0-9-]+\.maas\.aliyuncs\.com$/.test(host)
+  )
+    return "dashscope";
+  return "openai";
+}
 const DASHSCOPE_BUDGETS = { minimal: 1024, low: 2048, medium: 8192, high: 32768, xhigh: 65536, max: 81920 };
 const OPENAI_REASONING = /(^|\/)(o\d|gpt-5)/i;
 // 硅基流动：只有 DeepSeek-V4 一族与 GLM-5.2 认 reasoning_effort，且只分 high、max 两档；别的（Qwen3 之类）同 DashScope，
 // 认 enable_thinking + thinking_budget，预算 128–32768。/models 不加筛选连画图、向量、语音模型一并列出，只要对话的
-const SILICONFLOW = config => config.api === "siliconflow" || /siliconflow/i.test(config.baseUrl);
+const SILICONFLOW = config => endpointDialect(config) === "siliconflow";
 const SILICONFLOW_EFFORT = /deepseek-v4|glm-5\.2/i;
 const SILICONFLOW_BUDGETS = { minimal: 1024, low: 4096, medium: 8192, high: 16384, xhigh: 32768, max: 32768 };
 
@@ -47,7 +67,7 @@ module.exports = {
   }),
   levels(config) {
     if (SILICONFLOW(config)) return SILICONFLOW_EFFORT.test(config.model) ? ["high", "max"] : ["low", "medium", "high", "max"];
-    return DASHSCOPE.test(config.baseUrl) ? ["low", "medium", "high", "max"] : null;
+    return endpointDialect(config) === "dashscope" ? ["low", "medium", "high", "max"] : null;
   },
   request(payload, config) {
     const body = {
@@ -70,7 +90,7 @@ module.exports = {
       body.enable_thinking = true;
       body.thinking_budget = SILICONFLOW_BUDGETS[body.reasoning_effort] || 8192;
       delete body.reasoning_effort;
-    } else if (body.reasoning_effort && DASHSCOPE.test(config.baseUrl)) {
+    } else if (body.reasoning_effort && endpointDialect(config) === "dashscope") {
       body.enable_thinking = true;
       body.thinking_budget = DASHSCOPE_BUDGETS[body.reasoning_effort] || 8192;
       delete body.reasoning_effort;

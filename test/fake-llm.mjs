@@ -607,6 +607,13 @@ http
           delta({}, { usage })
         ]);
       }
+      // 已开流且报量后才发上下文失败：压前文重请求时第一笔墨不可丢。
+      if (typeof lastUser === "string" && lastUser.includes("SSEOVERFLOWBILL") && !lastUser.startsWith("把下面这段对话")) {
+        const summary = msgs.some(m => m.role === "user" && String(m.content || "").startsWith("［前文摘要］"));
+        return summary
+          ? sse(res, [delta({ content: "已续上。" }), delta({}, { usage: { total_tokens: 22 } })])
+          : sse(res, [delta({}, { usage: { total_tokens: 111 }, choices: [{ index: 0, delta: {}, finish_reason: "context_length" }] })]);
+      }
       // 前文放不下（LONGHEAD 没填窗口、LHWIN 填了窗口）：请求超过 30000 字回「放不下」；答里写明见没见到前文摘要
       const headKey =
         typeof lastUser === "string" &&
@@ -1700,6 +1707,20 @@ http
 
 `);
         setTimeout(() => res.destroy(), 60);
+        return;
+      }
+      // A proxy confirms termination, sends usage later, but keeps emitting heartbeats.
+      if (typeof lastUser === "string" && lastUser.includes("FINISHHEARTBEAT")) {
+        res.writeHead(200, { "Content-Type": "text/event-stream" });
+        res.write(
+          `data: ${JSON.stringify(delta({ content: "答复已完成。" }, { choices: [{ index: 0, delta: { content: "答复已完成。" }, finish_reason: "stop" }] }))}\n\n`
+        );
+        const usage = setTimeout(() => res.write(`data: ${JSON.stringify({ choices: [], usage: { total_tokens: 77 } })}\n\n`), 300);
+        const heartbeat = setInterval(() => res.write(": heartbeat\n\n"), 100);
+        res.on("close", () => {
+          clearTimeout(usage);
+          clearInterval(heartbeat);
+        });
         return;
       }
       if (typeof lastUser === "string" && lastUser.includes("NOEOL"))

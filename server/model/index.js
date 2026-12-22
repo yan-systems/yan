@@ -18,6 +18,7 @@ const anthropic = require("./anthropic.js");
 const { hinted } = require("./chatgpt.js");
 const createImage = require("./image.js");
 const { wholeReplyEvents } = require("./sse.js");
+const { modelErrorStatus } = require("../../src/00-model-error.js");
 
 // 工具定义一次最多带多少件：超过不再静默截掉后面的，明确报错，接入更多工具时一眼能看出来
 const TOOLS_LIMIT = 128;
@@ -111,8 +112,7 @@ function replayBody(chunks, reader) {
 // 上游回了 200，交给页面的只有事件流：页面只有一种读法，各家、各中转的样子到此为止。
 // 判定途中就断了：页面这头还没写头，补不了「连接中断」那条事件，按连不上算、可重试（502）。
 // 整份回来的：OpenAI 兼容那路摆成一块事件流；要重译的两路译不了，说清不是事件流，带上原文前 200 字（415，等一等也不会好，不重试）。
-// 整份的报错：要重译的两路多是过载一类（Anthropic 的 Overloaded），回 503 由页面等一等再试；
-// OpenAI 兼容那路多是中转说余额不足之类，当场交回，不让页面把 RETRY_DELAYS 排满干等五分钟
+// 整份的报错优先于答复（中转有时附带空 choices）；按机器码恢复状态，使真正临时故障才重试。
 /** @param {Response} response @param {{ stream?: Function }} provider @returns {Promise<ReadableStream<Uint8Array>>} */
 async function eventBody(response, provider) {
   /** @param {any} error */
@@ -139,9 +139,15 @@ async function eventBody(response, provider) {
   try {
     json = JSON.parse(raw);
   } catch {}
-  if (json?.choices && !provider.stream) return new Response(wholeReplyEvents(json)).body;
-  if (json && ((json.error && !json.choices) || json.type === "error"))
-    throw Object.assign(Error(await upstreamError(response, raw)), { status: provider.stream ? 503 : 400 });
+  if (json && (json.error || json.type === "error"))
+    throw Object.assign(Error(await upstreamError(response, raw)), {
+      status: modelErrorStatus(json.error) ?? 400,
+      retryAfter: response.headers.get("retry-after") || ""
+    });
+  // 整份回复须能取到真正的首选 message；空 choices 或没有消息的数组不是可翻译的答复。
+  const message = Array.isArray(json?.choices) && json.choices[0]?.message;
+  if (message && typeof message === "object" && !Array.isArray(message) && !provider.stream)
+    return new Response(wholeReplyEvents(json)).body;
   throw Object.assign(
     Error(
       json

@@ -69,17 +69,24 @@ function skillGist(skill) {
 // 开头写明是点名用它：问话里只放了它、没写话时，免得被当成递来一份文档要看（这句是给模型的，不随界面译）
 /** @param {Skill} skill */
 async function placeSkill(skill) {
-  const key = draftKey();
+  const target = attachmentPlacement(),
+    { key } = target;
   try {
     const text = await skillDocumentText({ skillDir: skill.dir, path: SKILL_FILE, main: true }),
       file = new File([`点名用技能「${skill.name}」，照它做。\n${text}`], `${skill.name}.md`, { type: "text/markdown" });
     // 先量放不放得下再收进浏览器：放不下的不留一份没人引的原件。记下是哪份技能：案上、问句下那一件画锦囊、写技能名，不当一件寻常的 .md
-    if (!canPlaceAttachment(file.size) || !placeAttachment(key, { ...(await ingestFile(file)), skill: skill.name })) return;
+    if (
+      !attachmentPlacementCurrent(target) ||
+      !canPlaceAttachment(file.size) ||
+      !placeAttachment(target, { ...(await ingestFile(file, target)), skill: skill.name })
+    )
+      return;
     persistDraft();
     renderAttachments();
     if (draftKey() !== key) return toast(t`已置于原对话的案上：${skill.name}`);
     setTimeout(() => (currentConversation() ? $("#chatInput") : $("#welcomeInput")).focus(), 0);
   } catch (error) {
+    if (!attachmentPlacementCurrent(target)) return;
     toast(t`Skill「${skill.name}」的说明没取到：${tr(String(error.message || error)).slice(0, 80)}`);
   }
 }

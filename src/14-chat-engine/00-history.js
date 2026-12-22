@@ -1,5 +1,17 @@
 // 言 · 对话引擎 · 历史：每一问送给模型的历史怎么装（附件、引文、上一答的行迹、补言）
 // 本文件是 support.js 的一段，由桥接按文件名顺序拼进同一个闭包；无需模块系统
+
+// Relay reports use the model API user role, but are not questions from the person.
+/** @param {Message} message */
+function isHumanQuestion(message) {
+  return message.role === "user" && !message.relay?.length;
+}
+// 当前人的任务可跨正常摘要分隔继续，但不能跨旧版无摘要的主动清空边界。
+/** @param {Message[]} before */
+function humanTaskQuestion(before) {
+  const hardCut = before.findLastIndex(m => m.role === "context" && !m.summary);
+  return before.slice(hardCut + 1).findLast(m => m.status !== "error" && isHumanQuestion(m));
+}
 const HISTORY_TEXT_CHARS = 3000; // 与 server/files.js 的历史摘录一致
 // 旧版无摘要的分隔也截断发给模型的历史；页面只折叠确有摘要的前文。
 /** @param {Message[]} messages */
@@ -74,6 +86,10 @@ function inlineTextBudget(profile = activeProfile()) {
   const window = Number(profile?.contextWindow) || 0;
   return window ? Math.max(4000, Math.floor(window * 0.15)) : 24000;
 }
+// 没抽出正文的原件（扫描件 PDF 之类）整份送出时，要以 base64 编进 /api/chat 的请求 JSON：字数约是原件的 4/3，同问几件还相加。
+// 桥接那头请求体上限 32 MiB（server/http.js 的 LARGE_REQUEST_LIMIT）：32 MB 的原件编完就 42.7 MB，单按原件大小（INLINE_FILE_BYTES）卡不住。
+// 这一问合计给它们留 24 MiB 的 base64 字数——其余正文、系统提示与工具定义还留出几 MB 余量；超了的与压缩包一样给本机原件路径
+const RAW_INLINE_BASE64 = 24 * 1024 * 1024;
 // 这一答给不给翻阅文档的工具：技能的说明过长、没随消息附上时，全靠它读全文。
 // 与 15-tools/41-document.js 的登记同源（预设挑了这一组、没关本机工具），装历史时就得知道，那时还算不出实际工具表
 /** @param {Profile} profile @param {Conversation} conversation */
@@ -247,7 +263,7 @@ function placeSuffix(places, file) {
 // 再早的换成一行字。与工具交回的图同一条规矩（见 attachToolImages）；新的一批来了才换，前文不会每问都变，缓存只在那时断一回
 /** @param {Message[]} source @param {string|null|undefined} current 这一问（它的附件本就整份送） */
 function keptImageQuestion(source, current) {
-  return source.findLast(m => m.role === "user" && m.id !== current && m.attachments?.some(file => file.kind === "image"))?.id || "";
+  return source.findLast(m => isHumanQuestion(m) && m.id !== current && m.attachments?.some(file => file.kind === "image"))?.id || "";
 }
 // 上次压缩以来的往来装成送给接口的历史。每一答的行迹摘要不接在助手自己的话后面——那样模型会把「［行迹］…」学成自己回复的
 // 格式，答末照样写一行出来；而是冠在下一问的开头，当作系统附上的记录。末尾的一答后面没有下一问时（旁注锚在一答上）才退回接在它话后
@@ -310,6 +326,8 @@ async function messageForApi(message, latest, budget = inlineTextBudget(), image
       budget -= got;
       reserved.set(metadata.id, got);
     }
+  // 这一问还能整份送多少 base64 字给没抽出正文的原件（见 RAW_INLINE_BASE64）
+  let rawInlineLeft = RAW_INLINE_BASE64;
   for (const metadata of message.attachments) {
     const place = places[metadata.id] || "";
     // 模型接口通常不收压缩包；原件已经落在本机，给出可用的路径，让本机工具解包。
@@ -334,13 +352,18 @@ async function messageForApi(message, latest, budget = inlineTextBudget(), image
       notes += t`\n\n[${t("文件")}：${metadata.name}，${formatFileSize(metadata.size)}，先前发过，原件已不在上下文中${placeSuffix(places, metadata)}]`;
       continue;
     }
-    if (raw && metadata.size > INLINE_FILE_BYTES) {
-      const why = metadata.extractionError ? t`；本机没抽出正文：${metadata.extractionError}` : "",
-        at = place ? { path: place, error: "" } : await attachmentPlace(metadata, places);
-      notes += at.path
-        ? t`\n\n[文件：${metadata.name}，${formatFileSize(metadata.size)}，过大未随消息附上；本机原件路径：${at.path}。需要时用工具读取，不要修改原件${why}]`
-        : t`\n\n[文件 ${metadata.name} 的本机原件暂不可用：${at.error}${why}]`;
-      continue;
+    if (raw) {
+      // 整份送的原件以 base64 嵌进请求，字数约是原件的 4/3：按编完后的字数合计扣减，不给它撑破桥接的请求体上限
+      const encoded = Math.ceil((Number(metadata.size) || 0) / 3) * 4;
+      if (encoded > rawInlineLeft) {
+        const why = metadata.extractionError ? t`；本机没抽出正文：${metadata.extractionError}` : "",
+          at = place ? { path: place, error: "" } : await attachmentPlace(metadata, places);
+        notes += at.path
+          ? t`\n\n[文件：${metadata.name}，${formatFileSize(metadata.size)}，过大未随消息附上；本机原件路径：${at.path}。需要时用工具读取，不要修改原件${why}]`
+          : t`\n\n[文件 ${metadata.name} 的本机原件暂不可用：${at.error}${why}]`;
+        continue;
+      }
+      rawInlineLeft -= encoded;
     }
     // 需要适配的图片保留的是原件，不把原件误送给只认常见格式和尺寸的模型。
     if (metadata.kind === "image" && metadata.modelImage) {
