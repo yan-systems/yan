@@ -261,70 +261,131 @@ function sendSupplementNow() {
 // 补言到了不是立刻停——像人插话也等对方一句说完，且不设时限：正在思考就等思考写完（正文起笔），想多久都等；
 // 正在拟工具调用就不停，等结果交回时递；正在写正文就等到句尾或段落尾、且不在代码围栏里（围栏等它闭合）。
 // 每 120ms 看一眼；流自己先到头了就不停（回合边界或收尾处理）
-// 句尾标点：换行、中文句末、省略号；英文句号另判——小数点与编号（3.14、1.）、
-// 路径与网址、缩写（e.g. / i.e. / etc. / 单字母）里的点不算
-const SENTENCE_END_MARKS = "\n。！？!?…";
-// 句末标点后可紧跟的收尾引号、括号："Hi."、(done.)、好。”
+// 补言的落点采用同一份流式、保守的边界判据：句末标点必须处在正文，不能落在代码、链接或尚无法判定的词中。
+// 英文句号/问号/惊叹号需要至少一字后瞻（app. 和 Done. 在流恰好停在那里时不可区分）；
+// 中文句末不靠空格断词。流先到头时仍由原来的正常收尾递补言，不为了猜句尾而截坏标记。
+const SENTENCE_END_MARKS = "。！？!?…";
 const SENTENCE_CLOSERS = `"'”’」』）)］]｝}】》〉`;
-// 句号前这个词是缩写时不作句尾（表里的词按小写留）；点分的缩写（e.g、i.e、U.S）另按形状认
+// 保留已有的常见缩写判据；不能靠不断添加特例去判断分块边界。
 const ABBREVIATIONS = new Set(["etc", "vs", "mr", "mrs", "ms", "dr", "prof", "st", "jr", "sr"]);
 function isSentenceEndMark(text, at) {
   const ch = text[at];
-  if (SENTENCE_END_MARKS.includes(ch)) return true;
-  if (ch !== ".") return false;
-  const prev = text[at - 1] || "",
-    next = text[at + 1] || "";
-  if (/\d/.test(prev)) return false; // 小数点、编号
-  if (next && !/\s/.test(next) && !SENTENCE_CLOSERS.includes(next)) return false; // 文件名、域名里的点
-  // 流恰好在路径/网址的点后分块时还没见到下一字，不能猜它是句尾（docs/app. → js）。
-  // 即使形似完整文件名，也等空白、收尾符或回合自己结束再递补言；普通英文句尾不受影响。
-  if (!next) {
-    const token = text.slice(0, at).match(/[^\s。！？!?…，、；"'“”‘’「」()（）]+$/u)?.[0] || "";
-    if (/[\/\\]/.test(token)) return false;
-  }
-  if (/[./\\:]/.test(prev)) return false; // 省略号、路径、URL 里的点
+  if (!SENTENCE_END_MARKS.includes(ch) && ch !== ".") return false;
+  if (ch !== "." && ch !== "!" && ch !== "?") return true;
+  const next = text[at + 1] || "";
+  if (!next || (!/\s/.test(next) && !SENTENCE_CLOSERS.includes(next))) return false;
+  if (ch !== ".") return true;
+  if (/[\d./\\:]/.test(text[at - 1] || "")) return false;
   let from = at;
   while (from > 0 && /[\w.]/.test(text[from - 1])) from--;
   const word = text.slice(from, at).toLowerCase();
-  if (!word) return true;
-  if (ABBREVIATIONS.has(word)) return false;
-  if (/^(?:\p{L}\.)+\p{L}$/u.test(word)) return false; // e.g、i.e、U.S 这类点分缩写
-  if (word.length === 1 && /\p{L}/u.test(word)) return false; // 单字母缩写（名字首字母）
-  return true;
+  return !ABBREVIATIONS.has(word) && !/^(?:\p{L}\.)+\p{L}$/u.test(word) && !/^\p{L}$/u.test(word);
 }
-// 这段写到此刻是否正好停在句尾（末尾可带空白与收尾引号、括号）
-function atSentenceEnd(text) {
-  let at = text.length;
-  while (at > 0 && /\s/.test(text[at - 1])) at--;
-  while (at > 0 && SENTENCE_CLOSERS.includes(text[at - 1])) at--;
-  return at > 0 && isSentenceEndMark(text, at - 1);
+// 同一个扫描器给等待方与截断方使用。只认完整的自然边界；代码、Markdown 链接标签及目标内部的标点一律不是句末。
+// 围栏沿用正文 Markdown 的 fenceAfter 口径。回合内若仍有未闭合结构，先等它完整（急时仍可手动折箭头）。
+function steeringBoundary(text) {
+  let at = 0,
+    lineStart = 0,
+    inline = 0,
+    brackets = 0,
+    destination = 0,
+    fence = null;
+  for (let i = 0; i < text.length; i++) {
+    if (i === lineStart && (fence || (!inline && !brackets && !destination))) {
+      const newline = text.indexOf("\n", i),
+        end = newline < 0 ? text.length : newline,
+        next = fenceAfter(fence, text.slice(i, end));
+      if (fence || next) {
+        // 代码围栏关上的整行才是落点；流恰在反引号后分块还不足以判定。
+        if (fence && !next && newline >= 0) at = newline + 1;
+        fence = fence && !next && newline < 0 ? fence : next;
+        i = end;
+        lineStart = end + 1;
+        continue;
+      }
+    }
+    const ch = text[i];
+    if (ch === "\n") lineStart = i + 1;
+    if (ch === "`") {
+      let end = i + 1;
+      while (text[end] === "`") end++;
+      if (!destination) {
+        const run = end - i;
+        if (inline === run) inline = 0;
+        else if (!inline) inline = run;
+      }
+      i = end - 1;
+      continue;
+    }
+    if (inline) continue;
+    if (ch === "\\") {
+      if (text[i + 1] === "\n") lineStart = i + 2;
+      i++;
+      continue;
+    }
+    if (destination) {
+      if (ch === "(") destination++;
+      else if (ch === ")") destination--;
+      continue;
+    }
+    if (ch === "[") {
+      brackets++;
+      continue;
+    }
+    if (brackets) {
+      if (ch === "]") {
+        brackets--;
+        if (!brackets && text[i + 1] === "(") {
+          destination = 1;
+          i++;
+        }
+      }
+      continue;
+    }
+    // 空行是段落尾；普通换行不必然是句末（例：表格、列表、标题仍在展开）。
+    if (ch === "\n") {
+      const blank = text.slice(i).match(/^\n[ \t\r]*\n/);
+      if (blank) at = i + blank[0].length;
+      continue;
+    }
+    if (!isSentenceEndMark(text, i)) continue;
+    let end = i + 1;
+    while (end < text.length && SENTENCE_CLOSERS.includes(text[end])) end++;
+    at = end;
+    i = end - 1;
+  }
+  return { at, open: !!(fence || inline || brackets || destination) };
 }
+/** @type {WeakMap<AbortController, number>} */
+const naturalSteerCuts = new WeakMap();
 /** @param {Message} assistant */
 function watchSteer(job, assistant) {
   if (job.steerTimer) return;
+  // 只在补言到来后抵达的落点停，不回删人在点寄之前已经见过的正文。
+  const roundStart = job.roundStart || 0,
+    from = Math.max(roundStart, assistant.content.trimEnd().length);
+  let sampled = null;
   job.steerTimer = setInterval(() => {
     const stop = () => {
       clearInterval(job.steerTimer);
       job.steerTimer = 0;
     };
     if (!job.reading || !job.round) return stop();
-    if (assistant.toolCalls?.length) return; // 正在拟调用：等它拟完，结果交回时递
-    const said = assistant.content.slice(job.roundStart || 0);
-    if (!said.trim()) return; // 还在想（或还没开口）：等
-    if (inOpenFence(said) || !atSentenceEnd(said)) return;
+    if (assistant.toolCalls?.length) return;
+    const said = assistant.content;
+    if (!said.trim() || said === sampled) return;
+    sampled = said;
+    const boundary = steeringBoundary(said);
+    if (boundary.open || !boundary.at || boundary.at < from || said.length - boundary.at >= 120) return;
+    naturalSteerCuts.set(job.round, boundary.at - roundStart);
     stop();
     job.round.abort();
   }, 120);
 }
-// 停的位置若略过了句尾，把多出的那几个字退回去，落点干净（标点后紧跟的收尾引号、括号算在落点里）
+// 会话层与等待方共用判据。正常等待已明确选择了边界，收尾只执行它；没有边界证明的旧入口才重新判。
 function trimToBoundary(text) {
-  for (let at = text.length - 1; at >= 0; at--) {
-    if (!isSentenceEndMark(text, at)) continue;
-    let end = at + 1;
-    while (end < text.length && SENTENCE_CLOSERS.includes(text[end])) end++;
-    return text.length - end < 120 ? text.slice(0, end) : text;
-  }
-  return text;
+  const { at } = steeringBoundary(text);
+  return at && text.length - at < 120 ? text.slice(0, at) : text;
 }
 // 回合边界：把收件口里排着的递给模型（历史里接在工具结果之后，或接在被掐断的半截话之后）——补言的那一步打勾；
 // 帮手的回报原样作一条消息递上（它那一步在帮手做完时已收尾）；主模型递给帮手的话（note）同回报一样递，那一步打勾。

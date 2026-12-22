@@ -129,7 +129,8 @@ test("补言等待的句尾认英文句号与收尾引号，不认小数点", ()
       globalThis.__yanSteerTicks();
       return aborted;
     };
-    assert.equal(stops("Hello."), true, "英文句号后应停下递补言");
+    assert.equal(stops("Hello."), false, "英文句号尚无后瞻，不能和文件名的点区分");
+    assert.equal(stops("Hello. "), true, "看到空白便停");
     assert.equal(stops('He said "Hi."'), true);
     assert.equal(stops("好。”"), true);
     assert.equal(stops("嗯…"), true);
@@ -143,8 +144,80 @@ test("补言等待的句尾认英文句号与收尾引号，不认小数点", ()
     assert.equal(stops("Then it read docs/development.md."), false, "路径尾点也可能还会有下一块");
     assert.equal(stops("Then it read docs/development.md. "), true, "看到下一字是空白才认句尾");
     assert.equal(stops('Then it read "docs/development.md."'), true, "看到收尾引号也可停");
-    assert.equal(stops("Done."), true, "普通英文句尾仍立即可停");
+    assert.equal(stops("Done. "), true, "普通英文句尾有了后瞻即可停");
   } finally {
     delete globalThis.__yanSteerTicks;
+  }
+});
+
+test("流式落点不猜文件名、不截代码链接，并且识别真实段落尾", () => {
+  const f = load(["steeringBoundary", "trimToBoundary"]);
+  for (const text of [
+    "Read app.",
+    "See example.",
+    "Use `foo.",
+    "See [the label?",
+    "See [doc](https://example.com/faq?",
+    "See [doc](https://example.com/faq?a=1.",
+    "```js\nconst x = 1.\n```"
+  ])
+    assert.equal(f.steeringBoundary(text).at, 0, text);
+  for (const text of [
+    "Read app.js. ",
+    "See example.com. ",
+    "Use `foo.js` now. ",
+    "See [doc](https://example.com/faq?a=1) next. ",
+    "完成。",
+    "A paragraph\n\n",
+    "```js\nconst x = 1.\n```\n"
+  ]) {
+    const result = f.steeringBoundary(text);
+    assert.ok(result.at >= text.trimEnd().length && !result.open, text + JSON.stringify(result));
+  }
+  assert.equal(f.trimToBoundary("Prior answer. Use `a?b` now"), "Prior answer.");
+  assert.equal(f.trimToBoundary("Prior answer. See [doc](https://example.com/a?b=1) next"), "Prior answer.");
+  assert.equal(f.steeringBoundary("| A | B |\n| 1 |").at, 0);
+});
+test("每块后重判：只截补言到达之后确认过的落点，下一块既可能是扩展名也可能是下句", () => {
+  const f = load([
+    "watchSteer",
+    "naturalSteerCuts",
+    `setup: () => {
+    setInterval = fn => { globalThis.__auditSteerTick = fn; return 1; };
+    clearInterval = () => {};
+  }`
+  ]);
+  f.setup();
+  try {
+    const probe = (first, chunks, expected, roundStart = 0) => {
+      const target = { content: first };
+      let stopped = false;
+      const job = {
+        reading: true,
+        roundStart,
+        round: {
+          abort: () => {
+            stopped = true;
+          }
+        },
+        steerTimer: 0
+      };
+      f.watchSteer(job, target);
+      globalThis.__auditSteerTick();
+      for (const chunk of chunks) {
+        assert.equal(stopped, false, target.content);
+        target.content += chunk;
+        globalThis.__auditSteerTick();
+      }
+      assert.equal(stopped, expected !== undefined, target.content);
+      assert.equal(f.naturalSteerCuts.get(job.round), expected, target.content);
+    };
+    probe("Read app.", ["j", "s", ".", " "], "Read app.js.".length);
+    probe("Done.", [" More words"], "Done.".length);
+    probe("Already. tail", [" more.", " "], "Already. tail more.".length);
+    probe("Use `app.", ["js` later"], undefined);
+    probe("Use `", ["app.", "js` now. "], "Use `app.js` now.".length - 5, 5);
+  } finally {
+    delete globalThis.__auditSteerTick;
   }
 });
