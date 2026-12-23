@@ -9,7 +9,7 @@ function make(doc, value) {
   return node;
 }
 
-function update(host, before, after) {
+function update(host, before, after, trimmed) {
   // 不对整树做编辑距离。只在可裁剪层按序找原封未动的子树；其间逐位改字，换种类才换节点。
   let at = 1,
     cursor = host.firstChild;
@@ -32,7 +32,7 @@ function update(host, before, after) {
       cursor = node.nextSibling;
       if (typeof value === "string" && typeof old === "string") {
         if (value !== old) node.data = value;
-      } else if (Array.isArray(value) && Array.isArray(old) && old[0] === value[0]) update(node, old, value);
+      } else if (Array.isArray(value) && Array.isArray(old) && old[0] === value[0]) update(node, old, value, trimmed);
       else node.replaceWith(make(host.ownerDocument, value));
     }
   }
@@ -53,6 +53,12 @@ function update(host, before, after) {
     start = j + 1;
     at++;
     cursor = cursor.nextSibling;
+  }
+  // 缩窗截到最后一答内部时，答、正文块都可能已变。仅剩一个外壳待配时从尾部对齐，
+  // 再进它里面找仍在原位的段落，不能拿旧问替换新答。
+  if (trimmed && after.length - start === 1 && before.length - at > 1) {
+    const kind = after[start][0];
+    if (windows.has(kind) && before.at(-1)[0] === kind) gap(before.length - 1, start);
   }
   gap(before.length, after.length);
 }
@@ -94,11 +100,11 @@ export function mountPaper(port) {
   resize.observe(root);
   port.addEventListener("scroll", scroll);
   return {
-    draw({ tree: next, width, theme }) {
+    draw({ tree: next, width, theme, cut }) {
       const pin = !follow && anchor(root, port.getBoundingClientRect().top + port.clientTop);
       if (doc.documentElement.dataset.theme !== theme) doc.documentElement.dataset.theme = theme;
       if (root.style.maxWidth !== width + "px") root.style.maxWidth = width + "px";
-      update(root, tree, next);
+      update(root, tree, next, cut === "head");
       tree = next;
       if (!pin) port.scrollTop = port.scrollHeight;
       else if (root.contains(pin.node)) port.scrollTop += pin.node.getBoundingClientRect().top - pin.y;

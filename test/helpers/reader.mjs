@@ -1,6 +1,6 @@
 // 两个真实浏览器页，独立来源。只有测试壳挂句柄；邀请通过测试通道传，地址里没有口令。
 import assert from "node:assert/strict";
-import { check, connect, DEBUG, sleep } from "../lib.mjs";
+import { check, closePage, connect, DEBUG } from "../lib.mjs";
 import { readerAssets } from "../../relay/reader-assets.mjs";
 
 export function testAssets() {
@@ -34,7 +34,7 @@ export async function checkReader(site, desk, open) {
   const target = await (await fetch(DEBUG + "/json/new?" + encodeURIComponent(site.origin + "/"), { method: "PUT" })).json();
   let mobile;
   try {
-    mobile = await connect();
+    mobile = await connect(target.id);
     const { evalJs: js, send, waitFor } = mobile;
     await waitFor(`location.origin===${JSON.stringify(site.origin)} && typeof start==='function'`);
     await send("Emulation.setDeviceMetricsOverride", { width: 844, height: 390, deviceScaleFactor: 2, mobile: true });
@@ -78,6 +78,19 @@ export async function checkReader(site, desk, open) {
     await waitFor(`log.some(e=>e.t==='offline') && log.at(-1).t==='view' && log.at(-1).n===1`);
     assert.ok(await js(held));
     check("追到文末；手动上翻后前插标题、末段追加、断线补帧均保留原段和行位", true);
+    // 首次截去旧问，最后一答也正好长了一段。它没有完整子树可匹配，但正在读的段落仍在。
+    await pc(`(()=>{const m=document.querySelector('#messages .message.assistant:last-child .markdown');
+      const p=document.createElement('p');p.id='lead';p.textContent='前'.repeat(60000);m.prepend(p)})()`);
+    await waitFor(`port.textContent.includes('前前前')`);
+    assert.ok(await js(held));
+    await pc(`(()=>{const p=document.createElement('p');p.id='more';p.textContent='后'.repeat(30000);
+      document.querySelector('#lead').parentNode.append(p)})()`);
+    await waitFor(`log.at(-1).cut==='head' && port.textContent.includes('后后后')`);
+    assert.ok(await js(`port.textContent.includes(line.textContent) && !port.textContent.includes('前前前')`));
+    assert.ok(await js(held), "缩窗后仍应在原段原位");
+    await pc(`document.querySelector('#lead').remove();document.querySelector('#more').remove()`);
+    await waitFor(`!log.at(-1).cut && !port.textContent.includes('后后后')`);
+    check("长答缩窗后仍在读的原段不跳动", true);
     await pc(
       `(()=>{const p=document.createElement('p');p.id='tooLarge';p.textContent='舟'.repeat(100000);document.querySelector('#messages .message.assistant:last-child .markdown').append(p)})()`
     );
@@ -151,11 +164,6 @@ export async function checkReader(site, desk, open) {
     check("超限清屏拒寄，恢复后寄回原页；回执在途断线只查不重寄，撤销拆掉正文", true);
   } finally {
     mobile?.close();
-    await (await fetch(DEBUG + "/json/close/" + target.id)).text();
-    for (let n = 0; n < 100; n++) {
-      if (!(await (await fetch(DEBUG + "/json")).json()).some(t => t.id === target.id)) break;
-      if (n === 99) assert.fail("看台页没有关掉");
-      await sleep(50);
-    }
+    assert.ok(await closePage(target.id), "看台页没有关掉");
   }
 }
