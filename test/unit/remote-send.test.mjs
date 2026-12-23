@@ -179,6 +179,9 @@ test("来信：认领途中失效、模型不可用或退回相交目录，归�
     ["denied", p => p.f.leave()],
     ["denied", p => (p.f.store.conversations = [])],
     ["denied", p => (p.f.store.profiles = [])],
+    ["denied", p => (p.profile.tools = false)],
+    ["denied", p => (p.profile.model = "另一个模型")],
+    ["denied", p => (p.profile.baseUrl = "https://other.invalid")],
     ["denied", p => Object.assign(p.profile, { quota: "1k", usedTokens: 1000 })],
     ["busy", p => p.f.rewinding.add("other")],
     ["unknown", p => p.f.failStart()]

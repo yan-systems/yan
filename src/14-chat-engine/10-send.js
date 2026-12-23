@@ -138,6 +138,9 @@ async function receiveRemoteLetter(c, text, live) {
   try {
     const scope = bootstrap.store,
       profile = activeProfile(c),
+      // 设置页会原地改写同一个模型。备寄期间换了去处或工具开关，不把旧信交给新配置。
+      target = profile && reasoningProbeKey(profile),
+      tools = profile?.tools !== false,
       last = c.messages.at(-1),
       at = c.messages.length;
     const blocked = () => {
@@ -168,6 +171,7 @@ async function receiveRemoteLetter(c, text, live) {
         return "draft";
       // 本机断线时可暂存，来信却不能把「免认领」当成领到了。
       if (!chatsOnline() || !profile || activeProfile(c) !== profile || quotaBlocked(profile)) return "denied";
+      if (reasoningProbeKey(profile) !== target || (profile.tools !== false) !== tools) return "denied";
       return null;
     };
     const result = await preparing(async () => {
