@@ -405,7 +405,11 @@ pre.mermaid{margin:0;background:none;text-align:center;font:inherit;white-space:
           lib: src.match(/^yan:([\w-]+)$/)?.[1] || ""
         };
       })
-      .filter(item => ["text/javascript", "application/javascript", "module"].includes(item.type));
+      .filter(item =>
+        ["text/javascript", "application/javascript", "text/ecmascript", "application/ecmascript", "module"].includes(
+          item.type.split(";")[0].trim()
+        )
+      );
     if (scripts.some(item => item.src && !item.lib))
       throw Error("交互内容含外部脚本；请把 JavaScript 直接写在 HTML 内，库只可用 yan:echarts、yan:mermaid");
     parsed.querySelectorAll("script,base,meta[http-equiv],iframe,object,embed").forEach(node => node.remove());
@@ -423,7 +427,7 @@ pre.mermaid{margin:0;background:none;text-align:center;font:inherit;white-space:
     document.documentElement.lang = parsed.documentElement.lang || "zh-CN";
     for (const { name } of [...document.body.attributes]) document.body.removeAttribute(name);
     for (const { name, value } of [...parsed.body.attributes]) if (!/^on/i.test(name)) document.body.setAttribute(name, value);
-    document.body.innerHTML = parsed.body.innerHTML || source;
+    document.body.innerHTML = parsed.body.innerHTML;
     for (const item of scripts) {
       if (item.lib) {
         await loadLib(item.lib);
@@ -453,6 +457,7 @@ pre.mermaid{margin:0;background:none;text-align:center;font:inherit;white-space:
   // 先按「单个表达式」拼——脚本解析不过（还没发出 loaded 就出错）就按「语句块」再拼一次，用 return 交回结果
   const COMPUTE_PRELUDE = String.raw`"use strict";
 const logs = [];
+let logChars = 0;
 const fmt = value => {
   if (typeof value === "string") return value;
   if (value instanceof Error) return String(value.stack || value);
@@ -466,8 +471,10 @@ const fmt = value => {
   }
 };
 const push = level => (...args) => {
-  if (logs.reduce((n, line) => n + line.length, 0) > 20000) return;
-  logs.push((level ? level + " " : "") + args.map(fmt).join(" "));
+  if (logChars > 20000) return;
+  const line = (level ? level + " " : "") + args.map(fmt).join(" ");
+  logs.push(line);
+  logChars += line.length;
 };
 self.console = { log: push(""), info: push(""), debug: push(""), table: push(""), warn: push("[warn]"), error: push("[error]") };
 for (const name of ["fetch", "XMLHttpRequest", "WebSocket", "EventSource", "importScripts", "indexedDB", "caches", "BroadcastChannel", "Worker", "SharedWorker", "navigator"])
@@ -488,26 +495,36 @@ self.postMessage({ type: "loaded" });
   function compute(job) {
     const reply = data => parent.postMessage({ ...data, type: "yan-compute-result", id: job.id }, "*");
     const attempt = asExpression => {
+      const workerUrl = URL.createObjectURL(new Blob([computeSource(job.code, asExpression)], { type: "text/javascript" }));
       let worker;
       try {
-        worker = new Worker(URL.createObjectURL(new Blob([computeSource(job.code, asExpression)], { type: "text/javascript" })));
+        worker = new Worker(workerUrl);
       } catch (error) {
+        URL.revokeObjectURL(workerUrl);
         return reply({ ok: false, error: `沙箱无法启动：${error.message || error}` });
       }
+      const revoke = () => URL.revokeObjectURL(workerUrl);
       let loaded = false;
       const timer = setTimeout(() => {
+        revoke();
         worker.terminate();
         reply({ ok: false, error: `超时（${Math.round(job.timeout / 1000)} 秒）：已终止` });
       }, job.timeout);
       worker.onmessage = event => {
-        if (event.data?.type === "loaded") return void (loaded = true);
+        if (event.data?.type === "loaded") {
+          loaded = true;
+          revoke();
+          return;
+        }
         clearTimeout(timer);
+        revoke();
         worker.terminate();
         reply(event.data);
       };
       worker.onerror = event => {
         event.preventDefault(); // 不让它再冒到本页的 window.error 去报「运行错误」
         clearTimeout(timer);
+        revoke();
         worker.terminate();
         // 还没 loaded 就出错：脚本没解析过。表达式写法不成就按语句块再来；语句块也不成才是真的语法错
         if (!loaded && asExpression) return attempt(false);
