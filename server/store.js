@@ -15,7 +15,7 @@ const { sendJson, jsonRoute, errorText, writeAtomic, parseJsonText, readJsonFile
 const fs = require("node:fs");
 const path = require("node:path");
 const os = require("node:os");
-const { expandHome, pathIsInside, physicalPath } = require("./work/paths.js");
+const { expandHome, pathIsInside, physicalPath, resolveWorkdir } = require("./work/paths.js");
 
 const MAC = process.platform === "darwin",
   PRIVATE = process.platform !== "win32",
@@ -114,8 +114,7 @@ module.exports = function createStore({
       return jsonRoute(
         (body, request, response) => {
           const expected = typeof body[rootKey] === "string" && body[rootKey] ? path.resolve(body[rootKey]) : "";
-          if (at !== revision || (expected && expected.toLowerCase() !== root.toLowerCase()))
-            throw Error("存储位置已变化，请刷新页面后重试");
+          if (at !== revision || (expected && !sameRoot(expected))) throw Error("存储位置已变化，请刷新页面后重试");
           return handle(body, request, response);
         },
         describe,
@@ -152,7 +151,10 @@ module.exports = function createStore({
       .readdirSync(dir)
       .filter(name => /^\d{10}\.json$/.test(name))
       .sort();
-    for (const name of backups.slice(0, -168)) fs.unlinkSync(path.join(dir, name));
+    for (const name of backups.slice(0, -168))
+      try {
+        fs.unlinkSync(path.join(dir, name));
+      } catch {}
   }
   // 给 bootstrap：页面据此知道对话与卷宗在哪、当前根有没有配置文件（这台浏览器上回若用的是别处，页面会说一声）
   function describe() {
@@ -253,8 +255,8 @@ module.exports = function createStore({
   // 从忙态检查到换好根全程同步，环境作业不能插进来。
   const handleMove = scopedRoute(
     body => {
-      const parent = path.resolve(expandHome(body.parent));
-      if (!body.parent || !path.isAbsolute(expandHome(body.parent))) throw Error("存储位置需填写完整的绝对路径");
+      if (!body.parent) throw Error("存储位置需填写完整的绝对路径");
+      const parent = resolveWorkdir(body.parent);
       const next = path.basename(parent).toLowerCase() === ".yan" ? parent : path.join(parent, ".yan");
       if (sameRoot(next)) return { ...describe(), moved: false };
       if (inside(root, next)) throw Error("新存储位置不能位于当前存储目录内");
@@ -271,7 +273,8 @@ module.exports = function createStore({
       let existing = false,
         locked = [],
         skippedLinks = [],
-        adoptedConfig = null;
+        adoptedConfig = null,
+        copiedRoot = "";
       try {
         // 把已接收、尚未落盘的用量等批次先交代在旧根；后面拷贝与切换全程同步。
         beforeMove();
@@ -289,6 +292,7 @@ module.exports = function createStore({
             ({ busy: locked, links: skippedLinks } = copyInto(root, stage, new Set(["位置.json", "环境"])));
             if (fs.existsSync(next)) fs.rmdirSync(next);
             fs.renameSync(stage, next);
+            copiedRoot = next;
           } finally {
             fs.rmSync(stage, { recursive: true, force: true });
           }
@@ -297,8 +301,12 @@ module.exports = function createStore({
         ensureRoot();
         if (!process.env.YAN_HOME) writePointer(root);
       } catch (error) {
-        // 建目录、读配置或写位置条子失败：把根退回去，这一段会话里配置、对话、卷宗才不会一个在新处一个在旧处。
+        // 建目录、读配置或写位置条子失败：把根退回去，并尽量撤掉刚拷出的新目录，避免磁盘上残留明文配置副本
         root = previous;
+        if (copiedRoot)
+          try {
+            fs.rmSync(copiedRoot, { recursive: true, force: true });
+          } catch {}
         nextRelease();
         throw error;
       }
