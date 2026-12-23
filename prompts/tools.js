@@ -117,7 +117,7 @@
   // 图：一件工程要成立的结论图，存在目录里、跨对话沿用（见 src/19-intent/）；只给主模型
   update_intent: {
     description:
-      "一答做不完的长活（要分几回推进、等人拍板或等长跑的任务）可立一份图：整件工程要成立的结论图，存于目录 .yan/图.json，换对话也沿用。计划只管这一答的步骤，一答做得完的活，步数再多用计划即可。一个目录可有几件事，各立各的根；一直做下去的活（维护、例行）不立总根，界限归守，每一回各立一根。根立住那件即了结，不再附着，要接着做的到文件里找到它，把根改回 doing 或写进新一项的 needs。一项是值得单独判的结论，不是一步动作。每次只给有改动的几项，已有的只给 id 与要改的字段。",
+      "跨多回的长活可立结论图，存 `.yan/图.json`、换对话沿用；一答能做完的只用计划。一件事立一根（维护/例行不立总根，界限归守）；根立住即了结，续做须改回 doing 或写入新项 needs。每项是可判的结论而非动作。每次只传改动项（已有项只给 id 与要改字段）。",
     parameters: {
       type: "object",
       properties: {
@@ -126,39 +126,32 @@
           items: {
             type: "object",
             properties: {
-              id: { type: "string", description: "短名，用对话的语言，八字以内" },
-              rename: { type: "string", description: "已有一项改叫这个名字，前提与所属随之改" },
-              claim: { type: "string", description: "要成立的那句话" },
-              check: { type: "string", description: "怎么算成立" },
-              when: { type: "string", description: "只在什么情形下须成立（文字说明，不是表达式）；空串撤去" },
-              needs: { type: "array", items: { type: "string" }, description: "前提的 id，可跨模块" },
-              any: { type: "boolean", description: "true：前提里一项立住即可（几条路线择一）" },
-              in: { type: "string", description: "所属模块的 id：一项拆开还有许多步即作模块，细项写 in 指向它；不写即全局" },
-              anchors: { type: "array", items: { type: "string" }, description: "凭据，标成立或假定后它变了即转待复核" },
+              id: { type: "string", description: "短名，八字以内" },
+              rename: { type: "string", description: "改名，同步更新前提与所属" },
+              claim: { type: "string", description: "要成立的结论" },
+              check: { type: "string", description: "判定成立的标准" },
+              when: { type: "string", description: "生效前提说明（非表达式）；空串撤去" },
+              needs: { type: "array", items: { type: "string" }, description: "前提 id，可跨模块" },
+              any: { type: "boolean", description: "true：前提择一立住即可" },
+              in: { type: "string", description: "所属模块 id；不写即全局" },
+              anchors: { type: "array", items: { type: "string" }, description: "凭据，变化后转待复核" },
               state: {
                 type: "string",
-                description:
-                  "open / doing / waiting（等人拍板）/ done / assumed（借外部结论、不自己做）/ dropped（走过不通的路，留作记号）/ removed（方案改了、写错了，整项撤去）"
+                description: "open / doing / waiting / done / assumed（借外部结论）/ dropped（不通）/ removed（撤去）"
               },
-              note: { type: "string", description: "假定写出处；待定写等谁、定什么；弃写为何不通" },
-              root: {
-                type: "boolean",
-                description: "整件工程最终要立住的结论（用户要的结果，不是手上这一步），新立时标，漏了可补标；说法只照用户的意思改"
-              },
+              note: { type: "string", description: "出处、待定对象或弃因" },
+              root: { type: "boolean", description: "最终目标结论；说法只随用户意思改" },
               keep: {
                 type: "boolean",
                 description:
-                  "守：一直要守住的条件，不是要交付一次的结论——用户定的界限（「只用某几台机器」），或往下做不能破的（原有测试要过、保持零依赖）。能对上某类动作的写 on 作钩子；余下能用指令验的挂 test: 或 cmd:（现成没有可写一条），动过手的那一答收尾前重查，不过即拦下。只为某一件事守的写 in 指向它，它了结即不再作数"
+                  "守：长期须守的条件或界限。对上某动作的写 on 作钩子；其余能验的挂 test: 或 cmd:（收尾重查，不过拦下）。写 in 随该事了结失效"
               },
               on: {
                 type: "string",
                 description:
-                  "守的钩子：一条正则（不分大小写、含有即中，写窄到动作本身，如 git\\b[^;|&]*\\spush\\b 而非 push：命令名与动作之间可能夹着全局选项，如 git -C 目录 push），比将要做的那一步（指令原文、文件路径、网址或工具名），对上即动手前把关：挂了 test: 的先跑它，不过即不做（将要做的经环境变量 YAN_TOOL（工具名）、YAN_TARGET 交给它）；没挂的就不做；空串撤去"
+                  "守的钩子正则（不分大小写、命中即把关，如 git\\b[^;|&]*\\spush\\b）：挂 test: 则先跑（传 YAN_TOOL、YAN_TARGET），不过拦下；未挂直接拦；空串撤去"
               },
-              ask: {
-                type: "boolean",
-                description: "true：钩子对上时请用户批，准了才做——用户留给自己拍板的关口（「发布前给我审」）；限制不标"
-              }
+              ask: { type: "boolean", description: "true：钩子命中时请用户批（如发布前）；纯限制不标" }
             },
             required: ["id"]
           }
