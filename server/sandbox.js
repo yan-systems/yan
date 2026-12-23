@@ -2105,21 +2105,30 @@ const LOCAL_HOST = /^(localhost|127(\.\d{1,3}){3}|0\.0\.0\.0|\[::1\]|::1)$/i;
 // 这是有意不再往下堵：能跑脚本就已有用户的全部权限（node -e 删用户目录一样过得去），调桥接并不多出什么；
 // 加口令也藏不住——页面只能把它存进浏览器的 localStorage，那在磁盘上是明文。真要管住脚本得靠进程隔离
 const BRIDGE_PORT = Number(process.env.YAN_PORT || 8787);
+// 端口可写前导零（:08787）：.NET 与 Node 都当作同一个端口解析，这一道也要认出来
+const BRIDGE_RE = new RegExp(String.raw`(?:localhost|127(?:\.\d{1,3}){3}|0\.0\.0\.0|\[::1\])\s*:\s*0*${BRIDGE_PORT}(?!\d)`, "i");
 function callsBridge(text) {
-  // 端口可写前导零（:08787）：.NET 与 Node 都当作同一个端口解析，这一道也要认出来
-  return new RegExp(String.raw`(?:localhost|127(?:\.\d{1,3}){3}|0\.0\.0\.0|\[::1\])\s*:\s*0*${BRIDGE_PORT}(?!\d)`, "i").test(text);
+  return BRIDGE_RE.test(text);
+}
+// 同一条指令在预检或执行时常要连过几道筛查：先扫一遍词法，后面的筛查复用这一份结果
+/** @param {string} command @param {{ platform?: NodeJS.Platform }} [options] */
+function scanCommand(command, { platform = process.platform } = {}) {
+  const raw = String(command || ""),
+    win = platform === "win32",
+    text = withoutExeDir(raw, win);
+  return { raw, text, win, scanned: shellText(text, win ? "powershell" : "posix") };
 }
 const BRIDGE_WHY = "指令不调言的本机桥接（它的接口不经请示与沙箱）；要读写文件、跑指令直接用相应的工具";
 /**
  * 审查准了也不放行的两样（与存储根那一道一样是底线）：调言自己的桥接——它的接口不经请示与沙箱，跑指令那个口子还认「已审准」，
  * 等于自己给自己盖章；藏字——审查看不见它实际要跑什么，准与驳都只能猜。通过返回 null
  * @param {string} command
+ * @param {{ platform?: NodeJS.Platform, scan?: ReturnType<typeof scanCommand> }} [options]
  */
-function screenUnreviewable(command, { platform = process.platform } = {}) {
-  const text = String(command || "");
+function screenUnreviewable(command, { platform = process.platform, scan } = {}) {
+  const text = scan ? scan.raw : String(command || "");
   if (callsBridge(text)) return BRIDGE_WHY;
-  const win = platform === "win32";
-  const scanned = shellText(withoutExeDir(text, win), win ? "powershell" : "posix");
+  const scanned = scan ? scan.scanned : scanCommand(text, { platform }).scanned;
   return hasHiddenCommand(scanned) || pipesToShell(scanned.syntax) ? HIDDEN_WHY : null;
 }
 // 文件工具会用 screenPath 拦机密文件；指令通道也得拦显式点名，否则 `Get-Content .env` 能从 shell 绕过去。
@@ -4302,11 +4311,11 @@ function remoteOperand(name, args) {
  * 判断是否命中外发形状：未命中返回 null，命中返回类别、缘由与标签。
  * 只认能看明白的程序与参数；脚本里现拼的追不到（见文件头注）
  * @param {string} command
- * @param {{ platform?: string }} [options]
+ * @param {{ platform?: NodeJS.Platform, scan?: ReturnType<typeof scanCommand> }} [options]
  * @returns {{ kind: string, why: string, label: string } | null}
  */
-function egressOf(command, { platform = process.platform } = {}) {
-  const raw = String(command || "");
+function egressOf(command, { platform = process.platform, scan } = {}) {
+  const raw = scan ? scan.raw : String(command || "");
   // 两遍都省：绝大多数指令没有这些程序，也没有网络共享的写法
   if (
     !/\b(?:git|gh|curl|wget|iwr|irm|Invoke-WebRequest|Invoke-RestMethod|ssh|scp|sftp|rsync|nc|ncat|netcat|telnet|npm|pnpm|yarn|bun|cargo|docker|dotnet|twine)\b|(?<!:)[\\/]{2}[^\\/\s]/i.test(
@@ -4314,9 +4323,7 @@ function egressOf(command, { platform = process.platform } = {}) {
     )
   )
     return null;
-  const win = platform === "win32",
-    text = withoutExeDir(raw, win),
-    scanned = shellText(text, win ? "powershell" : "posix");
+  const { win, scanned } = scan || scanCommand(raw, { platform });
   for (const call of commandInvocations(scanned)) {
     const args = call.args.map(arg => arg.value),
       name = call.name.toLowerCase();
@@ -4415,13 +4422,12 @@ const BREW_INSTALL = cmd(String.raw`(?:[^\s"';&|()<>{}]+/)?brew`, String.raw`(?<
  * 筛一条指令。通过返回 null；拒绝返回一句原因（给模型看的，说清怎么改）
  * @param {string} command
  * @param {string} workdir 完整的绝对路径
+ * @param {{ platform?: NodeJS.Platform, scan?: ReturnType<typeof scanCommand> }} [options]
  */
-function screenCommand(command, workdir, { platform = process.platform } = {}) {
-  const raw = String(command || "");
-  if (callsBridge(raw)) return `沙箱拒绝：${BRIDGE_WHY}`;
-  const win = platform === "win32",
-    text = withoutExeDir(raw, win),
-    scanned = shellText(text, win ? "powershell" : "posix");
+function screenCommand(command, workdir, { platform = process.platform, scan } = {}) {
+  const ctx = scan || scanCommand(command, { platform });
+  if (callsBridge(ctx.raw)) return `沙箱拒绝：${BRIDGE_WHY}`;
+  const { win, text, scanned } = ctx;
   const forbidden = forbiddenWhy(scanned, "严");
   if (forbidden) return `沙箱拒绝：${forbidden}`;
   if (SECRET_PATH_IN_COMMAND.test(text)) return "沙箱拒绝：指令不读写 .env、密钥或凭据文件；需要普通配置时请改用不含机密的文件";
@@ -4508,13 +4514,12 @@ function screenCommand(command, workdir, { platform = process.platform } = {}) {
  * 「审而后行」这一档的筛查，不向用户请示。通过返回 null；明确高风险返回拒绝原因。
  * 不套严档的通用目录规则，主要检查系统级动作、系统目录写入和高风险删除。外发标记另由 egressOf 处理。
  * @param {string} command
+ * @param {{ platform?: NodeJS.Platform, workdir?: string, scan?: ReturnType<typeof scanCommand> }} [options]
  */
-function screenAutoReview(command, { platform = process.platform, workdir = "" } = {}) {
-  const raw = String(command || "");
-  if (callsBridge(raw)) return `审查拒绝：${BRIDGE_WHY}`;
-  const win = platform === "win32",
-    text = withoutExeDir(raw, win),
-    scanned = shellText(text, win ? "powershell" : "posix"),
+function screenAutoReview(command, { platform = process.platform, workdir = "", scan } = {}) {
+  const ctx = scan || scanCommand(command, { platform });
+  if (callsBridge(ctx.raw)) return `审查拒绝：${BRIDGE_WHY}`;
+  const { win, text, scanned } = ctx,
     forbidden = forbiddenWhy(scanned, "审");
   if (forbidden) return `审查拒绝：${forbidden}`;
   if (BROAD_DELETE.test(text)) return "审查拒绝：不代为执行整目录、通配符或磁盘级删除";
@@ -4532,13 +4537,12 @@ function screenAutoReview(command, { platform = process.platform, workdir = "" }
  * 批了便出沙箱跑；后两档不向用户请示，沙箱就只守系统本身：注册表、服务、计划任务、账户、磁盘、提权、执行策略、
  * 藏字与别名、往系统目录里写。联网、写目录之外、机密文件、.git 内部都放行。通过返回 null
  * @param {string} command
+ * @param {{ platform?: NodeJS.Platform, scan?: ReturnType<typeof scanCommand> }} [options]
  */
-function screenLoose(command, { platform = process.platform } = {}) {
-  const raw = String(command || "");
-  if (callsBridge(raw)) return `沙箱拒绝：${BRIDGE_WHY}`;
-  const win = platform === "win32",
-    text = withoutExeDir(raw, win),
-    scanned = shellText(text, win ? "powershell" : "posix"),
+function screenLoose(command, { platform = process.platform, scan } = {}) {
+  const ctx = scan || scanCommand(command, { platform });
+  if (callsBridge(ctx.raw)) return `沙箱拒绝：${BRIDGE_WHY}`;
+  const { scanned } = ctx,
     forbidden = forbiddenWhy(scanned, "宽");
   if (forbidden) return `沙箱拒绝：${forbidden}`;
   const writes = scanWrites(scanned);
@@ -4691,6 +4695,7 @@ function screenStoreCommand(command, root, workdir) {
 }
 
 module.exports = {
+  scanCommand,
   screenCommand,
   screenLoose,
   screenAutoReview,

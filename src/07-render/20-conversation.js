@@ -200,13 +200,16 @@ function compactedShellHtml(message) {
 }
 // 消息列表按 id 增量同步：没变的节点原样留下（图表、沙箱、展开状态都不动），只插入、替换或移除有变化的那几条。
 // 回复就地重画（见 07-paint.js，画法是幂等的，正在写的那条也一样画）；用户消息、分隔与提示签名一变整条换。
-// 只有会改变呈现的字段才算变化；展开/收起这类界面状态用户已经在页面上操作过了，不必因此重画
-const UI_STATE_FIELDS = new Set(["toolsOpen", "toolsTouched", "reasoningOpen", "reasoningTouched", "firstThoughtOpen", "showCompacted"]);
+// 只有会改变呈现的字段才算变化；这几项开合状态只落在消息顶层，浅剥后直走原生 JSON.stringify（比带 replacer 快几倍）
 /** @param {Message} message */
 function messageSig(message, branch) {
   const density = message.role === "assistant" ? `${compactTrail()}|` : "";
   const continuation = message.role === "assistant" && canResumeAnswer(currentConversation(), message) ? "resume|" : "";
-  return `${density}${continuation}${branch ? `${branch.at}/${branch.total}|` : ""}${editingMessageId === message.id ? `e${editingDropped.size}|` : ""}${noteCounts.get(message.id) || 0}|${JSON.stringify(message, (key, value) => (UI_STATE_FIELDS.has(key) ? undefined : value))}`;
+  const { toolsOpen, toolsTouched, reasoningOpen, reasoningTouched, firstThoughtOpen, showCompacted, ...body } = /** @type {any} */ (
+    message
+  );
+  void [toolsOpen, toolsTouched, reasoningOpen, reasoningTouched, firstThoughtOpen, showCompacted];
+  return `${density}${continuation}${branch ? `${branch.at}/${branch.total}|` : ""}${editingMessageId === message.id ? `e${editingDropped.size}|` : ""}${noteCounts.get(message.id) || 0}|${JSON.stringify(body)}`;
 }
 /** @param {Conversation} c */
 function syncMessages(c, converged, foldAt) {

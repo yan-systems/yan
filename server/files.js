@@ -193,9 +193,11 @@ module.exports = function createFiles({ filesHome, playable, route = jsonRoute, 
     async body => {
       const dir = home(),
         ids = (Array.isArray(body.ids) ? body.ids : []).map(String).filter(id => ID.test(id));
+      let names;
+      const listNames = () => (names ??= fs.readdirSync(dir));
       const paths = {};
       for (const id of ids) {
-        const raw = rawFileOf(dir, id, readMeta(dir, id));
+        const raw = rawFileOf(dir, id, readMeta(dir, id), listNames);
         if (raw) paths[id] = path.resolve(path.join(dir, raw));
       }
       return { paths };
@@ -244,6 +246,8 @@ module.exports = function createFiles({ filesHome, playable, route = jsonRoute, 
       const dir = home(),
         keep = referenced(),
         kept = [];
+      let names;
+      const listNames = () => (names ??= fs.readdirSync(dir));
       let removed = 0;
       for (const value of Array.isArray(body.ids) ? body.ids : [body.id]) {
         if (!ID.test(String(value || ""))) continue;
@@ -252,7 +256,7 @@ module.exports = function createFiles({ filesHome, playable, route = jsonRoute, 
           kept.push(id);
           continue;
         }
-        const raw = rawFileOf(dir, id, readMeta(dir, id));
+        const raw = rawFileOf(dir, id, readMeta(dir, id), listNames);
         if (raw) fs.rmSync(path.join(dir, raw), { force: true });
         if (fs.existsSync(path.join(dir, `${id}.json`))) {
           fs.rmSync(path.join(dir, `${id}.json`), { force: true });
@@ -271,9 +275,11 @@ module.exports = function createFiles({ filesHome, playable, route = jsonRoute, 
       const keep = new Set([...body.keep.map(String), ...referenced()]),
         dir = home(),
         cutoff = Date.now() - CLEAN_GRACE_MS;
+      const entries = fs.readdirSync(dir),
+        listNames = () => entries;
       let removed = 0,
         bytes = 0;
-      for (const name of fs.readdirSync(dir)) {
+      for (const name of entries) {
         const id = name.split(".")[0],
           validId = ID.test(id),
           generation = /^\.v-\d+-[a-z0-9]+(?:\.[a-z0-9]{1,10})?$/i.test(name.slice(id.length)),
@@ -283,7 +289,7 @@ module.exports = function createFiles({ filesHome, playable, route = jsonRoute, 
           // 旧版原件仍可能被本机程序打开。只有新式换版孤件、且确定不是当前提交的那份时才清。
           if (!generation) continue;
           const meta = readMeta(dir, id);
-          if (!meta || rawFileOf(dir, id, meta) === name) continue;
+          if (!meta || rawFileOf(dir, id, meta, listNames) === name) continue;
         }
         const file = path.join(dir, name),
           stat = fs.statSync(file, { throwIfNoEntry: false });

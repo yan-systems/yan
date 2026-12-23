@@ -17,6 +17,7 @@ function elementFrom(html) {
  * @typedef {Object} Part 一个部件
  * @property {string} key 同一处的键不变，节点就留着
  * @property {string} [sig] 签名：没变就不碰
+ * @property {string} [raw] 原文引用（流式大段文字免拼入 sig，直接按引用与内容比较）
  * @property {() => string} html 造出这个部件的外壳（或整个部件）
  * @property {(el: HTMLElement, created: boolean) => void} [paint] 就地画；没有的部件签名一变整个换
  * @property {boolean} [always] 不看签名，每回都画（里面自有分寸）
@@ -32,7 +33,8 @@ function syncParts(host, parts, animate = false) {
     const old = existing.get(part.key);
     existing.delete(part.key);
     let el = old;
-    if (!old || (!part.paint && old._sig !== part.sig)) {
+    const changed = old && (old._sig !== part.sig || old._raw !== part.raw);
+    if (!old || (!part.paint && changed)) {
       el = elementFrom(part.html());
       el._part = part.key;
       if (animate && part.enter) el.classList.add("is-new");
@@ -43,8 +45,9 @@ function syncParts(host, parts, animate = false) {
     }
     if (el === cursor) cursor = cursor.nextElementSibling;
     else host.insertBefore(el, cursor);
-    if (part.paint && (el !== old || part.always || el._sig !== part.sig)) part.paint(el, el !== old);
+    if (part.paint && (el !== old || part.always || changed)) part.paint(el, el !== old);
     el._sig = part.sig;
+    el._raw = part.raw;
   }
   // 游标之后全是没被点到名的（撤掉的部件、旧的画法留下的）
   while (cursor) {
@@ -161,7 +164,8 @@ function paintBlock(block, message, o) {
     if (text)
       parts.push({
         key: "main",
-        sig: `${streaming}|${text}`,
+        sig: `${streaming}`,
+        raw: text,
         html: () => `<div class="markdown"></div>`,
         paint: el => paintMarkdown(el, text, { streaming, fresh })
       });
@@ -494,9 +498,11 @@ function paintTimeline(body, source, o) {
     reasoning = String(source.reasoning || ""),
     base = last ? last.at : 0,
     thinking = reasoningLive({ .../** @type {Message} */ (source), content: o.visible }),
-    // 画上去的字会挂在节点上久留：都另抄一份，免得每组钉住一份当时的整串（见 ownCopy）
-    thought = ownCopy(reasoning.slice(groups.reduce((max, group) => Math.max(max, group.rat), 0)).trim()),
-    said = ownCopy(o.visible.slice(base));
+    // 已收尾的字会挂在节点上久留：另抄一份免得每组钉住一份当时的整串；流式中每帧跳过摊平复制，收尾再抄（见 ownCopy）
+    rawThought = reasoning.slice(groups.reduce((max, group) => Math.max(max, group.rat), 0)).trim(),
+    thought = o.live ? rawThought : ownCopy(rawThought),
+    rawSaid = o.visible.slice(base),
+    said = o.live ? rawSaid : ownCopy(rawSaid);
   const merged = !!(o.merge && o.live && last && thought && reasoning.slice(last.rfrom, last.rat).trim());
   /** @type {Part[]} */
   const parts = groups.map((group, i) => {
@@ -511,14 +517,18 @@ function paintTimeline(body, source, o) {
           el,
           {
             at: group.at,
-            thought: ownCopy(reasoning.slice(group.rfrom, tip && merged ? undefined : group.rat).trim()),
+            thought: (() => {
+              const part = reasoning.slice(group.rfrom, tip && merged ? undefined : group.rat).trim();
+              return o.live && tip ? part : ownCopy(part);
+            })(),
             thinking: tip && merged && thinking,
             firstThought: !o.helper && group.rfrom === 0 && group.rat > 0,
-            note: ownCopy(
-              String(source.content || "")
+            note: (() => {
+              const part = String(source.content || "")
                 .slice(group.from, group.at)
-                .trim()
-            ),
+                .trim();
+              return o.live && tip ? part : ownCopy(part);
+            })(),
             steps: group.steps
           },
           source,
@@ -561,7 +571,8 @@ function paintTrailGroup(el, g, source, o) {
   if (g.thought)
     parts.push({
       key: "thought",
-      sig: `${compactTrail()}|${o.live}|${g.thinking}|${!!g.firstThought}|${g.thought}`,
+      sig: `${compactTrail()}|${o.live}|${g.thinking}|${!!g.firstThought}`,
+      raw: g.thought,
       enter: tail,
       html: () =>
         `<details class="reasoning trail-reasoning"${(open ?? (g.thinking && !compactTrail())) ? " open" : ""} data-state="${g.thinking ? "live" : "done"}"><summary>${t(`思绪`)}</summary><div class="reasoning-body"></div></details>`,
@@ -576,7 +587,8 @@ function paintTrailGroup(el, g, source, o) {
   if (g.note.trim())
     parts.push({
       key: "note",
-      sig: `${streamingNote}|${g.note}`,
+      sig: `${streamingNote}`,
+      raw: g.note,
       html: () => `<div class="trail-note"></div>`,
       paint: node => {
         node.classList.toggle("sub-said", tail && !!o.helper);

@@ -6,9 +6,14 @@ const path = require("node:path");
 const { createHash } = require("node:crypto");
 // 拼接规则（server/build.js）的修改时间变了就重新载入：页面脚本本是即时拼的，改拼法也不必重启桥接
 const BUILD_FILE = require.resolve("./server/build.js");
+const HOT_CACHE_TTL_MS = 1000;
 let bundler = require(BUILD_FILE),
-  bundlerStamp = fs.statSync(BUILD_FILE).mtimeMs;
+  bundlerStamp = fs.statSync(BUILD_FILE).mtimeMs,
+  bundlerCheckedAt = Date.now();
 function currentBundler() {
+  const now = Date.now();
+  if (now - bundlerCheckedAt < HOT_CACHE_TTL_MS) return bundler;
+  bundlerCheckedAt = now;
   const stamp = fs.statSync(BUILD_FILE).mtimeMs;
   if (stamp !== bundlerStamp) {
     delete require.cache[BUILD_FILE];
@@ -130,8 +135,27 @@ const STARTED_AT = Date.now();
 // 更新执行器留在程序目录里的一次性口令：只有它拉起的那一只桥接拿得到（开机读走即删），
 // 执行器据此把自己人与占着同一端口的另一份言分开，不必拿版本与启动时刻去猜
 const LAUNCH_TOKEN = require("./server/update.js").takeLaunchToken(ROOT);
+let staleCache = { at: 0, value: false },
+  bundleHashCache = { at: 0, stamp: "", hash: "" };
 function bridgeStale() {
-  return checkStale({ file: __filename, dir: path.join(ROOT, "server"), startedAt: STARTED_AT, exclude: [BUILD_FILE] });
+  const now = Date.now();
+  if (now - staleCache.at < HOT_CACHE_TTL_MS) return staleCache.value;
+  staleCache = {
+    at: now,
+    value: checkStale({ file: __filename, dir: path.join(ROOT, "server"), startedAt: STARTED_AT, exclude: [BUILD_FILE] })
+  };
+  return staleCache.value;
+}
+function currentBundleHash() {
+  const now = Date.now();
+  if (now - bundleHashCache.at < HOT_CACHE_TTL_MS && bundleHashCache.hash) return bundleHashCache.hash;
+  const stamp = currentBundler().scriptStamp();
+  if (stamp !== bundleHashCache.stamp || !bundleHashCache.hash) {
+    bundleHashCache = { at: now, stamp, hash: createHash("sha1").update(stamp).digest("base64url").slice(0, 12) };
+  } else {
+    bundleHashCache.at = now;
+  }
+  return bundleHashCache.hash;
 }
 function handleBootstrap(req, res) {
   sendJson(res, 200, {
@@ -142,7 +166,7 @@ function handleBootstrap(req, res) {
     // 本轮由更新执行器拉起时才有的口令；别的一份言报不出这一份
     launchToken: LAUNCH_TOKEN,
     stale: bridgeStale(),
-    bundle: createHash("sha1").update(currentBundler().scriptStamp()).digest("base64url").slice(0, 12),
+    bundle: currentBundleHash(),
     // store：存储根的位置，fresh 是这个根还没立起来（页面据此把旧数据迁进来）
     store: STORE.describe(),
     work: {
@@ -336,17 +360,23 @@ function publicStaticTarget(requested) {
 function serveBundle(req, res, urlPath) {
   const entry = BUNDLES[urlPath];
   if (!entry) return false;
-  const bundle = entry.build();
-  if (!bundle.files.length) return false;
+  const now = Date.now();
   let cached = BUNDLE_CACHE.get(urlPath);
-  if (cached?.stamp !== bundle.stamp) {
-    // 版本戳是各段的名字、大小、修改时间连成的一长串：整串取指纹，不能只截开头——后面哪段改了，开头照旧
-    cached = {
-      stamp: bundle.stamp,
-      etag: `W/"${createHash("sha1").update(bundle.stamp).digest("base64url")}-${bundle.text.length.toString(16)}"`,
-      body: Buffer.from(bundle.text, "utf8")
-    };
-    BUNDLE_CACHE.set(urlPath, cached);
+  if (!cached || now - cached.checkedAt >= HOT_CACHE_TTL_MS) {
+    const bundle = entry.build();
+    if (!bundle.files.length) return false;
+    if (cached?.stamp !== bundle.stamp) {
+      // 版本戳是各段的名字、大小、修改时间连成的一长串：整串取指纹，不能只截开头——后面哪段改了，开头照旧
+      cached = {
+        stamp: bundle.stamp,
+        etag: `W/"${createHash("sha1").update(bundle.stamp).digest("base64url")}-${bundle.text.length.toString(16)}"`,
+        body: Buffer.from(bundle.text, "utf8"),
+        checkedAt: now
+      };
+      BUNDLE_CACHE.set(urlPath, cached);
+    } else {
+      cached.checkedAt = now;
+    }
   }
   const headers = { "Content-Type": entry.type, "Cache-Control": "no-cache", ETag: cached.etag };
   if (req.headers["if-none-match"] === cached.etag) {
