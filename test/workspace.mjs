@@ -1332,9 +1332,8 @@ check(
     existsSync(`${ROOT}/.env.test`) && (await evalJs('document.querySelector(".work-tab.on")?.textContent.includes(".env.test")'))
   );
 
-  // 右键文件行：浮出文件纸签，不含文件夹专属项
+  // 右键文件行：浮出文件纸签，不含文件夹专属项（contextClick 已等菜单现身）
   await contextClick('#workStrips [data-work-file$="/.env.test"]');
-  await waitFor("document.querySelector('.chip-pop[data-kind=\"work-ctx\"]') !== null");
   const ctxDiag = await evalJs(`JSON.stringify((() => {
       const pop = document.querySelector('.chip-pop[data-kind="work-ctx"]');
       const ids = [...pop.querySelectorAll("[data-menu]")].map(el => el.dataset.menu);

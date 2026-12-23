@@ -245,28 +245,32 @@ try {
     await waitPort(8798);
     const profile = path.join(TMP, `browser-profile-${Date.now().toString(36)}`);
     await startBrowser(DEBUG_PORT, profile);
-    for (const spec of specs) {
-      // 上一个用例的页面还开着，会接着往对话目录写（巡检、卸载时的补写）：先把它领到空白页，再清目录
-      try {
-        const { send, close } = await connect();
-        await send("Page.navigate", { url: "about:blank" });
-        // 离页时补写的配置（防抖一秒、再加一次往返）要在清目录前落完：否则它落进下一个用例的空根，
-        // 下一个用例灌的浏览器记录又不再压过磁盘，就会带着上一个用例的模型开跑
-        await sleep(1500);
-        // 浏览器这一侧的记录（localStorage、IndexedDB）也清掉：不然上一个用例的对话会被下一个页面读回来、写回磁盘，
-        // 用例单跑能过、连着跑却多出一段
-        await send("Storage.clearDataForOrigin", { origin: new URL(PAGE).origin, storageTypes: "all" });
-        close();
-      } catch {}
-      tryRm(path.join(TMP, "work"));
-      // 存储根整个清掉（对话、卷宗、配置）：上一个用例落盘的不能混进下一个。旧页面离开时补写的那一笔可能正落在桥接手里，
-      // 删的时候文件还占着或刚写出来；有限次重试，最后再补删一次。
-      for (let i = 0; i < 20 && existsSync(path.join(TMP, ".yan")); i++) {
+    for (let index = 0; index < specs.length; index++) {
+      const spec = specs[index];
+      // 首个用例刚开全新空白页与空目录，跳过无谓的跨用例等待
+      if (index > 0) {
+        // 上一个用例的页面还开着，会接着往对话目录写（巡检、卸载时的补写）：先把它领到空白页，再清目录
+        try {
+          const { send, close } = await connect();
+          await send("Page.navigate", { url: "about:blank" });
+          // 离页时补写的配置（防抖一秒、再加一次往返）要在清目录前落完：否则它落进下一个用例的空根，
+          // 下一个用例灌的浏览器记录又不再压过磁盘，就会带着上一个用例的模型开跑
+          await sleep(1500);
+          // 浏览器这一侧的记录（localStorage、IndexedDB）也清掉：不然上一个用例的对话会被下一个页面读回来、写回磁盘，
+          // 用例单跑能过、连着跑却多出一段
+          await send("Storage.clearDataForOrigin", { origin: new URL(PAGE).origin, storageTypes: "all" });
+          close();
+        } catch {}
+        tryRm(path.join(TMP, "work"));
+        // 存储根整个清掉（对话、卷宗、配置）：上一个用例落盘的不能混进下一个。旧页面离开时补写的那一笔可能正落在桥接手里，
+        // 删的时候文件还占着或刚写出来；有限次重试，最后再补删一次。
+        for (let i = 0; i < 20 && existsSync(path.join(TMP, ".yan")); i++) {
+          tryRm(path.join(TMP, ".yan"));
+          if (existsSync(path.join(TMP, ".yan"))) await sleep(150);
+        }
+        await sleep(400);
         tryRm(path.join(TMP, ".yan"));
-        if (existsSync(path.join(TMP, ".yan"))) await sleep(150);
       }
-      await sleep(400);
-      tryRm(path.join(TMP, ".yan"));
       await runSpec(spec);
     }
   }

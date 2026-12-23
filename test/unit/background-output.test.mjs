@@ -47,7 +47,7 @@ test("前台指令在等待内结束：交最后一段，不说还能再取", { 
   assert.ok(report.stdout.includes(`line ${last - 1}`), report.stdout.slice(-200));
   assert.ok(!/(^|\n)line 0\r?\n/.test(report.stdout), "开头那截应被省略");
 });
-async function drain(post, job, limit = 40) {
+async function drain(post, job, timeoutMs = 20000) {
   let text = "",
     stderr = "";
   const feed = part => {
@@ -55,14 +55,16 @@ async function drain(post, job, limit = 40) {
     stderr += String(part.stderr || "").replace(MORE, "");
   };
   feed(job);
-  for (let i = 0; i < limit; i++) {
-    const part = await post("/check", { id: job.id, key: job.key });
+  const deadline = Date.now() + timeoutMs;
+  let part = job;
+  while (Date.now() < deadline) {
+    part = await post("/check", { id: job.id, key: job.key });
     feed(part);
-    if (!part.running && !part.more) break;
+    if (!part.running && !part.more) return { text, stderr };
     // 进程还在跑、这一批又空：等一下再取；已结束但还有后续，就立刻接着取
     if (part.running) await new Promise(resolve => setTimeout(resolve, 50));
   }
-  return { text, stderr };
+  assert.fail(`后台输出在 ${timeoutMs}ms 内未取完：${JSON.stringify({ running: part.running, more: part.more, text, stderr })}`);
 }
 
 test("后台输出分批交付，下一轮从实际交到的位置接着取", { timeout: 40000 }, async t => {
@@ -105,7 +107,11 @@ test("停止请求与自然退出分开报：回执里有没有 stopped 就是�
   });
   let part = await post("/check", { id: job.id, key: job.key, stop: true });
   assert.equal(part.stopped, true);
-  for (let i = 0; i < 20 && part.running; i++) part = await post("/check", { id: job.id, key: job.key, stop: true });
+  const stopDeadline = Date.now() + 10000;
+  while (part.running && Date.now() < stopDeadline) {
+    await new Promise(resolve => setTimeout(resolve, 30));
+    part = await post("/check", { id: job.id, key: job.key, stop: true });
+  }
   assert.equal(part.running, false);
   assert.equal(part.stopped, true);
 
