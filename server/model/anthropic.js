@@ -119,7 +119,7 @@ function anthropicRequest(payload) {
           type: "tool_use",
           id: call.id,
           name: call.function?.name || "",
-          input: input && typeof input === "object" ? input : {}
+          input: input && typeof input === "object" && !Array.isArray(input) ? input : {}
         });
       }
       push("assistant", blocks);
