@@ -25,7 +25,24 @@ module.exports = function createVideo({ cacheHome, ffmpeg }) {
     await new Promise((resolve, reject) =>
       execFile(
         exe,
-        ["-v", "error", "-y", "-i", file, "-map", "0:v:0?", "-map", "0:a:0?", "-c", "copy", "-f", "mp4", part],
+        [
+          "-v",
+          "error",
+          "-y",
+          "-protocol_whitelist",
+          "file",
+          "-i",
+          file,
+          "-map",
+          "0:v:0?",
+          "-map",
+          "0:a:0?",
+          "-c",
+          "copy",
+          "-f",
+          "mp4",
+          part
+        ],
         { windowsHide: true, timeout: 20 * 60 * 1000 },
         error => (error ? reject(error) : resolve(undefined))
       )
