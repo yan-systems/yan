@@ -6,7 +6,7 @@ const path = require("node:path");
 const vm = require("node:vm");
 const { jsonRoute, requestSignal } = require("../http.js");
 const sandbox = require("../sandbox.js");
-const { WORK_SKIP, clampNumber, relPath } = require("./paths.js");
+const { WORK_SKIP, clampNumber, relPath, canonicalPath } = require("./paths.js");
 const { decodeText } = require("./text.js");
 const WORK_LIST_LIMIT = 300;
 
@@ -14,9 +14,12 @@ module.exports = function createFind(work) {
   const { failed, resolveWorkdir, targetOf, missingHint, shownPath, strictBox, storeRoot } = work;
   // 极简 glob：**/ 跨目录（末尾的 ** 是其下一切）、* 不跨目录、? 单字符、{a,b} 任一；没有 / 的模式只匹配文件名
   function globToRegExp(pattern) {
+    // 折叠连续的 **/ 或 **，避免 **/**/**/**/**/x 触发回溯爆炸（ReDoS）
     const text = String(pattern || "")
       .trim()
-      .replace(/\\/g, "/");
+      .replace(/\\/g, "/")
+      .replace(/(?:\*\*\/)+/g, "**/")
+      .replace(/\*{2,}/g, "**");
     if (!text) return null;
     let body = "",
       braces = 0;
@@ -174,11 +177,13 @@ module.exports = function createFind(work) {
       binary = 0,
       unread = 0;
     const filesHit = new Set();
+    const rawStoreRoot = storeRoot(),
+      realStoreRoot = rawStoreRoot ? await canonicalPath(rawStoreRoot).catch(() => rawStoreRoot) : "";
     // 搜一件：rel 是它相对于搜索起点的路径（glob 与沙箱筛查按它认）；explicit＝模型点名只搜这一件
     const scanFile = async (full, rel, explicit = false) => {
       signal.throwIfAborted();
       if (boxed && sandbox.screenPath(rel)) return; // 沙箱不借检索带出机密文件
-      if (sandbox.screenStorePath(full, storeRoot())) return; // 存储根的配置与登录文件，不论档位
+      if (sandbox.screenStorePath(full, rawStoreRoot) || (realStoreRoot && sandbox.screenStorePath(full, realStoreRoot))) return; // 存储根的配置与登录文件，不论档位
       if (++scanned > SEARCH_FILE_LIMIT) {
         truncated = limited = true;
         return;
