@@ -145,12 +145,14 @@ function resolveCommand(command, args, env) {
   // 展开结果里也可能含 %NAME%（环境变量的值、令牌或路径里的字面量）。经一层环境变量转交，
   // 让 cmd 只替换占位符，不再展开结果本身；直接拼进命令行会多展开一次，又把参数拆散。
   const encoded = args.map(expand).map((value, index) => {
+    // 经 cmd.exe 的命令行遇换行符会被截断，直接拒绝
+    if (/[\r\n]/.test(value)) throw Error("MCP 参数不能包含换行符");
     let key = `YAN_MCP_ARG_${index}`;
     while (Object.keys(env).some(name => name.toUpperCase() === key)) key += "_";
     env[key] = quote(value);
     return `%${key}%`;
   });
-  return { file: [quote(found), ...encoded].join(" "), args: [], shell: true };
+  return { file: [quote(found).replace(/%/g, "%%"), ...encoded].join(" "), args: [], shell: true };
 }
 // 一条消息的体量上限：桥接是单进程，服务往 stdout 里灌一段没有换行的超长文本、或回一条超大的结果，
 // 整份攒在内存里就能把它撑死（所有对话、后台指令一起断）。正常的结果远小于这个数。
@@ -293,7 +295,7 @@ class HttpTransport {
         return;
       }
       if (!response.body) return;
-      const type = response.headers.get("content-type") || "";
+      const type = (response.headers.get("content-type") || "").toLowerCase();
       if (type.includes("text/event-stream")) {
         // 回复在事件流里，读完为止；不等它读完，send 先返回，别的请求照常发
         streaming = true;
@@ -331,8 +333,13 @@ class HttpTransport {
   }
   deliver(text) {
     if (!text.trim()) return;
-    const message = JSON.parse(text);
-    for (const one of Array.isArray(message) ? message : [message]) this.onmessage(one);
+    let message;
+    try {
+      message = JSON.parse(text);
+    } catch {
+      return;
+    }
+    for (const one of Array.isArray(message) ? message : [message]) if (one && typeof one === "object") this.onmessage(one);
   }
   close() {
     for (const abort of this.aborts) abort.abort();
@@ -379,12 +386,22 @@ class SseTransport {
       };
       void readEvents(response, (event, data) => {
         if (event === "endpoint") {
+          // 投递端点只在握手时确定一次，后续事件不得改写
+          if (this.endpoint) return;
           // 远端 MCP 不得借 endpoint 通知将用户的自定义头（凭据）送到另一来源。
           const endpoint = new URL(data, this.url);
           if (endpoint.origin !== new URL(this.url).origin) throw Error("MCP SSE 投递端点不能跨源");
           this.endpoint = endpoint.href;
           resolve();
-        } else if (event === "message") this.onmessage(JSON.parse(data));
+        } else if (event === "message") {
+          let message;
+          try {
+            message = JSON.parse(data);
+          } catch {
+            return;
+          }
+          if (message && typeof message === "object") this.onmessage(message);
+        }
       }).then(() => disconnected(Error("事件流已断开")), disconnected);
     });
   }

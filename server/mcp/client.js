@@ -32,7 +32,7 @@ class McpClient {
       await this.open(createTransport(this.config, this.toolEnv));
     } catch (error) {
       // 只写了 url、没说 type 的：可流式 HTTP 握手收到 4xx，退回旧式 SSE 再试一次
-      if (!this.config.url || this.config.type || !(error.status >= 400 && error.status < 500)) throw error;
+      if (!this.config.url || this.config.type || this.config.transport || !(error.status >= 400 && error.status < 500)) throw error;
       this.transport.close();
       await this.open(new SseTransport(this.config));
     }
@@ -167,6 +167,7 @@ class McpClient {
     } else entry.resolve(result);
   }
   receive(message) {
+    if (!message || typeof message !== "object") return;
     // 回复
     if (message.id !== undefined && !message.method) {
       const error =
