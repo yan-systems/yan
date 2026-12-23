@@ -100,9 +100,13 @@ function ipv6Groups(host) {
 }
 // IPv4 映射地址（::ffff:127.0.0.1）：WHATWG URL 会把它规整成十六进制（::ffff:7f00:1），两种写法都还原成点分 IPv4，按 IPv4 的规矩判——
 // 支持公网 IPv6 的同时，不能给 ::ffff:127.0.0.1 之类留出绕过的口子
-function unmapIpv4(host) {
+function ipv6Bytes(host) {
   const groups = ipv6Groups(host);
-  if (!groups || groups.some(Number.isNaN) || groups.slice(0, 5).some(Boolean) || groups[5] !== 0xffff) return null;
+  return groups && !groups.some(Number.isNaN) ? groups : null;
+}
+function unmapIpv4(host) {
+  const groups = ipv6Bytes(host);
+  if (!groups || groups.slice(0, 5).some(Boolean) || groups[5] !== 0xffff) return null;
   return `${groups[6] >> 8}.${groups[6] & 255}.${groups[7] >> 8}.${groups[7] & 255}`;
 }
 function isPrivateAddress(value) {
@@ -123,10 +127,25 @@ function isPrivateAddress(value) {
     );
   }
   if (net.isIPv6(host)) {
+    const groups = ipv6Bytes(host);
+    if (!groups) return true;
     const mapped = unmapIpv4(host);
     if (mapped) return isPrivateAddress(mapped);
-    // 未指定、回环、ULA（fc00::/7）、链路本地（fe80::/10）、NAT64（64:ff9b::/96，能映射到内网 IPv4）
-    return host === "::" || host === "::1" || /^f[cd]/.test(host) || /^fe[89ab]/.test(host) || /^64:ff9b:/.test(host);
+    const [g0, g1, g2, g3, g4, g5, g6, g7] = groups;
+    // 未指定（::）、回环（::1）、IPv4 兼容（::/96）
+    if (g0 === 0 && g1 === 0 && g2 === 0 && g3 === 0 && g4 === 0 && g5 === 0) return true;
+    // IPv4 翻译（::ffff:0:0/96）
+    if (g0 === 0 && g1 === 0 && g2 === 0 && g3 === 0 && g4 === 0xffff && g5 === 0) return true;
+    // ULA（fc00::/7）、链路本地（fe80::/10）、组播（ff00::/8）
+    if ((g0 & 0xfe00) === 0xfc00 || (g0 & 0xffc0) === 0xfe80 || (g0 & 0xff00) === 0xff00) return true;
+    // NAT64（64:ff9b::/96、64:ff9b:1::/48）、6to4（2002::/16）、Teredo（2001:0::/32）
+    if (
+      (g0 === 0x0064 && g1 === 0xff9b && ((g2 === 0 && g3 === 0 && g4 === 0 && g5 === 0) || g2 === 1)) ||
+      g0 === 0x2002 ||
+      (g0 === 0x2001 && g1 === 0)
+    )
+      return true;
+    return false;
   }
   return false;
 }
@@ -146,7 +165,11 @@ function isLoopback(value) {
   const host = hostLiteral(value),
     mapped = net.isIPv6(host) ? unmapIpv4(host) : null;
   if (mapped) return isLoopback(mapped);
-  return host === "localhost" || host === "::1" || (net.isIPv4(host) && host.startsWith("127."));
+  if (net.isIPv6(host)) {
+    const groups = ipv6Bytes(host);
+    return Boolean(groups && groups.slice(0, 7).every(g => g === 0) && groups[7] === 1);
+  }
+  return host === "localhost" || (net.isIPv4(host) && host.startsWith("127."));
 }
 // 撞上「本机或内网」这道门：detail 随 400 的 JSON 一起回给页面（见 server/http.js 的 jsonRoute），
 // 页面据此知道换条路——审而后行交审查，准了带 allowPrivate 再发一次（见 src/15-tools/03-review.js 的 bridgePrivate）。
