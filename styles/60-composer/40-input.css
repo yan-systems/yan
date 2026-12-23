@@ -94,10 +94,10 @@
 .danger-btn.solid {
   border-color: var(--danger);
   background: var(--danger);
-  color: #fff;
+  color: var(--paper);
 }
 .danger-btn.solid:hover {
-  color: #fff;
+  color: var(--paper);
   opacity: 0.88;
 }
 .send-btn {

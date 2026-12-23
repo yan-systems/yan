@@ -267,7 +267,8 @@ function applyAppearance() {
   if (html.classList.contains("theme-fade")) themeFadeTimer = setTimeout(() => html.classList.remove("theme-fade"), 480);
   html.dataset.theme = nextTheme;
   html.dataset.inkMotion = inkMotion === "off" || (inkMotion === "system" && reducedMotion.matches) ? "off" : "on";
-  document.documentElement.style.setProperty("--accent", accent || "#9b5540");
+  if (!accent || accent === "#9b5540") document.documentElement.style.removeProperty("--accent");
+  else document.documentElement.style.setProperty("--accent", accent);
   const root = document.documentElement.style,
     stacks = FONT_STACKS[font] || FONT_STACKS.mixed;
   html.dataset.font = FONT_STACKS[font] ? font : "mixed";

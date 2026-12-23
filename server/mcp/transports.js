@@ -7,7 +7,7 @@
 // stdio：本机起一个进程，逐行一条 JSON；http：可流式的 HTTP（每次 POST，回的是 JSON 或一段事件流）；sse：旧式 HTTP+SSE（先 GET 一条事件流拿到投递地址）
 "use strict";
 const { spawn } = require("node:child_process");
-const { OWN_GROUP, killTree } = require("../platform.js");
+const { OWN_GROUP, killTree, killTreeSync } = require("../platform.js");
 const { OUTBOUND_MARK, readLimitedBytes, ERROR_BODY_LIMIT } = require("../web.js");
 const { sandboxEnv } = require("../sandbox.js");
 const fs = require("node:fs");
@@ -126,6 +126,12 @@ class StdioTransport {
     child.stdin.end();
     // 服务可能又起了子进程：连同整棵进程树一起结束；Windows 之外发 SIGTERM，让它自己收掉另起进程组的浏览器
     killTree(child, "SIGTERM");
+  }
+  closeSync() {
+    const child = this.child;
+    if (!child || child.exitCode !== null) return;
+    child.stdin?.end();
+    killTreeSync(child);
   }
 }
 // Windows 上 npx 等工具可能是 .cmd：先按 PATH 与 PATHEXT 找真身，是 .cmd / .bat 才交给 shell（参数逐个加引号）

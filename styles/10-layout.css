@@ -922,7 +922,7 @@ html[data-sidebar="collapsed"] .sidebar .wide {
 /* 点开的簿录：方角纸签、顶上一道泥金（后台与帮手同属「在外头做着」）；一行一条，行间淡朱丝栏 */
 .clepsydra-list {
   position: absolute;
-  z-index: 30;
+  z-index: var(--z-panel);
   top: calc(100% + 6px);
   right: 0;
   width: 300px;

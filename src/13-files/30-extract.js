@@ -122,7 +122,8 @@ async function openPdfText(data) {
     data: await bytesOf(data),
     cMapUrl: "./vendor/cmaps/",
     cMapPacked: true,
-    standardFontDataUrl: "./vendor/standard_fonts/"
+    standardFontDataUrl: "./vendor/standard_fonts/",
+    isEvalSupported: false
   });
   return loading.promise;
 }

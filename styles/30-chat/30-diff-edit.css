@@ -173,7 +173,7 @@
 }
 .edit-save {
   background: var(--accent);
-  color: #fff;
+  color: var(--paper);
 }
 .message-error {
   padding: 11px 13px;

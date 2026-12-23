@@ -29,7 +29,7 @@ const bridgeGated = () => document.documentElement.dataset.bridge === "waiting";
       html = document.documentElement;
     const theme = settings.theme || "light",
       dark = theme === "dark" || (theme === "system" && matchMedia("(prefers-color-scheme: dark)").matches);
-    const inkMotion = settings.inkMotion || "on",
+    const inkMotion = settings.inkMotion || "system",
       motionOff = inkMotion === "off" || (inkMotion === "system" && matchMedia("(prefers-reduced-motion: reduce)").matches);
     html.dataset.theme = dark ? "dark" : "light";
     // 时令：四季以四立为界（立春 2-4、立夏 5-5、立秋 8-7、立冬 11-7），纸色随季偏一丝；节气名与角上那一件见 src/12-season.js
@@ -37,7 +37,7 @@ const bridgeGated = () => document.documentElement.dataset.bridge === "waiting";
       md = (now.getMonth() + 1) * 100 + now.getDate();
     html.dataset.season = md >= 1107 || md < 204 ? "winter" : md < 505 ? "spring" : md < 807 ? "summer" : "autumn";
     html.dataset.inkMotion = motionOff ? "off" : "on";
-    if (settings.accent) html.style.setProperty("--accent", settings.accent);
+    if (settings.accent && settings.accent !== "#9b5540") html.style.setProperty("--accent", settings.accent);
     // 与 support.js 里的 FONT_STACKS 同一份表：--title 是读的字，--body 是界面的字
     const sans = '"Noto Sans SC","Microsoft YaHei UI",system-ui,sans-serif',
       serif = '"Noto Serif SC","Songti SC","STSong",serif',

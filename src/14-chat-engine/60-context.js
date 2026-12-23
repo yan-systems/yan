@@ -255,28 +255,36 @@ const plainContent = content =>
 // 往来的转写：工具结果与调用参数按预算逐级截短，仍放不下就从最早的删起（上一份笔记留着）
 function foldTranscript(region, budget) {
   const clip = (text, n) => (text.length > n ? t`${text.slice(0, n)}…（余 ${text.length - n} 字略）` : text);
-  let lines = [];
+  const workNoteHead = t`［工作笔记］\n${""}`.trimEnd();
+  let rows = [];
   for (const limit of [2000, 800, 300]) {
-    lines = region.map(m => {
-      if (m.role === "tool") return t`结果：${clip(plainContent(m.content), limit)}`;
-      if (m.role === "user") return t`用户：${clip(plainContent(m.content), 4000)}`;
+    rows = region.map(m => {
+      if (m.role === "tool") return { text: t`结果：${clip(plainContent(m.content), limit)}`, keep: false };
+      if (m.role === "user") return { text: t`用户：${clip(plainContent(m.content), 4000)}`, keep: false };
       const said = plainContent(m.content).trim();
-      return [
-        said && t`你：${clip(said, 4000)}`,
-        ...(m.tool_calls || []).map(c => t`调用 ${c.function?.name}：${clip(String(c.function?.arguments || ""), limit / 4)}`)
-      ]
-        .filter(Boolean)
-        .join("\n");
+      return {
+        text: [
+          said && t`你：${clip(said, 4000)}`,
+          ...(m.tool_calls || []).map(c => t`调用 ${c.function?.name}：${clip(String(c.function?.arguments || ""), limit / 4)}`)
+        ]
+          .filter(Boolean)
+          .join("\n"),
+        keep: said.startsWith(workNoteHead)
+      };
     });
-    if (estimateText(lines.join("\n\n")) <= budget) return lines.join("\n\n");
+    const joined = rows.map(row => row.text).join("\n\n");
+    if (estimateText(joined) <= budget) return joined;
   }
-  let total = estimateText(lines.join("\n\n"));
-  for (let i = 0; i < lines.length && total > budget; i++) {
-    if (lines[i].startsWith("你：［工作笔记］")) continue;
-    total -= estimateText(lines[i]);
-    lines[i] = "";
+  let total = estimateText(rows.map(row => row.text).join("\n\n"));
+  for (let i = 0; i < rows.length && total > budget; i++) {
+    if (rows[i].keep) continue;
+    total -= estimateText(rows[i].text);
+    rows[i].text = "";
   }
-  return lines.filter(Boolean).join("\n\n");
+  return rows
+    .map(row => row.text)
+    .filter(Boolean)
+    .join("\n\n");
 }
 // 撮要在行迹里记作一步（不是工具，画法登记在 15-tools/51-fold.js）：落在它发生的那一刻，正撮着转圈、撮完一勾，点开是笔记——
 // 模型此后只凭笔记做事，看行迹的人得知道。拟题、压缩这些临时对象不走这里（它们没有 head）
