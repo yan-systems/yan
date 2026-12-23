@@ -5,9 +5,16 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const crypto = require("node:crypto");
-const { execFile } = require("node:child_process");
+const { spawn } = require("node:child_process");
+const { OWN_GROUP, killTree, killTreeSync } = require("./platform.js");
 
-const KEEP = 3;
+const KEEP = 3,
+  CONVERT_TIMEOUT_MS = 20 * 60 * 1000,
+  STALE_PART_MS = 60 * 60 * 1000;
+const converters = new Set();
+process.once("exit", () => {
+  for (const child of converters) killTreeSync(child);
+});
 // 只看文件头识别 ISO 盒子或 EBML，避免不必要的换壳；这不是对编解码器能否播放的判断
 const BOXES = new Set(["ftyp", "moov", "mdat", "free", "skip", "wide", "pnot"]);
 function browserReadable(head) {
@@ -22,27 +29,76 @@ module.exports = function createVideo({ cacheHome, ffmpeg }) {
   const running = new Map();
   async function convert(file, out, exe) {
     const part = `${out}.part`;
-    await new Promise((resolve, reject) =>
-      execFile(
+    await new Promise((resolve, reject) => {
+      const child = spawn(
         exe,
-        ["-v", "error", "-y", "-i", file, "-map", "0:v:0?", "-map", "0:a:0?", "-c", "copy", "-f", "mp4", part],
-        { windowsHide: true, timeout: 20 * 60 * 1000 },
-        error => (error ? reject(error) : resolve(undefined))
-      )
-    ).catch(error => {
+        [
+          "-v",
+          "error",
+          "-y",
+          "-protocol_whitelist",
+          "file",
+          "-i",
+          file,
+          "-map",
+          "0:v:0?",
+          "-map",
+          "0:a:0?",
+          "-c",
+          "copy",
+          "-f",
+          "mp4",
+          part
+        ],
+        { windowsHide: true, ...OWN_GROUP, stdio: "ignore" }
+      );
+      converters.add(child);
+      let timedOut = false;
+      const timer = setTimeout(() => {
+        timedOut = true;
+        killTree(child);
+      }, CONVERT_TIMEOUT_MS);
+      const finish = () => {
+        clearTimeout(timer);
+        converters.delete(child);
+      };
+      child.once("error", error => {
+        finish();
+        reject(error);
+      });
+      child.once("close", code => {
+        finish();
+        if (timedOut) reject(Error("ffmpeg 换壳超时"));
+        else if (code === 0) resolve(undefined);
+        else reject(Error(`ffmpeg 退出码 ${code}`));
+      });
+    }).catch(error => {
       fs.rmSync(part, { force: true });
       throw error;
     });
     fs.renameSync(part, out);
-    // 每次换壳成功后按缓存文件修改时间清旧件；命中会更新时间，删不掉的留到下次尝试
-    const kept = fs
-      .readdirSync(path.dirname(out))
-      .filter(name => name.endsWith(".mp4"))
-      .map(name => path.join(path.dirname(out), name))
-      .sort((a, b) => fs.statSync(b).mtimeMs - fs.statSync(a).mtimeMs);
+    // 每次换壳成功后按缓存文件修改时间清旧件并扫掉陈旧 .part；删不掉或已被并发删去的跳过
+    const dir = path.dirname(out),
+      now = Date.now(),
+      kept = [];
+    for (const name of fs.readdirSync(dir)) {
+      const full = path.join(dir, name);
+      let mtimeMs = 0;
+      try {
+        mtimeMs = fs.statSync(full).mtimeMs;
+      } catch {
+        continue;
+      }
+      if (name.endsWith(".mp4")) kept.push({ full, mtimeMs });
+      else if (name.endsWith(".mp4.part") && now - mtimeMs > STALE_PART_MS && !running.has(full.slice(0, -5)))
+        try {
+          fs.rmSync(full, { force: true });
+        } catch {}
+    }
+    kept.sort((a, b) => b.mtimeMs - a.mtimeMs);
     for (const stale of kept.slice(KEEP))
       try {
-        fs.rmSync(stale, { force: true });
+        fs.rmSync(stale.full, { force: true });
       } catch {}
   }
   /** 调用方只把非下载请求交来。GET 且显示名为 .mp4、.m4v 或 .mov 时才检查是否需要换壳。
@@ -69,9 +125,11 @@ module.exports = function createVideo({ cacheHome, ffmpeg }) {
           .slice(0, 20),
         out = path.join(cacheHome(), `${key}.mp4`);
       if (fs.existsSync(out)) {
-        const now = new Date();
-        fs.utimesSync(out, now, now);
-        return out;
+        try {
+          const now = new Date();
+          fs.utimesSync(out, now, now);
+          return out;
+        } catch {}
       }
       if (!running.has(out)) {
         fs.mkdirSync(path.dirname(out), { recursive: true });

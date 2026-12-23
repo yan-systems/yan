@@ -129,7 +129,7 @@ function setupMarkdown() {
       node.removeAttribute("srcset");
       if (raw === null) return;
       const value = String(raw).trim();
-      if (/^data:/i.test(value)) {
+      if (/^data:image\//i.test(value)) {
         node.setAttribute("src", value);
         return;
       }
@@ -415,7 +415,9 @@ async function fetchRemoteShot(url) {
   remoteShotTrouble.set(url, "");
   refreshRemoteShots(url);
   try {
-    remoteShots.set(url, await bridge("/api/remote-image", { url }));
+    const shot = await bridge("/api/remote-image", { url });
+    remoteShots.set(url, shot);
+    while (remoteShots.size > 32) remoteShots.delete(remoteShots.keys().next().value);
     remoteShotTrouble.delete(url);
   } catch (error) {
     remoteShotTrouble.set(url, tr(String(/** @type {any} */ (error).message || error).slice(0, 28)) || t("未知缘由"));

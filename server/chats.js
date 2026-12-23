@@ -270,7 +270,7 @@ module.exports = function createChats({ chatsHome, route = jsonRoute, onDelete =
         name = fileNameFor(id, conversation.title);
       // 页面带着它上次与目录对齐时的时间戳（base）来写：目录里那份比它新，说明别处写过、这边手上的是旧的，
       // 整份写下去就把别处写的盖掉了。不写，把那份交回去，由页面并起来再写。不带 base 的（导入、测试）照写
-      if (body.base !== undefined && savedAtOf(home, id) > (Number(body.base) || 0)) {
+      if (body.base !== undefined && savedAtOf(home, id, Number(body.base) || 0) > (Number(body.base) || 0)) {
         const current = filesFor(home, id)
           .map(name => {
             try {
@@ -313,7 +313,7 @@ module.exports = function createChats({ chatsHome, route = jsonRoute, onDelete =
       // 补删按原删除时刻（at）裁定：磁盘版本若更晚就原样保留，不动文件、行迹、墓碑，也不触发检查点清理。
       // 与 handleSave 一样，只把晚于删除的保存认作新版本。
       const at = Math.min(Number(body.at) || Date.now(), Date.now());
-      if (savedAtOf(home, id) > at) return { removed: 0, kept: true };
+      if (savedAtOf(home, id, at) > at) return { removed: 0, kept: true };
       // 先提交删除记录，才破坏正文与行迹。记录写失败时原件必须原样留着。
       const tombstones = readTombstones(home);
       writeTombstones(home, { ...tombstones, [id]: Math.max(at, Number(tombstones[id]) || 0) });

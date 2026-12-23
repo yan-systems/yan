@@ -1,4 +1,4 @@
-import { connect, check, sleep, PAGE, DEBUG, WORK } from "./lib.mjs";
+import { connect, check, sleep, PAGE, DEBUG, WORK, closePage } from "./lib.mjs";
 const a = await connect();
 let b;
 let target;
@@ -43,6 +43,6 @@ try {
   check("follower resumes ordinary composer controls after owner release", true);
 } finally {
   if (b) await b.close();
-  if (target) await fetch(DEBUG + "/json/close/" + target.id).catch(() => {});
+  if (target) await closePage(target.id);
   await a.close();
 }

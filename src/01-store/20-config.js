@@ -21,6 +21,7 @@ let configBase = "",
   configSaving = false,
   configSaveTask = Promise.resolve(),
   configSaveAgain = false,
+  configSaveForce = false,
   configSaveFailures = 0;
 // 发出去的几份（按 savedAt 记，连同那时这边花了多少墨）：写进了磁盘却没听到回音——超时、页面关了——下回读到的「别处的新版」
 // 其实是自己这份，认出来先作基准再比，不然三方合并把自己的改动当成对方的再算一遍
@@ -42,7 +43,7 @@ function resetConfigSync() {
   configBaseHash = "";
   configCacheMismatch = false;
   configSyncedAt = 0;
-  configSaving = configSaveAgain = false;
+  configSaving = configSaveAgain = configSaveForce = false;
   configSaveTask = Promise.resolve();
   configSaveFailures = 0;
   sentConfigs.clear();
@@ -132,6 +133,7 @@ function saveConfigNow({ force = false } = {}) {
   // 上一次还在路上：等它回来再写这一次，免得两次互相比时间戳
   if (configSaving && !unloading) {
     configSaveAgain = true;
+    configSaveForce = configSaveForce || force;
     return configSaveTask;
   }
   const scope = bootstrap.store,
@@ -179,8 +181,9 @@ function saveConfigNow({ force = false } = {}) {
       if (bootstrap.store !== scope) return;
       configSaving = false;
       if (configSaveAgain) {
-        configSaveAgain = false;
-        return saveConfigNow();
+        const nextForce = configSaveForce;
+        configSaveAgain = configSaveForce = false;
+        return saveConfigNow({ force: nextForce });
       }
     });
   return configSaveTask;
@@ -219,31 +222,34 @@ function reconcileConfig(config, savedAt) {
   // 正文不是对着眼前这份基准写的（见 restoreConfigBase）。本页开页之后自己改过的，拿开页那份正文
   // 作基准做三方合并——它就是这份正文的出发点，两边的改动都保得住；没动过的，磁盘是正本，直接换进来。
   // 正在写的另有回执要认，交给下面的常规路径。
-  if (configCacheMismatch) {
+  if (configCacheMismatch && !configSaving) {
     configCacheMismatch = false;
-    if (!configSaving) {
-      const mineNow = JSON.stringify(metaOf());
-      if (metaBootText && mineNow !== metaBootText) {
-        const theirs3 = metaOf(normalizeStoreData({ ...config, conversations: [] })),
-          editing = editingMemoryCategory();
-        adoptConfig(
-          mergeConfig3(JSON.parse(metaBootText), JSON.parse(mineNow), theirs3, unsettledSpend, editing ? new Set([editing]) : null),
-          savedAt,
-          JSON.stringify(theirs3)
-        );
-        saveConfigNow();
-        return;
-      }
-      return adoptConfig(config, savedAt);
+    const mineNow = JSON.stringify(metaOf());
+    if (metaBootText && mineNow !== metaBootText) {
+      const theirs3 = metaOf(normalizeStoreData({ ...config, conversations: [] })),
+        editing = editingMemoryCategory();
+      adoptConfig(
+        mergeConfig3(JSON.parse(metaBootText), JSON.parse(mineNow), theirs3, unsettledSpend, editing ? new Set([editing]) : null),
+        savedAt,
+        JSON.stringify(theirs3)
+      );
+      saveConfigNow();
+      return;
     }
+    configSaveFailures = 0;
+    return adoptConfig(config, savedAt);
   }
   const mine = JSON.stringify(metaOf()),
     changed = mine !== configBase;
   if (savedAt <= configSyncedAt) {
     if (changed) saveConfigNow();
+    else configSaveFailures = 0;
     return;
   }
-  if (!changed) return adoptConfig(config, savedAt);
+  if (!changed) {
+    configSaveFailures = 0;
+    return adoptConfig(config, savedAt);
+  }
   const theirs = metaOf(normalizeStoreData({ ...config, conversations: [] }));
   // 设置页里正编着哪一类记忆，那一类就留本页的（别处也改过时也不拿磁盘那份冲掉正在打的字）
   const editing = editingMemoryCategory();

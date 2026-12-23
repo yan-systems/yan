@@ -165,7 +165,9 @@ module.exports = function createWorkPreview({ resolveWorkdir, storeRoot, bridgeP
         return res.end("预览只提供读取");
       }
       const target = urlParts(new URL(req.url, "http://127.0.0.1").pathname);
-      const draftAt = parts => typeof session.draft === "string" && parts.join("/") === session.entry;
+      const draftAt = parts =>
+        typeof session.draft === "string" &&
+        (process.platform === "win32" ? parts.join("/").toLowerCase() === session.entry.toLowerCase() : parts.join("/") === session.entry);
       let parts = target.parts;
       if (target.dir) {
         // 目录按站点的习惯取 index；取不到就是 404，不列目录

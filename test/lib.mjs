@@ -101,11 +101,36 @@ export async function connect(targetId) {
     }
   }
   const targets = await (await fetch(DEBUG + "/json")).json();
-  const page =
-    targets.find(t => t.type === "page" && (!targetId || t.id === targetId)) ||
-    (await (await fetch(DEBUG + "/json/new?about:blank", { method: "PUT" })).json());
-  ws = new WebSocket(page.webSocketDebuggerUrl);
-  await new Promise(r => (ws.onopen = r));
+  // 刚关掉的页可能还留在清单里：连它的调试口当场报错（onerror / onclose，onopen 永不触发），
+  // 只认 onopen 的话整个运行就挂死在这一句上。连得上才算数；不指定页面时连不上就换下一个候选
+  const opened = async candidate => {
+    ws = new WebSocket(candidate.webSocketDebuggerUrl);
+    const ok = await new Promise(resolve => {
+      ws.onopen = () => resolve(true);
+      ws.onerror = () => resolve(false);
+      ws.onclose = () => resolve(false);
+    });
+    if (!ok) {
+      try {
+        ws.close();
+      } catch {}
+      ws = undefined;
+    }
+    return ok;
+  };
+  const candidates = targets.filter(t => t.type === "page" && (!targetId || t.id === targetId));
+  let page = null;
+  for (const candidate of candidates) {
+    if (await opened(candidate)) {
+      page = candidate;
+      break;
+    }
+  }
+  // 清单里没有能连上的页（指定的那页没了或正关着，也算）：新开一张空白页顶上
+  if (!page) {
+    page = await (await fetch(DEBUG + "/json/new?about:blank", { method: "PUT" })).json();
+    if (!(await opened(page))) throw Error("浏览器调试口连不上：" + page.id);
+  }
   ws.onmessage = e => {
     const m = JSON.parse(e.data);
     if (m.id && pending.has(m.id)) {
@@ -135,4 +160,16 @@ export async function connect(targetId) {
   await send("Emulation.setFocusEmulationEnabled", { enabled: true });
   await send("Emulation.setDeviceMetricsOverride", { width: 1380, height: 900, deviceScaleFactor: 1, mobile: false });
   return { send, evalJs, waitFor, shot, close: () => ws.close() };
+}
+
+// 关掉另开的页，并等它从 /json 的清单里消失：只发一次 /json/close 不够——它可能没关掉，或下一刻还留在清单里，
+// 后面的用例 connect() 就会接到这一页上（它还占着同源的存储连接与总线事件流）。返回关没关掉。
+export async function closePage(id) {
+  for (let i = 0; i < 30; i++) {
+    await fetch(`${DEBUG}/json/close/${id}`).catch(() => {});
+    const targets = await (await fetch(DEBUG + "/json")).json().catch(() => []);
+    if (!targets.some(t => t.id === id)) return true;
+    await sleep(100);
+  }
+  return false;
 }

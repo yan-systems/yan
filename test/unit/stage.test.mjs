@@ -161,9 +161,9 @@ test("游目自己的浏览器：几项选择拼成整条，家当都在存储�
     "--user-data-dir",
     path.join(home, "浏览器"),
     "--output-dir",
-    path.join(home, "下载"),
-    "--allow-unrestricted-file-access"
+    path.join(home, "下载")
   ]);
+  assert.ok(!edge.args.includes("--allow-unrestricted-file-access"));
   // 工作目录另开一层：模型给了名字的截图不与依赖、浏览器配置混着
   assert.equal(edge.cwd, path.join(home, "工作"));
   // 自带内核：指到「内核」目录

@@ -162,7 +162,11 @@ module.exports = function createBus({ dispatch, onPages = () => {} }) {
     const { page, id, path, body } = await readJson(req, LARGE_REQUEST_LIMIT),
       entry = pages.get(page);
     if (!entry) return sendJson(res, 409, { error: "总线未接通" });
-    if (typeof id !== "string" || !id || typeof path !== "string" || !path.startsWith("/api/") || path.startsWith("/api/bus"))
+    let normalized = "";
+    try {
+      normalized = decodeURIComponent(new URL(String(path || ""), "http://127.0.0.1").pathname).toLowerCase();
+    } catch {}
+    if (typeof id !== "string" || !id || typeof path !== "string" || !normalized.startsWith("/api/") || normalized.startsWith("/api/bus"))
       return sendJson(res, 400, { error: "请求无效" });
     if (entry.jobs.has(id)) return sendJson(res, 409, { error: "请求标识已在使用" });
     if (entry.cancelled.delete(id)) return sendJson(res, 410, { error: "已停止" });

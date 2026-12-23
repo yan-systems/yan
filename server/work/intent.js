@@ -35,12 +35,12 @@ module.exports = function createIntent(work) {
       legacy = await targetOf(workdir, { ...body, path: INTENT_LEGACY_PATH }, { write });
     if (!write) {
       const current = await readIntent(file);
-      return current.data === null ? readIntent(legacy, INTENT_LEGACY_PATH) : current;
+      return !current.version ? readIntent(legacy, INTENT_LEGACY_PATH) : current;
     }
     const release = await lockFile(file, signal);
     try {
       const current = await readIntent(file),
-        from = current.data === null ? { ...(await readIntent(legacy, INTENT_LEGACY_PATH)), legacy: true } : current;
+        from = !current.version ? { ...(await readIntent(legacy, INTENT_LEGACY_PATH)), legacy: true } : current;
       if (from.version !== String(body.base || "")) return { conflict: true, data: from.data, version: from.version };
       const text = `${JSON.stringify(body.data, null, 2)}\n`;
       await fs.promises.mkdir(path.dirname(file), { recursive: true });

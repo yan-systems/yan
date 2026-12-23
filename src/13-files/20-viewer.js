@@ -1258,8 +1258,9 @@ function bindViewerEvents() {
     "error",
     e => {
       if (!e.target.matches?.("audio, video")) return;
-      e.target.closest(".file-viewer-media").outerHTML =
-        `<div class="file-viewer-empty">${t(`此视频浏览器放不了，可交本机程序打开`)}<br>${VIEWER_OPEN_BUTTON}<button type="button" class="outline-btn" data-viewer-download>${t(`下载`)}</button></div>`;
+      const media = e.target.closest(".file-viewer-media");
+      if (!media) return;
+      media.outerHTML = `<div class="file-viewer-empty">${t(`此视频浏览器放不了，可交本机程序打开`)}<br>${VIEWER_OPEN_BUTTON}<button type="button" class="outline-btn" data-viewer-download>${t(`下载`)}</button></div>`;
     },
     true
   );

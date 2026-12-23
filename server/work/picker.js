@@ -86,7 +86,8 @@ public static class YanPicker {
 }`;
 /** @param {{ title: string, ok: string, current: string, files: boolean, multiple: boolean }} o */
 function pickerScript({ title, ok, current, files, multiple }) {
-  const quote = (/** @type {string} */ text) => `'${text.replace(/'/g, "''")}'`;
+  // PowerShell 词法器把弯单引号（‘ ’ ‚ ‛）也当作单引号字符串分隔符，与 ASCII ' 一并双写转义
+  const quote = (/** @type {string} */ text) => `'${text.replace(/['\u2018\u2019\u201a\u201b]/g, "$&$&")}'`;
   return `[Console]::OutputEncoding=[Text.Encoding]::UTF8
 $initial = ${quote(current)}
 $files = $${files}
@@ -186,4 +187,4 @@ function pick({ files = false, multiple = false, current = "" } = {}) {
   });
 }
 
-module.exports = { pick };
+module.exports = { pick, pickerScript };

@@ -103,12 +103,18 @@ module.exports = [
     async fetch({ home, mirror, download, unpack, say }) {
       let file, sha256;
       if (mirror.go) {
-        const list = await (await fetch(mirror.go, { signal: AbortSignal.timeout(60000) })).text();
-        file = newest([...list.matchAll(/go(\d+)\.(\d+)(?:\.(\d+))?\.windows-amd64\.zip/g)]);
+        const listRes = await fetch(mirror.go, { signal: AbortSignal.timeout(60000) });
+        if (!listRes.ok) throw Error(`取 Go 镜像清单失败（HTTP ${listRes.status}）`);
+        file = newest([...(await listRes.text()).matchAll(/go(\d+)\.(\d+)(?:\.(\d+))?\.windows-amd64\.zip/g)]);
+        if (file) {
+          const sumRes = await fetch(`${mirror.go}${file}.sha256`, { signal: AbortSignal.timeout(60000) });
+          if (sumRes.ok) sha256 = (await sumRes.text()).trim().split(/\s+/)[0];
+          if (!/^[a-f0-9]{64}$/i.test(sha256 || "")) throw Error("Go 镜像未提供有效 SHA-256");
+        }
       } else {
-        const releases = /** @type {any} */ (
-          await (await fetch("https://go.dev/dl/?mode=json", { signal: AbortSignal.timeout(60000) })).json()
-        );
+        const relRes = await fetch("https://go.dev/dl/?mode=json", { signal: AbortSignal.timeout(60000) });
+        if (!relRes.ok) throw Error(`取 Go 官方清单失败（HTTP ${relRes.status}）`);
+        const releases = /** @type {any} */ (await relRes.json());
         const archive = releases
           .find(release => release.stable)
           ?.files.find(f => f.os === "windows" && f.arch === "amd64" && f.kind === "archive");
@@ -135,7 +141,12 @@ module.exports = [
     hint: "rustc、cargo",
     async fetch({ home, mirror, download, run, say }) {
       const root = mirror.rustup || "https://static.rust-lang.org",
-        init = await download(`${root}/rustup/dist/x86_64-pc-windows-gnu/rustup-init.exe`, "rustup-init.exe"),
+        base = `${root}/rustup/dist/x86_64-pc-windows-gnu/rustup-init.exe`,
+        sumRes = await fetch(`${base}.sha256`, { signal: AbortSignal.timeout(60000) });
+      if (!sumRes.ok) throw Error(`取 rustup-init 校验值失败（HTTP ${sumRes.status}）`);
+      const sha256 = (await sumRes.text()).trim().split(/\s+/)[0];
+      if (!/^[a-f0-9]{64}$/i.test(sha256 || "")) throw Error("rustup-init 未提供有效 SHA-256");
+      const init = await download(base, "rustup-init.exe", sha256),
         cargo = path.join(home, "rust", "cargo");
       await run(
         init,
@@ -163,20 +174,35 @@ module.exports = [
     vars: home => ({ JAVA_HOME: path.join(home, "java") }),
     hint: "javac、java（JDK 21）",
     async fetch({ home, mirror, download, unpack, say }) {
-      let url;
+      let url, sha256;
       if (mirror.jdk) {
-        const list = await (await fetch(mirror.jdk, { signal: AbortSignal.timeout(60000) })).text();
+        const listRes = await fetch(mirror.jdk, { signal: AbortSignal.timeout(60000) });
+        if (!listRes.ok) throw Error(`取 JDK 镜像清单失败（HTTP ${listRes.status}）`);
+        const list = await listRes.text();
         const files = [...new Set(list.match(/OpenJDK21U-jdk_x64_windows_hotspot_[\w.+-]+?\.zip/g) || [])].sort((a, b) =>
           versionOf(a).reduce((order, n, i) => order || n - (versionOf(b)[i] || 0), 0)
         );
         if (!files.length) throw Error("下载源里没找到 JDK 21");
         url = mirror.jdk + files.at(-1);
-      } else url = "https://api.adoptium.net/v3/binary/latest/21/ga/windows/x64/jdk/hotspot/normal/eclipse";
+        const sumRes = await fetch(`${url}.sha256.txt`, { signal: AbortSignal.timeout(60000) });
+        if (sumRes.ok) sha256 = (await sumRes.text()).trim().split(/\s+/)[0];
+        if (!/^[a-f0-9]{64}$/i.test(sha256 || "")) throw Error("JDK 镜像未提供有效 SHA-256");
+      } else {
+        const apiRes = await fetch(
+          "https://api.adoptium.net/v3/assets/latest/21/hotspot?os=windows&architecture=x64&image_type=jdk&jvm_impl=hotspot&vendor=eclipse",
+          { signal: AbortSignal.timeout(60000) }
+        );
+        if (!apiRes.ok) throw Error(`取 JDK 官方清单失败（HTTP ${apiRes.status}）`);
+        const pkg = /** @type {any} */ (await apiRes.json())?.[0]?.binary?.package;
+        url = pkg?.link;
+        sha256 = pkg?.checksum;
+        if (!url || !/^[a-f0-9]{64}$/i.test(sha256 || "")) throw Error("JDK 官方清单未提供链接或 SHA-256");
+      }
       say(path.basename(url));
       // 压缩包里是一层 jdk-21.x.y+z/：解到临时处再挪成 环境/java
       const temp = path.join(home, "cache", "jdk");
       fs.rmSync(temp, { recursive: true, force: true });
-      await unpack(await download(url, "jdk.zip"), temp);
+      await unpack(await download(url, "jdk.zip", sha256), temp);
       const inner = fs.readdirSync(temp).find(name => /^jdk/i.test(name));
       if (!inner) throw Error("JDK 压缩包里没有 jdk 目录");
       fs.renameSync(path.join(temp, inner), path.join(home, "java"));

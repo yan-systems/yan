@@ -175,7 +175,7 @@ function normalizeArguments(spec, raw, external = false) {
       args[key] = [one];
     }
   }
-  for (const [key, rule] of Object.entries(spec.properties)) args[key] = coerceToolValue(args[key], rule);
+  for (const [key, rule] of Object.entries(spec.properties)) if (args[key] !== undefined) args[key] = coerceToolValue(args[key], rule);
   const problems = [];
   for (const key of spec.required || []) {
     if (args[key] !== undefined && args[key] !== null) continue;

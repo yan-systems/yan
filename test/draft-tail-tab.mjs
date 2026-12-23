@@ -1,7 +1,7 @@
 // 续稿只认写下它的那个页签（#628）：复制标签页把 sessionStorage 连同身份一并带过来时要换号，两页同号会互相盖掉续稿；
 // 同一标签页刷新仍沿用原来的号，自己的续稿还在眼前；#626 留下的无页签旧续稿不自动填框，按需「取回旧续稿」搬成本页续稿.
 // 号靠一把随页面结束自动放开的 Web Lock 占住：崩溃（没有 pagehide）后重开仍沿用原号；本页已有自己的续稿时旧续稿不再露头、取不回
-import { connect, check, sleep, PAGE, DEBUG, WORK } from "./lib.mjs";
+import { connect, check, sleep, PAGE, DEBUG, WORK, closePage } from "./lib.mjs";
 const BASE = PAGE.replace(/\/$/, "");
 const post = (path, body) =>
   fetch(BASE + path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }).then(r => r.json());
@@ -211,13 +211,8 @@ check(
 // 另开的几页用完就关：/json 里新建的 page 排在最前，connect() 取的是第一个 page——不关的话后面的用例会接到这一页上，
 // 它还占着这个来源的浏览器存储（IndexedDB 连接开着，用例之间的 Storage.clearDataForOrigin 清不干净）
 for (const target of [b, c, d]) {
-  await fetch(`${DEBUG}/json/close/${target.id}`).catch(() => {});
   target.close();
-}
-for (let i = 0; i < 30; i++) {
-  const targets = await (await fetch(DEBUG + "/json")).json().catch(() => []);
-  if (!targets.some(t => [b.id, c.id, d.id].includes(t.id))) break;
-  await sleep(100);
+  await closePage(target.id);
 }
 // 备寄期间不许取回旧续稿：点发送后、桥接还在准备时若点了它，寄出会按点发送那一刻的稿相减，
 // 以刚发出文字开头的旧稿会被剪掉那段开头，磁盘和刷新后都只剩后半截
@@ -482,11 +477,11 @@ try {
     );
   } finally {
     fresh.close();
-    await fetch(DEBUG + "/json/close/" + fresh.id).catch(() => {});
+    await closePage(fresh.id);
   }
 } finally {
   copyPage?.close();
-  if (copyPage) await fetch(DEBUG + "/json/close/" + copyPage.id).catch(() => {});
+  if (copyPage) await closePage(copyPage.id);
   foreign?.close();
   await browserSend("Target.disposeBrowserContext", { browserContextId }).catch(() => {});
   browserSocket.close();

@@ -553,6 +553,34 @@ test("存储根在目录里头时不记它；目录不在、id 不对的报错",
   }
 });
 
+// macOS 的临时目录经 /var → /private/var 的链接进来，走的起点与存储根的字面路径常对不上；
+// 跳过比对要认真实路径，不然存储根会被照进快照
+test("走的起点经目录联接进来，跳过的存储根仍按真实路径认得出", async t => {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), "yan-point-alias-")),
+    real = path.join(base, "真处"),
+    alias = path.join(base, "别名");
+  fs.mkdirSync(path.join(real, ".yan", "对话"), { recursive: true });
+  try {
+    fs.symlinkSync(real, alias, process.platform === "win32" ? "junction" : "dir");
+  } catch (error) {
+    fs.rmSync(base, { recursive: true, force: true });
+    return t.skip(`本机建不了目录联接：${error.code}`);
+  }
+  const home = path.join(base, "检查点"),
+    served = await serve(home, { skip: () => [path.join(real, ".yan")] });
+  try {
+    write(alias, "a.txt", "一");
+    write(alias, ".yan/对话/x.json", "{}");
+    const took = await served.post("/api/checkpoint/take", { root: alias, conversation: "c1", answer: "m1" });
+    assert.equal(took.status, 200);
+    assert.equal(took.files, 1, "存储根底下的 .yan 不该进快照");
+  } finally {
+    await served.close();
+    fs.unlinkSync(alias);
+    fs.rmSync(base, { recursive: true, force: true });
+  }
+});
+
 test("工作目录就是存储根时：整棵都不记，不把检查点自己照进快照", async () => {
   const base = fs.mkdtempSync(path.join(os.tmpdir(), "yan-point-self-")),
     root = path.join(base, "root"),
