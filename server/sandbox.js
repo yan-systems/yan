@@ -4441,44 +4441,61 @@ function screenCommand(command, workdir, { platform = process.platform } = {}) {
   // 落到外面时只放行查看类子命令（git -C .. log 仍放行），目录内的 -C sub 照旧
   const gitWhy = gitEscapeWhy(text, workdir, win);
   if (gitWhy) return gitWhy;
-  if (
-    commandInvocations(scanned, { parseXargs: true }).some(call => {
-      const scan = call.scan ?? scanned;
-      const name = call.name.toLowerCase(),
-        body = scan.text.slice(call.nameStart, call.argEnd ?? scan.text.length);
-      if (NET_TOOLS.has(name)) return true;
-      const launched =
-        name === "start-process" || name === "saps" || (name === "start" && call.shell === "powershell")
-          ? startProcessTarget(call)
-          : undefined;
-      // 普通调用：只有套壳与 xargs 才粗扫那一段（与改前一致，嵌套 shell 由 commandInvocations 自己展开）
-      if (launched === undefined) return NET_WRAPPERS.has(name) && NET_TOOL_WORD.test(body);
-      // 启动器：认得出被启动的程序就只看它；认不出来时静态看不准，按原先的粗扫兜住
-      const target =
-        launched === null
-          ? null
-          : launched
-              .split(/[\\/]/)
-              .pop()
-              .replace(/\.exe$/i, "")
-              .toLowerCase();
-      if (target === null) return NET_TOOL_WORD.test(body);
-      if (NET_TOOLS.has(target)) return true;
-      // 启动的是壳或套壳时，真正执行的程序还在它自己的参数里
-      return (NET_WRAPPERS.has(target) || SHELL_LAUNCH.has(target)) && NET_TOOL_WORD.test(body);
-    })
-  ) {
-    const hosts = Array.from(text.matchAll(/https?:\/\/([^\s/"'`?#]+)/gi), m => {
+  const netCalls = commandInvocations(scanned, { parseXargs: true }).filter(call => {
+    const scan = call.scan ?? scanned;
+    const name = call.name.toLowerCase(),
+      body = scan.text.slice(call.nameStart, call.argEnd ?? scan.text.length);
+    if (NET_TOOLS.has(name)) return true;
+    const launched =
+      name === "start-process" || name === "saps" || (name === "start" && call.shell === "powershell")
+        ? startProcessTarget(call)
+        : undefined;
+    // 普通调用：只有套壳与 xargs 才粗扫那一段（与改前一致，嵌套 shell 由 commandInvocations 自己展开）
+    if (launched === undefined) return NET_WRAPPERS.has(name) && NET_TOOL_WORD.test(body);
+    // 启动器：认得出被启动的程序就只看它；认不出来时静态看不准，按原先的粗扫兜住
+    const target =
+      launched === null
+        ? null
+        : launched
+            .split(/[\\/]/)
+            .pop()
+            .replace(/\.exe$/i, "")
+            .toLowerCase();
+    if (target === null) return NET_TOOL_WORD.test(body);
+    if (NET_TOOLS.has(target)) return true;
+    // 启动的是壳或套壳时，真正执行的程序还在它自己的参数里
+    return (NET_WRAPPERS.has(target) || SHELL_LAUNCH.has(target)) && NET_TOOL_WORD.test(body);
+  });
+  const urlHostsIn = (slice, scan, offset) =>
+    Array.from(slice.matchAll(/https?:\/\/([^\s/"'`?#]+)/gi), m => {
       // 仅在当前方言实际断词、且符号没进引号或被转义时截断。PowerShell 的重定向不能紧贴参数。
-      const start = m.index + m[0].length - m[1].length,
+      const start = offset + m.index + m[0].length - m[1].length,
         separators = win ? ";|" : ";|&<>()";
       for (let i = 0; i < m[1].length; i++) {
         const ch = m[1][i];
-        if (separators.includes(ch) && scanned.syntax[start + i] === ch && scanned.unquoted[start + i] === ch)
+        if (separators.includes(ch) && scan.syntax[start + i] === ch && scan.unquoted[start + i] === ch)
           return hostOfAuthority(m[1].slice(0, i));
       }
       return hostOfAuthority(m[1]);
     });
+  for (const call of netCalls) {
+    const scan = call.scan ?? scanned,
+      end = call.argEnd ?? scan.text.length,
+      body = scan.text.slice(call.nameStart, end),
+      bodyHosts = urlHostsIn(body, scan, call.nameStart),
+      name = call.name.toLowerCase();
+    // 逐调用判定，防止别处的 `http://127.0.0.1` 或参数里的回环网址给另一条外联命令开脱；
+    // HTTP 工具再经 httpHosts 查裸主机名（如 `curl evil.com`）。
+    const hosts = HTTP_SEND_TOOLS.test(name)
+      ? [
+          ...bodyHosts,
+          ...httpHosts(
+            argumentsAt(scan, call.nameStart, end, call.shell)
+              .slice(1)
+              .map(word => shellWord(scan, word.start, word.end))
+          )
+        ]
+      : bodyHosts;
     if (!hosts.length || hosts.some(host => !LOCAL_HOST.test(host)))
       return "沙箱拒绝：不直接外联（只放行指向本机 127.0.0.1 / localhost 的）；装依赖走 npm / pip 等包管理器，查资料用 search_web / fetch_page";
   }
@@ -4553,9 +4570,16 @@ const SECRET_FILE =
  * @param {{ write?: boolean }} [options]
  */
 function screenPath(rel, { write = false } = {}) {
-  const text = withoutDataStream(rel).split("\\").join("/");
+  // Windows NTFS 会忽视各段末尾的点与空格（如 `.env `、`secrets.json.` 仍指向原件），一并剥掉再比
+  const text = withoutDataStream(rel)
+    .split("\\")
+    .join("/")
+    .split("/")
+    .map(part => (process.platform === "win32" && part !== "." && part !== ".." ? part.replace(/[. ]+$/, "") : part))
+    .join("/");
   if (SECRET_FILE.test(text)) return `沙箱拒绝：不读写机密文件（${text}）`;
-  if (write && /(^|\/)\.git(\/|$)/.test(text)) return `沙箱拒绝：不改 .git 内部（${text}），用 git 指令`;
+  // macOS 默认 APFS 大小写不敏感，.GIT/config 与 .git/config 指向同一处
+  if (write && /(^|\/)\.git(\/|$)/i.test(text)) return `沙箱拒绝：不改 .git 内部（${text}），用 git 指令`;
   return null;
 }
 
