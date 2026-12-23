@@ -131,8 +131,8 @@ module.exports = function createShell({ toolEnv }) {
         // 窗口是隐藏的、没有输入：git 要在控制台问凭据、问主机指纹、开编辑器写提交说明，只会挂到超时。
         // 让它当场失败、把原因报出来（凭据管理器的登录窗不受影响）；用户自己设了的照旧
         GIT_TERMINAL_PROMPT: "0",
-        GIT_EDITOR: process.env.GIT_EDITOR || "true",
-        GIT_SSH_COMMAND: process.env.GIT_SSH_COMMAND || "ssh -o BatchMode=yes -o StrictHostKeyChecking=accept-new",
+        GIT_EDITOR: inheritedEnv.GIT_EDITOR || "true",
+        GIT_SSH_COMMAND: inheritedEnv.GIT_SSH_COMMAND || "ssh -o BatchMode=yes -o StrictHostKeyChecking=accept-new",
         ...env,
         ...(win ? { YAN_COMMAND: command } : {}),
         // 仓库级 core.fsmonitor 可是可执行命令；仅查 git status 也能执行恶意 hook。
@@ -288,7 +288,7 @@ module.exports = function createShell({ toolEnv }) {
       job.exitCode = -1;
     });
     child.on("close", code => {
-      job.exitCode = code ?? 1;
+      if (job.exitCode === null) job.exitCode = code ?? 1;
     });
     // 结束了（或压根没起来）：等着它的页面据此叫醒模型（见 watchBackground）
     job.ended = new Promise(resolve => {
@@ -476,11 +476,13 @@ module.exports = function createShell({ toolEnv }) {
       job.stopped = true;
       killTree(job.child);
       await new Promise(resolve => {
-        const timer = setTimeout(resolve, 3000);
-        job.child.once("close", () => {
+        const done = () => {
           clearTimeout(timer);
+          job.child.removeListener("close", done);
           resolve(null);
-        });
+        };
+        const timer = setTimeout(done, 3000);
+        job.child.once("close", done);
       });
     }
     return backgroundReport(job, waitMs, res);
@@ -490,6 +492,7 @@ module.exports = function createShell({ toolEnv }) {
   async function watchBackground(id, key, signal, res) {
     const job = backgroundJobs.get(String(id || ""));
     if (!job || (key && job.key !== key)) return { id, lost: true, ...(evictedJobs.has(String(id)) ? { evicted: true } : {}) };
+    if (terminalLeases.has(job) && key !== job.key) return { id, lost: true };
     const reported = () => ({ id, reported: true, exitCode: job.exitCode });
     if (job.reported) return reported();
     const watches = (job.watches ??= new Set()),

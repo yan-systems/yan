@@ -87,6 +87,28 @@ test("周期的排到下一回；取消了的不再叫；对话已删的连同�
   }
 });
 
+test("周期迟到后仍对齐原约定的时刻，而不是按实际投递时刻重新起算", async t => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "yan-timer-phase-"));
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  const due = Date.now() - 90000,
+    every = 60000,
+    next = due + 2 * every;
+  fs.writeFileSync(
+    path.join(home, "约.json"),
+    JSON.stringify({ seq: 1, timers: [{ id: "t1", to: "c1", note: "周期", due, every, created: 0 }] })
+  );
+  const { post, close } = await serve(home);
+  try {
+    const { fired } = await post("/api/timer/wait", {});
+    assert.equal(fired.length, 1);
+    assert.equal(fired[0].timer.next, next);
+    assert.equal((await post("/api/timer/list", {})).timers[0].due, next);
+  } finally {
+    await post("/api/timer/cancel", { id: "t1" });
+    await close();
+  }
+});
+
 test("桥接重启后读回，错过的当场补叫并记下迟了多久；编号接着往下数", async () => {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), "yan-timer-"));
   fs.writeFileSync(

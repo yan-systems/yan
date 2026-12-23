@@ -84,7 +84,7 @@ function load(t) {
         async fetchAllowedHostResponse(_url, _hosts, { signal }) {
           hooks.release();
           signal.throwIfAborted();
-          return { response: new Response(JSON.stringify({ assets: [asset] })) };
+          return { response: new Response(JSON.stringify({ draft: false, prerelease: false, assets: [asset] })) };
         }
       }
     ]

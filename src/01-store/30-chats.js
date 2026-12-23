@@ -145,9 +145,13 @@ function readChatDeleteMarkers(legacy) {
     }
   }
   try {
+    const keys = [];
     for (let i = 0; i < localStorage.length; i++) {
       const key = localStorage.key(i);
-      if (!key?.startsWith(CHAT_DELETE_KEY)) continue;
+      if (key?.startsWith(CHAT_DELETE_KEY)) keys.push(key);
+    }
+    const stale = [];
+    for (const key of keys) {
       const id = key.slice(CHAT_DELETE_KEY.length);
       try {
         const marker = JSON.parse(localStorage.getItem(key));
@@ -163,9 +167,10 @@ function readChatDeleteMarkers(legacy) {
           pendingChatDeletes.set(chatId, marker.at);
           pendingChatDeleteDirs.set(chatId, chatsDir());
         } else continue;
-        if (!scoped && saveChatDeleteMarker(chatId)) localStorage.removeItem(key), i--;
+        if (!scoped && saveChatDeleteMarker(chatId)) stale.push(key);
       } catch {}
     }
+    for (const key of stale) localStorage.removeItem(key);
   } catch {}
 }
 function setChatDeleteDir(id, dir) {

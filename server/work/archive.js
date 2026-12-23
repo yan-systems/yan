@@ -306,12 +306,14 @@ module.exports = function createArchive({
         // 点开头的（.gitignore、标题是「.NET 8」的导出）列卷宗时当隐藏项跳过，收进来就再也看不见、删不掉：去掉首尾的点与空格，与改名同一个规矩
         name = path.basename(String(head?.name || "").trim()).replace(/^[. ]+|[. ]+$/g, "") || "未命名文件";
         dir = await archiveDirOf(root, head?.dir);
+        await assertNotStorePath(dir);
         return path.join(dir, `.yan-upload-${uniqueStamp()}.tmp`);
       }).catch(error => {
         throw error.tooLarge ? Error(`单个文件不超过 ${ARCHIVE_FILE_LIMIT / 1048576} MB`) : error;
       });
       temp = received.file;
       const target = await placeFree(dir, name, async to => {
+        await assertNotStorePath(to);
         if (fs.existsSync(to)) throw Object.assign(Error("同名已在"), { code: "EEXIST" });
         await fs.promises.rename(temp, to);
       }).catch(error => {
@@ -326,12 +328,29 @@ module.exports = function createArchive({
   }
   // 取出：GET /api/archive/file?file=<绝对路径>，页面用它做缩略图、预览、置于案上与下载；?download=1 时让浏览器另存。
   // 一件文件只认一条绝对路：页面曾传根与根下的路两样，漏了根就悄悄到卷宗里找（见 src/13-files/15-refs.js）
+  async function assertNotStorePath(target, { rootToo = false } = {}) {
+    const storage = storeRoot ? storeRoot() : "";
+    if (!storage) return;
+    // 链接解出来的实际路径也可能是存储根（根本身就可能是链接），与 targetOf 一样两道都核
+    const real = await canonicalPath(target).catch(() => target),
+      realStorage = await canonicalPath(storage).catch(() => storage),
+      guarded =
+        sandbox.screenStorePath(target, storage) ||
+        sandbox.screenStorePath(real, storage) ||
+        sandbox.screenStorePath(real, realStorage) ||
+        (rootToo &&
+          (sandbox.screenStoreRoot(target, storage) ||
+            sandbox.screenStoreRoot(real, storage) ||
+            sandbox.screenStoreRoot(real, realStorage)));
+    if (guarded) throw Error(guarded);
+  }
   async function handleArchiveFile(req, res) {
     try {
       const query = new URL(req.url, "http://127.0.0.1").searchParams;
       const file = resolveFile(query.get("file")),
         name = path.basename(file),
         download = !!query.get("download");
+      await assertNotStorePath(file);
       await sendFile(req, res, download ? file : await playable(req, file, name), { name, download });
     } catch (error) {
       sendJson(res, 404, { error: failed(error) });
@@ -343,20 +362,7 @@ module.exports = function createArchive({
     const target = archivePath(root, raw);
     if (target === root) throw Error("不能动卷宗根本身");
     await assertNoEscapingLink(root, target);
-    const storage = storeRoot ? storeRoot() : "";
-    if (storage) {
-      // 链接解出来的实际路径也可能是存储根（根本身就可能是链接），与 targetOf 一样两道都核
-      const real = await canonicalPath(target).catch(() => target),
-        realStorage = await canonicalPath(storage).catch(() => storage),
-        guarded =
-          sandbox.screenStorePath(target, storage) ||
-          sandbox.screenStoreRoot(target, storage) ||
-          sandbox.screenStorePath(real, storage) ||
-          sandbox.screenStoreRoot(real, storage) ||
-          sandbox.screenStorePath(real, realStorage) ||
-          sandbox.screenStoreRoot(real, realStorage);
-      if (guarded) throw Error(guarded);
-    }
+    await assertNotStorePath(target, { rootToo: true });
     const stat = await fs.promises.stat(target).catch(() => null);
     if (!stat) throw Error(`卷宗里没有这一项：${raw}`);
     // 确认框按当时看到的那一件提问；此刻它换成了别的类型就不动——按裁剪或错认的类型删，会落到另一件上
@@ -390,6 +396,7 @@ module.exports = function createArchive({
       dir,
       name,
       async to => {
+        await assertNotStorePath(to);
         if (!sameFile && fs.existsSync(to)) throw Object.assign(Error(), { code: "EEXIST" });
         await fs.promises.rename(from, to);
       },
@@ -415,7 +422,15 @@ module.exports = function createArchive({
     const root = await archiveRoot(body.root, { create: true }),
       name = cleanName(body.name || "新建夹", body.workspace === true),
       exact = body.exact === true,
-      target = await placeFree(await archiveDirOf(root, body.dir), name, to => fs.promises.mkdir(to), exact).catch(error => {
+      target = await placeFree(
+        await archiveDirOf(root, body.dir),
+        name,
+        async to => {
+          await assertNotStorePath(to);
+          await fs.promises.mkdir(to);
+        },
+        exact
+      ).catch(error => {
         if (exact && error.code === "EEXIST") throw Error(`这一层已有「${name}」`);
         throw Error(describeFsError(error, String(body.name || "")));
       });

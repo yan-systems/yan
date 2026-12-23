@@ -19,7 +19,11 @@ module.exports = async function writeTextAtomic(file, content, signal, verify) {
   });
   // 临时名照抄基名会在 Windows 上出事：a.txt:ads 的冒号把临时件变成 .a.txt 的一条数据流，
   // 换名失败后 0 字节的 .a.txt 会留下来。临时件只用合法字符，正式落点仍按原名交给调用方判。
-  const base = path.basename(target).replace(/[<>:"/\\|?*\u0000-\u001f]/g, "_"),
+  // 截断临时文件基名（UUID + 扩展名占 42 字符），避免合法的 214–255 字符文件名触发 ENAMETOOLONG
+  const base = path
+      .basename(target)
+      .replace(/[<>:"/\\|?*\u0000-\u001f]/g, "_")
+      .slice(0, 100),
     temporary = path.join(path.dirname(target), `.${base}.${randomUUID()}.tmp`);
   try {
     signal?.throwIfAborted();

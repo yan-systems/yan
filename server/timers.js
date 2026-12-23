@@ -89,8 +89,10 @@ module.exports = function createTimers({ home, known, route = jsonRoute, start =
       posted = receipt(file);
     // 周期的下一回沿用已发出的时刻，不能在补写约簿时悄悄改掉页面收到的 next。
     if (posted) return posted.next;
-    const { due, every, step, note, created } = timer,
-      next = every ? due + every * (1 + Math.floor((now - due) / every)) : undefined;
+    const { due, every, step, note, created } = timer;
+    // 正常迟到仍沿用原约定的周期相位；只在极端浮点计算未能排到未来时兜底，避免 0ms 死循环。
+    let next = every ? due + every * (1 + Math.floor((now - due) / every)) : undefined;
+    if (every && (!Number.isFinite(next) || next <= now)) next = now + every;
     fs.mkdirSync(firedDir(), { recursive: true });
     writeAtomic(
       file,
@@ -351,11 +353,12 @@ module.exports = function createTimers({ home, known, route = jsonRoute, start =
   const handleSet = route((body, req, res) => {
     requireBook();
     const to = String(body.to || ""),
-      due = Number(body.due),
+      rawDue = body.due,
+      due = typeof rawDue === "number" ? rawDue : typeof rawDue === "string" && rawDue.trim() !== "" ? Number(rawDue) : NaN,
       every = Number(body.every) || 0;
     if (!to) throw Error("缺少对话");
-    if (!Number.isFinite(due)) throw Error("时刻无效");
-    if (!Number.isFinite(every) || (every && every < 1000)) throw Error("every 至少 1 秒且须为有限数值");
+    if (!Number.isFinite(due) || Math.abs(due) > 8.64e15) throw Error("时刻无效");
+    if (!Number.isFinite(every) || (every && (every < 1000 || every > 8.64e15))) throw Error("every 至少 1 秒且须为有限数值");
     const seq = book.seq + 1,
       timer = {
         id: `t${seq}`,

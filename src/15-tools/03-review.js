@@ -121,10 +121,17 @@ function maskedEgressArgs(args, tool = "") {
   if (args.url) {
     try {
       const url = new URL(String(args.url));
-      if (url.password || [...url.searchParams.keys()].some(sensitiveEgressKey)) {
+      const hashBody = url.hash ? url.hash.slice(1) : "",
+        hashParams = hashBody.includes("=") ? new URLSearchParams(hashBody) : null,
+        hashSensitive = hashParams ? [...hashParams.keys()].some(sensitiveEgressKey) : false;
+      if (url.password || [...url.searchParams.keys()].some(sensitiveEgressKey) || hashSensitive) {
         if (url.password) url.password = SECRET_MASK;
         const params = [...url.searchParams].map(([key, value]) => [key, sensitiveEgressKey(key) ? SECRET_MASK : value]);
         url.search = new URLSearchParams(params).toString();
+        if (hashSensitive && hashParams) {
+          const maskedHash = [...hashParams].map(([key, value]) => [key, sensitiveEgressKey(key) ? SECRET_MASK : value]);
+          url.hash = new URLSearchParams(maskedHash).toString();
+        }
         masked.url = url.href;
       }
     } catch {}

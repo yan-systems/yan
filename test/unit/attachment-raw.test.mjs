@@ -6,6 +6,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import http from "node:http";
+import { EventEmitter } from "node:events";
 import childProcess from "node:child_process";
 import { createRequire } from "node:module";
 import { resolveObjectURL } from "node:buffer";
@@ -60,9 +61,11 @@ test("attachmentBody 取原件：视频有预览缓存时，交给卷宗的仍�
   disk.file("video.mp4", original);
   disk.file("video.json", JSON.stringify({ id: "video", kind: "file", name: "recording.mp4", file: "video.mp4", mime: "video/mp4" }));
   // 让真实预览流程先填一次缓存，不在测试里另写一份缓存键算法。
-  const convert = t.mock.method(childProcess, "execFile", (_exe, args, _options, done) => {
+  const convert = t.mock.method(childProcess, "spawn", (_exe, args) => {
+    const child = new EventEmitter();
     fs.writeFileSync(args.at(-1), preview);
-    queueMicrotask(() => done(null));
+    queueMicrotask(() => child.emit("close", 0));
+    return child;
   });
   const video = require("../../server/video.js")({ cacheHome: () => cacheHome, ffmpeg: () => "ffmpeg" });
   assert.notEqual(await video.playable({ method: "GET" }, file, "recording.mp4"), file);

@@ -594,10 +594,12 @@ function settleSupplements(conversation, assistant, job, profile) {
       attachments: users.flatMap(u => u.attachments || []),
       ...(quote ? { quote } : {})
     };
+    const scope = bootstrap.store;
     setTimeout(async () => {
       const live = () => store.conversations.find(item => item.id === conversation.id);
-      // 认领前后都核对路径：删除不复活，换版、同步换对象或另一答开工也不能再往旧路径写。
+      // 认领前后都核对路径与存储根：删除不复活，换根/换版/同步换对象或另一答开工也不能再往旧路径写。
       const ready = () =>
+        bootstrap.store === scope &&
         live() === conversation &&
         conversation.messages.at(-1) === assistant &&
         !requestJob(conversation.id) &&
@@ -608,12 +610,13 @@ function settleSupplements(conversation, assistant, job, profile) {
         void startTurn(conversation, user, profile, { follow: false });
         return true;
       });
-      if (!started && live()) {
+      if (!started && bootstrap.store === scope && live() === conversation) {
         putBack();
         saveStore();
       }
+      // 补言先尝试认领并起轮，再寄回报，避免回报抢先占住回合把补言顶回草稿
+      if (bootstrap.store === scope) mail();
     }, 0);
-    mail();
     return true;
   }
   putBack();

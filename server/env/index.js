@@ -281,9 +281,12 @@ module.exports = function createEnv({ envHome, route = jsonRoute, inUse = () => 
       } catch {}
     }
     const index = `${mirror.pypi}/uv/`;
-    const list = /** @type {any} */ (
-      await (await fetch(index, { headers: { Accept: "application/vnd.pypi.simple.v1+json" }, signal: AbortSignal.timeout(60000) })).json()
-    );
+    const response = await fetch(index, {
+      headers: { Accept: "application/vnd.pypi.simple.v1+json" },
+      signal: AbortSignal.timeout(60000)
+    });
+    if (!response.ok) throw Error(`取 uv 清单失败（HTTP ${response.status}）`);
+    const list = /** @type {any} */ (await response.json());
     const wheel = list.files
       .filter(file => /^uv-[\d.]+-py3-none-win_amd64\.whl$/.test(file.filename) && !file.yanked)
       .map(file => ({ ...file, version: file.filename.split("-")[1].split(".").map(Number) }))
