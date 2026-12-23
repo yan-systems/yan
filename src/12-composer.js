@@ -14,6 +14,8 @@ function sealGlyph(button, running) {
 // 作答途中：案上空着，印是「止」；写了话，印又成「寄」——寄出去的是补言，递给正在作答的模型，它读了就改道
 // 这一答写完了、帮手还在后台做（crew）：案上空着印也是「止」，停的是帮手；写了话照常是新的一问
 function renderSendButtons() {
+  // 翻页、换版本、别页认领都在这里刷新可寄状态。同步撤销，不能等到下一次正文采样。
+  remoteShare?.check();
   const elsewhere = runningElsewhere(),
     running = conversationRunning() || elsewhere,
     crew = !running && crewRunning(),

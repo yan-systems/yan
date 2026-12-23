@@ -86,7 +86,7 @@ function allowance(total, limit, step) {
   return limit - (Math.ceil(extra / step) * step - extra);
 }
 
-function project(view, tail = false) {
+function project(view, tail = false, sourceCut = undefined) {
   function invalid() {
     throw Error("正文结构无效");
   }
@@ -108,9 +108,13 @@ function project(view, tail = false) {
   visit(view.tree, null, 0);
   // 完整输入先验后裁。只重组白名单字段，绝不透传页签、路径或对话号。
   const { width, theme, tree } = view;
-  const text = JSON.stringify({ width, theme, tree });
+  // 原页在进入总线前也可能已经缩过窗。标记只能收紧范围，不能跳过结构校验或放开收信。
+  if (sourceCut !== undefined) {
+    if (tail !== true || !["head", "block"].includes(sourceCut) || (sourceCut === "block") !== (tree.length === 1)) invalid();
+  }
+  const text = JSON.stringify({ width, theme, tree, cut: sourceCut });
   const bytes = encoded(text);
-  if (bytes <= MAX_BYTES && count <= MAX_NODES) return { text };
+  if (bytes <= MAX_BYTES && count <= MAX_NODES) return { text, cut: sourceCut };
   if (tail !== true) throw Error("请缩小分享的正文范围");
   const shell = encoded(JSON.stringify({ width, theme, tree: null, cut: "head" })) - 4; // 不计 null
   const kept =

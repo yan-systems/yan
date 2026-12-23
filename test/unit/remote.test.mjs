@@ -2,7 +2,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import path from "node:path";
-import { snapshot, patch } from "../../server/remote/view.js";
+import { snapshot, patch, project } from "../../server/remote/view.js";
 import { bridge } from "./remote-bridge.mjs";
 
 function page(...nodes) {
@@ -46,6 +46,21 @@ test("正文结构：字没变也须传排版；不接收任意标签、属性�
   ])
     assert.throws(() => snapshot(page(node)));
   assert.throws(() => snapshot({ ...page(), tree: ["messages", ["markdown", "旁注"]] }));
+});
+
+test("原页预裁：只许给完整末段报 head，末块装不下只许交空树，桥接可再缩窗", () => {
+  const short = page(["p", "暮色"]),
+    blank = { ...short, tree: ["messages"] };
+  assert.deepEqual(JSON.parse(project(short, true, "head").text), { ...short, cut: "head" });
+  assert.equal(project(page(["p", "新".repeat(100000)]), true, "head").cut, "block");
+  assert.equal(project(blank, true, "block").cut, "block");
+  for (const args of [
+    [short, false, "head"],
+    [short, true, "block"],
+    [blank, true, "head"],
+    [short, true, "other"]
+  ])
+    assert.throws(() => project(...args));
 });
 
 test("原页总线：默认不开站，页面不能自选站址", async t => {
