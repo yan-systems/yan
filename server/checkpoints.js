@@ -532,6 +532,17 @@ module.exports = function createCheckpoints({ home, skip = () => [], deleted = (
       .digest("hex");
     return { changes, dirs: then.dirs, version };
   }
+  // 删除新增项前确认每一层父目录都是真目录而非软链：避免确认与退回之间被换成链接后越界删除
+  function assertRealParents(root, rel) {
+    let dir = root;
+    for (const name of rel.split("/").slice(0, -1)) {
+      dir = path.join(dir, name);
+      const stat = fs.lstatSync(dir, { throwIfNoEntry: false });
+      if (!stat) return false;
+      if (stat.isSymbolicLink() || !stat.isDirectory()) throw Error("路径经过链接或非目录，未删");
+    }
+    return true;
+  }
   // 补回、改回之前，从根往下逐层看那条路：那一刻的夹此刻成了链接（目录联接、符号链接）的拆掉链接、建回真夹——
   // 不然 mkdir 与写入会顺着链接落到目录之外；成了文件的、或别的说不清的，宁可这一件不动
   function realParent(root, rel) {
@@ -611,8 +622,15 @@ module.exports = function createCheckpoints({ home, skip = () => [], deleted = (
         let temp = "";
         try {
           if (change.kind === "added") {
-            if (change.path.endsWith("/")) fs.rmdirSync(target);
-            else {
+            if (!assertRealParents(store.full, rel)) {
+              removed += 1;
+              continue;
+            }
+            if (change.path.endsWith("/")) {
+              const dirStat = fs.lstatSync(target, { throwIfNoEntry: false });
+              if (dirStat?.isSymbolicLink()) throw Error("路径经过链接，未删");
+              if (dirStat) fs.rmdirSync(target);
+            } else {
               // 待删的新增件在确认之后又被写过：那是新内容，不再按「那一刻没有」删掉
               if (!(await unchangedSince(target, change.was))) throw Error("确认之后这一件又改过，未删");
               fs.rmSync(target, { force: true });
@@ -620,8 +638,10 @@ module.exports = function createCheckpoints({ home, skip = () => [], deleted = (
             removed += 1;
             // 删空了的夹，那一刻没有的一并删去（一层层往上，到根为止）
             for (let up = path.posix.dirname(rel); up !== "." && !dirs.has(up); up = path.posix.dirname(up)) {
+              if (!assertRealParents(store.full, `${up}/.`)) break;
               const dir = path.join(store.full, ...up.split("/"));
-              if (fs.readdirSync(dir).length) break;
+              const dirStat = fs.lstatSync(dir, { throwIfNoEntry: false });
+              if (!dirStat || dirStat.isSymbolicLink() || !dirStat.isDirectory() || fs.readdirSync(dir).length) break;
               fs.rmdirSync(dir);
             }
           } else if (change.path.endsWith("/")) {
