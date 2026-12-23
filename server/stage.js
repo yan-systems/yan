@@ -533,7 +533,7 @@ module.exports = function createStage({ root = () => "" } = {}) {
   // 设置 → 游目：家当在哪、依赖装没装、本机有哪几个浏览器
   async function home(req, res) {
     await readJson(req);
-    const going = Object.keys(installing)[0] || "";
+    const going = installing ? installingWhat : "";
     sendJson(res, 200, { ...stageState(root()), installing: going, progress: progress[going] ?? null });
   }
   /** 正在装的：deps 与 chromium 共用同一目录，串行互斥，避免两趟同时写坏 node_modules 或卡住目录锁 @type {Promise<unknown> | null} */
