@@ -7,7 +7,8 @@ import { mkdtempSync } from "node:fs";
 import { connect, check, TMP } from "./lib.mjs";
 import { station } from "./unit/remote-peer.mjs";
 
-const site = await station();
+import { testAssets, checkReader } from "./helpers/reader.mjs";
+const site = await station(testAssets());
 const server = fork(new URL("./helpers/remote-page.cjs", import.meta.url), [], {
   env: {
     ...process.env,
@@ -175,6 +176,7 @@ try {
   await waitFor(`document.querySelector('#chatSend').getAttribute('aria-busy')==='false'`);
   assert.equal(await js(`__yanState().conversations.find(c=>c.id==='river').messages.length`), 4);
   check("认领中翻页即撤销，迟到的认领不落信，欢迎页不能开窗", true);
+  await checkReader(site, browser, open);
 } finally {
   if (browser) {
     await browser.send("Page.navigate", { url: "about:blank" }).catch(() => {});
