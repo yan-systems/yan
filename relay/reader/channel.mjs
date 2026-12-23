@@ -65,6 +65,7 @@ export function connectReader(invite, { onOpen, onMessage, onOffline, onEnd, ses
     current = undefined;
     if (!c) return;
     c.keys = undefined;
+    clearTimeout(c.closing);
     clearTimeout(c.alarm);
     try {
       c.ws.close(4000);
@@ -84,8 +85,13 @@ export function connectReader(invite, { onOpen, onMessage, onOffline, onEnd, ses
     return !ended;
   }
   const active = c => c === current && live();
-  function retry(c) {
+  function retry(c, closed = false) {
     if (!active(c)) return;
+    // 唤醒或写失败可能撞上关闭握手。先让 close 交出终止码；重复唤醒不延长等待。
+    if (!closed && c.ws.readyState === 2) {
+      c.closing ??= setTimeout(() => retry(c, true), 5000);
+      return;
+    }
     hangup();
     if (attempts >= 40) return finish("retries");
     redial = setTimeout(dial, Math.min(30000, 350 * 2 ** failures++));
@@ -227,7 +233,7 @@ export function connectReader(invite, { onOpen, onMessage, onOffline, onEnd, ses
       if (code === 4001) return finish("replaced");
       if (code === 4002) return finish("protocol");
       if (code === 4003) return finish("ended");
-      retry(c);
+      retry(c, true);
     };
   }
 

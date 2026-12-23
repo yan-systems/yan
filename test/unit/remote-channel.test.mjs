@@ -453,6 +453,37 @@ test("看台：错源、非回环明文、坏邀请和到期均不拨号；本�
   assert.deepEqual(seen, ["expired"]);
 });
 
+test("看台：关闭握手中唤醒不抢先换线，收到终止码不再重拨", async t => {
+  const { sockets, reader, online, seen } = await setup(t);
+  const v = await online();
+  v.readyState = 2;
+  reader.wake();
+  reader.wake();
+  assert.deepEqual(seen, []);
+  v.readyState = 3;
+  v.onclose({ code: 4003 });
+  reader.wake();
+  t.mock.timers.tick(10000);
+  assert.deepEqual(seen, ["ended"]);
+  assert.equal(sockets.length, 2);
+});
+
+test("看台：关闭事件迟迟未到，重复唤醒不延长换线时限", async t => {
+  const { sockets, callbacks, seen } = browser(t);
+  const reader = connectReader(invite(), callbacks);
+  t.after(reader.close);
+  await tick();
+  sockets[0].readyState = 2;
+  reader.wake();
+  t.mock.timers.tick(4900);
+  reader.wake();
+  assert.deepEqual(seen, []);
+  t.mock.timers.tick(100);
+  assert.deepEqual(seen, ["offline"]);
+  t.mock.timers.tick(350);
+  assert.equal(sockets.length, 2);
+});
+
 test("看台：站端终止码、错误子协议、明文或过大包均终止，不重拨", async t => {
   const { sockets, callbacks, seen } = browser(t);
   for (const [action, reason] of [
