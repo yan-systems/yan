@@ -286,7 +286,8 @@ module.exports = function createSkills({ skillsHome, bundled = "", route = jsonR
         )
       );
     } catch (error) {
-      if (!from) await fs.promises.rm(dir, { recursive: true, force: true }).catch(() => {});
+      // 只撤掉自己留下的空目录；若别处在保存途中写进文件，原子保存已拒绝覆盖，不能反手把新文件递归删掉。
+      if (!from) await fs.promises.rmdir(dir).catch(() => {});
       throw error;
     }
     return { dir };

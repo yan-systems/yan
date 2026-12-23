@@ -35,6 +35,41 @@ test("同名技能并发新建只有一份成功", async t => {
   assert.match(fs.readFileSync(path.join(home, "demo", "SKILL.md"), "utf8"), /one|two/);
 });
 
+test("新建保存途中出现外部技能文件，拒绝覆盖且保留外部文件", async t => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "yan-skill-create-race-")),
+    dir = path.join(home, "demo"),
+    main = path.join(dir, "SKILL.md"),
+    extra = path.join(dir, "notes.txt");
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  const mkdir = fs.promises.mkdir;
+  t.mock.method(fs.promises, "mkdir", async (target, options) => {
+    const result = await mkdir(target, options);
+    if (target === dir) {
+      fs.writeFileSync(main, "external skill");
+      fs.writeFileSync(extra, "external notes");
+    }
+    return result;
+  });
+  const save = createSkills({ skillsHome: () => home }).routes["POST /api/skills/save"];
+  assert.equal((await call(save, { name: "demo", body: "my skill" })).status, 400);
+  assert.equal(fs.readFileSync(main, "utf8"), "external skill");
+  assert.equal(fs.readFileSync(extra, "utf8"), "external notes");
+});
+
+test("新建保存失败后仍清理自己留下的空目录", async t => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "yan-skill-create-fail-")),
+    dir = path.join(home, "demo");
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  const open = fs.promises.open;
+  t.mock.method(fs.promises, "open", async (target, ...args) => {
+    if (typeof target === "string" && path.dirname(target) === dir) throw Object.assign(Error("write failed"), { code: "EACCES" });
+    return open(target, ...args);
+  });
+  const save = createSkills({ skillsHome: () => home }).routes["POST /api/skills/save"];
+  assert.equal((await call(save, { name: "demo", body: "my skill" })).status, 400);
+  assert.equal(fs.existsSync(dir), false);
+});
+
 test("自带技能复制失败不隐藏已有技能，下次重试", async t => {
   const base = fs.mkdtempSync(path.join(os.tmpdir(), "yan-skill-seed-")),
     home = path.join(base, "home"),
