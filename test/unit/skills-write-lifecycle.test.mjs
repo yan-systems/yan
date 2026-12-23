@@ -36,11 +36,12 @@ test("同名技能并发新建只有一份成功", async t => {
 });
 
 test("新建保存途中出现外部技能文件，拒绝覆盖且保留外部文件", async t => {
-  const home = fs.mkdtempSync(path.join(os.tmpdir(), "yan-skill-create-race-")),
+  const home = await fs.promises.realpath(fs.mkdtempSync(path.join(os.tmpdir(), "yan-skill-create-race-"))),
     dir = path.join(home, "demo"),
     main = path.join(dir, "SKILL.md"),
     extra = path.join(dir, "notes.txt");
   t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  // 保存入口会先解析技能根的真实路径；替身用同一口径（Windows 大小写及 macOS 临时路径链接）。
   const mkdir = fs.promises.mkdir;
   t.mock.method(fs.promises, "mkdir", async (target, options) => {
     const result = await mkdir(target, options);
@@ -57,7 +58,7 @@ test("新建保存途中出现外部技能文件，拒绝覆盖且保留外部�
 });
 
 test("新建保存失败后仍清理自己留下的空目录", async t => {
-  const home = fs.mkdtempSync(path.join(os.tmpdir(), "yan-skill-create-fail-")),
+  const home = await fs.promises.realpath(fs.mkdtempSync(path.join(os.tmpdir(), "yan-skill-create-fail-"))),
     dir = path.join(home, "demo");
   t.after(() => fs.rmSync(home, { recursive: true, force: true }));
   const open = fs.promises.open;
