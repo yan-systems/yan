@@ -54,7 +54,7 @@ function remoteChild(parent, el) {
       return;
   }
   // 旁注的锚包着原字，紧跟的 sup.note-ref 才是注号。问句本来只有纯文本。
-  if (tag === "mark" && cls === "note-anchor") return "";
+  if (tag === "mark" && has("note-anchor")) return "";
   if (parent === "ub-text") return;
   if (tag === "span" && cls === "ink-fresh") return "";
   if (parent === "code-lang") return;

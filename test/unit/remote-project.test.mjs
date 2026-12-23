@@ -51,6 +51,12 @@ function read(root) {
   return result;
 }
 
+test("打开旁注不吞问答中的原字，也不投影注号", () => {
+  const marked = [el("mark.note-anchor.active", "不"), el("sup.note-ref.active", "1")];
+  assert.deepEqual(read(messages(user("请", ...marked, "要执行"))), read(messages(user("请不要执行"))));
+  assert.deepEqual(read(body(el("p", "请", ...marked, "要执行"))), read(body(el("p", "请不要执行"))));
+});
+
 test("只从原页直属问答取正文，旁注只留被标的原字；印章虽不读屏仍可见", () => {
   const secret = () => md(el("p", "另处文字"));
   const meta = el(
