@@ -526,10 +526,11 @@ async function runDelegate(step, args, ctx, profile, past, progress, resume = fa
   // 帮手的话是逐字流进来的，卡片每隔一小会儿刷一次，不必每个字都重画
   let painted = "";
   const paint = () => {
+    if (document.hidden || currentId !== conversation.id || view !== "chat") return;
     const sig = `${sub.content.length}|${sub.reasoning.length}|${sub.status}|${sub.steps.map(s => s.status).join("")}|${Math.floor((Date.now() - sub.startedAt) / 1000)}`;
     if (sig === painted) return;
     painted = sig;
-    refreshSteps(assistant);
+    refreshSteps(assistant, { notes: false });
   };
   const ticker = setInterval(paint, 350);
   let failure = "",

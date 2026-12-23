@@ -10,7 +10,8 @@ function bindScrollEvents() {
   // 分两处看：内容高度变了的（重排、落定），人没动手就不算离开；高度没变的上移（点书眉、程序滚到顶、翻页键）照旧算离开
   let lastScrollTop = 0,
     lastScrollHeight = 0,
-    lastUserScrollAt = Number.NEGATIVE_INFINITY;
+    lastUserScrollAt = Number.NEGATIVE_INFINITY,
+    runningHeadRaf = 0;
   const markUserScroll = () => (lastUserScrollAt = performance.now());
   document.addEventListener("keydown", event => {
     if (!["PageUp", "PageDown", "ArrowUp", "ArrowDown", "Home", "End"].includes(event.key)) return;
@@ -38,7 +39,11 @@ function bindScrollEvents() {
     } else if (up && !autoScrolling && gap > FOLLOW_THRESHOLD && !relayout) followBottom = false;
     syncJumpBottom(gap);
     syncOutline();
-    syncRunningHead();
+    cancelAnimationFrame(runningHeadRaf);
+    runningHeadRaf = requestAnimationFrame(() => {
+      runningHeadRaf = 0;
+      syncRunningHead();
+    });
   });
   // 书眉里那一枚图另有去处（点开卡片，见 19-intent/40-card.js）
   $("#runningHead").addEventListener("click", event => {
