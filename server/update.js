@@ -153,14 +153,16 @@ async function releaseDigest(version, name, url, signal) {
   });
   if (!response.ok) {
     await response.body?.cancel().catch(() => {});
-    throw Error(`取更新包的校验值失败（${response.status}）`);
+    const definitive = response.status === 404 || response.status === 410;
+    throw Object.assign(Error(`取更新包的校验值失败（${response.status}）`), { definitive });
   }
   const release = await readReleaseJson(response);
-  if (release?.draft !== false || release?.prerelease !== false) throw Error("此版本不是正式发布，拒绝自动安装");
+  if (release?.draft !== false || release?.prerelease !== false)
+    throw Object.assign(Error("此版本不是正式发布，拒绝自动安装"), { definitive: true });
   const assets = Array.isArray(release?.assets) ? release.assets : [],
     asset = assets.find(item => item?.name === name && item.state === "uploaded" && item.browser_download_url === url),
     digest = typeof asset?.digest === "string" ? /^sha256:([0-9a-f]{64})$/.exec(asset.digest) : null;
-  if (!digest) throw Error("发布信息里没有这个更新包的校验值，请手动下载");
+  if (!digest) throw Object.assign(Error("发布信息里没有这个更新包的校验值，请手动下载"), { definitive: true });
   return digest[1];
 }
 async function sha256Of(file) {
@@ -221,6 +223,8 @@ async function verifyInstalledPackage(file, { refetch } = {}) {
     try {
       digest = String((await refetch()) || "");
     } catch (error) {
+      // GitHub 明确返回 404/410、预发布/草稿或缺摘要时不再退回信任同目录 .sha256，只对离线/限流/5xx 回退
+      if (/** @type {any} */ (error)?.definitive) throw error;
       refused = error; // 取不到发布信息（离线、限流）：下面退回下载时的记录
     }
   }
