@@ -359,26 +359,25 @@ function runInstall(file, args, env, cwd, { stall = 0, grows = "", onProgress = 
         ...platform.OWN_GROUP
       });
     let tail = "",
-      /** @type {NodeJS.Timeout | undefined} */ timer;
+      stalled = false,
+      settled = false,
+      /** @type {NodeJS.Timeout | undefined} */ timer,
+      /** @type {NodeJS.Timeout | undefined} */ wait;
+    const stallError = () => Object.assign(Error("下载卡住了"), { stalled: true });
     const watch = () => {
-      if (!stall) return;
+      if (!stall || stalled || settled) return;
       clearTimeout(timer);
       timer = setTimeout(() => {
+        stalled = true;
         clearInterval(meter);
-        // 下载在它另起的子进程里，连根结束；先等子进程 close（兜底 2s）再抛出，避免立刻删 __dirlock 时旧进程还在写同一目录
-        let settled = false;
-        const fail = () => {
-          if (settled) return;
-          settled = true;
-          clearTimeout(wait);
-          reject(Object.assign(Error("下载卡住了"), { stalled: true }));
-        };
-        const wait = setTimeout(fail, 2000);
-        child.once("close", fail);
+        // 先标记停滞，再结束整个子进程树。等 close（兜底 2s）才结算，
+        // 普通退出监听也必须认这个标记，才能保留换源重试所需的 stalled。
+        wait = setTimeout(() => finish(stallError()), 2000);
         platform.killTree(child);
       }, stall);
     };
     const keep = (/** @type {Buffer} */ chunk) => {
+      if (stalled || settled) return;
       tail = (tail + chunk.toString()).slice(-1200);
       const percent = [...chunk.toString().matchAll(/(\d+)% of/g)].at(-1)?.[1];
       if (percent) onProgress(Number(percent));
@@ -394,19 +393,23 @@ function runInstall(file, args, env, cwd, { stall = 0, grows = "", onProgress = 
             size = now;
           }, 3000)
         : undefined;
-    const done = () => {
+    const finish = (/** @type {Error | null} */ error) => {
+      if (settled) return;
+      settled = true;
       clearTimeout(timer);
+      clearTimeout(wait);
       clearInterval(meter);
+      if (error) reject(error);
+      else resolve(tail);
     };
     child.stdout.on("data", keep);
     child.stderr.on("data", keep);
     child.on("error", error => {
-      done();
-      reject(error);
+      // 杀进程引发的 error 不代表子进程已结束，仍等待 close 或兜底。
+      if (!stalled) finish(error);
     });
     child.on("close", code => {
-      done();
-      code === 0 ? resolve(tail) : reject(Error(tail.trim().split("\n").slice(-3).join(" ") || `退出码 ${code}`));
+      finish(stalled ? stallError() : code === 0 ? null : Error(tail.trim().split("\n").slice(-3).join(" ") || `退出码 ${code}`));
     });
   });
 }
@@ -679,6 +682,7 @@ module.exports.prepareBrowser = prepareBrowser;
 module.exports.prepareMcp = prepareMcp;
 module.exports.builtinConfig = builtinConfig;
 module.exports.installStage = installStage;
+module.exports.runInstall = runInstall;
 module.exports.stageState = stageState;
 module.exports.isPlaywright = isPlaywright;
 module.exports.sweepOutputs = sweepOutputs;
