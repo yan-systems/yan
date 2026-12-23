@@ -32,13 +32,19 @@ function versionParts(value) {
 function targetFor(platform, arch) {
   return platform === "win32" && arch === "x64" ? "win-x64" : platform === "darwin" && arch === "arm64" ? "mac-arm64" : "";
 }
+function isNewerVersion(current, candidate) {
+  const installed = versionParts(current),
+    next = versionParts(candidate);
+  if (!installed || !next) return false;
+  const difference = next.findIndex((part, i) => part !== installed[i]);
+  return difference >= 0 && next[difference] > installed[difference];
+}
 function selectRelease(current, release, platform, arch) {
   const installed = versionParts(current),
     latest = versionParts(release?.tag_name);
   if (!installed || !latest || release.draft !== false || release.prerelease !== false) throw Error("无法识别正式发布版本");
   const version = latest.join(".");
-  const difference = latest.findIndex((part, i) => part !== installed[i]);
-  if (difference < 0 || latest[difference] < installed[difference]) return { status: "current", version };
+  if (!isNewerVersion(current, version)) return { status: "current", version };
   const target = targetFor(platform, arch);
   if (!target) return { status: "unavailable", version };
   const name = `yan-${version}-${target}.zip`,
@@ -149,8 +155,9 @@ async function releaseDigest(version, name, url, signal) {
     await response.body?.cancel().catch(() => {});
     throw Error(`取更新包的校验值失败（${response.status}）`);
   }
-  const release = await readReleaseJson(response),
-    assets = Array.isArray(release?.assets) ? release.assets : [],
+  const release = await readReleaseJson(response);
+  if (release?.draft !== false || release?.prerelease !== false) throw Error("此版本不是正式发布，拒绝自动安装");
+  const assets = Array.isArray(release?.assets) ? release.assets : [],
     asset = assets.find(item => item?.name === name && item.state === "uploaded" && item.browser_download_url === url),
     digest = typeof asset?.digest === "string" ? /^sha256:([0-9a-f]{64})$/.exec(asset.digest) : null;
   if (!digest) throw Error("发布信息里没有这个更新包的校验值，请手动下载");
@@ -498,6 +505,7 @@ function routes({ version, port, storeRoot, busy, findProgramDir = programDirOf 
   sweepOldPackages(updateDir(), version);
   const plan = (body, root = storeRoot()) => {
     const wanted = releaseName(String(body?.version || "").trim());
+    if (!isNewerVersion(version, wanted.version)) throw Error("只能下载或安装高于当前版本的正式发布");
     const dir = updateDir(root),
       file = path.join(dir, wanted.name);
     if (!inside(file, dir)) throw Error("更新包的落点不对");

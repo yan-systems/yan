@@ -95,6 +95,8 @@ function extractZip(zipFile, target, limit = MAX_EXTRACTED) {
     const to = path.resolve(root, name);
     if (to !== root && !to.startsWith(root + path.sep)) throw Error("ZIP 里有一条指向目录外的路径");
     if (name.endsWith("/")) {
+      fs.mkdirSync(path.dirname(to), { recursive: true });
+      if (!insideReal(path.dirname(to), realRoot)) throw Error("ZIP 里有一条会写到目录外的路径");
       fs.mkdirSync(to, { recursive: true });
       continue;
     }
@@ -111,10 +113,13 @@ function extractZip(zipFile, target, limit = MAX_EXTRACTED) {
       throw error;
     }
     if ((entry.mode & 0xf000) === 0xa000) {
-      const link = path.resolve(path.dirname(to), data.toString("utf8"));
-      if (link !== root && !link.startsWith(root + path.sep)) throw Error("ZIP 里有一条指到目录外的链接");
-      if (isWindows) fs.writeFileSync(to, data);
-      else {
+      // 按父目录的真实路径解析软链目标，防止先建内指软链再借它建外指软链（两跳逃逸）
+      const link = path.resolve(fs.realpathSync(path.dirname(to)), data.toString("utf8"));
+      if (link !== realRoot && !link.startsWith(realRoot + path.sep)) throw Error("ZIP 里有一条指到目录外的链接");
+      if (isWindows) {
+        if (isLinked(to)) fs.rmSync(to, { force: true });
+        fs.writeFileSync(to, data);
+      } else {
         fs.rmSync(to, { force: true });
         fs.symlinkSync(data.toString("utf8"), to);
       }
