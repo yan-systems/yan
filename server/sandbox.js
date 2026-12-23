@@ -4676,7 +4676,8 @@ function screenStoreCommand(command, root, workdir) {
       /(^|[\\/])\.yan(?:[\\/]|["'\s]|$)/.test(text) ||
       insideUnder(P, rootPath, normalizeLower(P.resolve(workdir || ""), P));
   if (named && near) return `拒绝：${STORE_WHY}`;
-  const tokens = raw.match(/[^\s"'`;|&<>()]+/g) || [];
+  // 额外抽出引号包裹的片段，兼容存储根路径自身带空格时的通配访问（如 "C:\Users\John Doe\.yan\*.json"）
+  const tokens = [...(raw.match(/"([^"]+)"|'([^']+)'|[^\s"'`;|&<>()]+/g) || [])].map(tok => tok.replace(/^["']|["']$/g, ""));
   if (tokens.some(token => storeSecretHit(token, rootPath, workdir))) return `拒绝：${STORE_WHY}`;
   // 删掉或搬走存储根本就不同了：`Remove-Item -Recurse ..`（在卷宗、工作里）、`ri -r .yan`（在上一层）、
   // `mv .. 别处`——都不写「配置」这类名字，上面两道一个也认不出。这一道不再看名字，只看删/搬的目标落在哪

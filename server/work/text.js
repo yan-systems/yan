@@ -94,8 +94,10 @@ function nearestPassage(source, oldText) {
     const text = line.trim();
     if (!text) return;
     const seen = at.get(text);
-    if (seen) seen.push(i);
-    else at.set(text, [i]);
+    // 超过 NEAR_REPEAT 的重复行投票时会跳过，没必要继续无上限积攒行号
+    if (seen) {
+      if (seen.length <= NEAR_REPEAT) seen.push(i);
+    } else at.set(text, [i]);
   });
   const votes = new Map();
   let spent = 0;

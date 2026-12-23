@@ -288,7 +288,7 @@ module.exports = function createShell({ toolEnv }) {
       job.exitCode = -1;
     });
     child.on("close", code => {
-      job.exitCode = code ?? 1;
+      if (job.exitCode === null) job.exitCode = code ?? 1;
     });
     // 结束了（或压根没起来）：等着它的页面据此叫醒模型（见 watchBackground）
     job.ended = new Promise(resolve => {
@@ -476,11 +476,13 @@ module.exports = function createShell({ toolEnv }) {
       job.stopped = true;
       killTree(job.child);
       await new Promise(resolve => {
-        const timer = setTimeout(resolve, 3000);
-        job.child.once("close", () => {
+        const done = () => {
           clearTimeout(timer);
+          job.child.removeListener("close", done);
           resolve(null);
-        });
+        };
+        const timer = setTimeout(done, 3000);
+        job.child.once("close", done);
       });
     }
     return backgroundReport(job, waitMs, res);
