@@ -95,8 +95,14 @@ function busReady() {
   // 头一回连给一点时间；连过而没连上的不再等，直接走 fetch
   if (busOpen || !busSource || busTried) return Promise.resolve(busOpen);
   return new Promise(resolve => {
-    busWaiters.push(resolve);
-    setTimeout(() => resolve(busOpen), 3000);
+    const finish = ok => {
+      clearTimeout(timer);
+      const at = busWaiters.indexOf(finish);
+      if (at >= 0) busWaiters.splice(at, 1);
+      resolve(ok);
+    };
+    const timer = setTimeout(() => finish(busOpen), 3000);
+    busWaiters.push(finish);
   });
 }
 // 读回存着的东西（整个对话目录、几答的行迹、附件原件）：一问即答、回话却可能几十 MB。走总线时回话被切成一段段再包一层 JSON 从事件流回来，

@@ -166,8 +166,9 @@ function sweepOutputs(dir, pattern = AUTO_OUTPUT) {
     for (const name of fs.readdirSync(dir))
       if (pattern.test(name))
         try {
-          const file = path.join(dir, name);
-          if (fs.statSync(file).mtimeMs < cutoff) fs.rmSync(file, { force: true });
+          const file = path.join(dir, name),
+            stat = fs.lstatSync(file);
+          if (stat.isFile() && stat.mtimeMs < cutoff) fs.rmSync(file, { force: true });
         } catch {}
   } catch {}
 }
@@ -245,7 +246,9 @@ function savedName(name) {
   return dot < 0 ? clean(name) : `${clean(name.slice(0, dot))}.${clean(name.slice(dot + 1))}`;
 }
 /**
- * 页面递来的是几项选择（{ browser }），这里拼成起服务的那一整条；家当一律落在「游目」目录，本机文件一律许开（执事做的网页要自己开来看）
+ * 页面递来的是几项选择（{ browser }），这里拼成起服务的那一整条；家当一律落在「游目」目录。
+ * 不传 --allow-unrestricted-file-access：否则执事可经 file:// 读取存储根下的配置、登录令牌等本机敏感文件，绕过存储根（screenStorePath）与沙箱限制；
+ * 人在游目地址栏或工作区开本机文件（含摊开的文档页）走 CDP 直连，不受影响，执事测自建页面照常起本机开发服务或用工作区预览。
  * @param {{ browser?: string }} stage
  * @param {string} root
  */
@@ -254,7 +257,7 @@ function builtinConfig(stage, root) {
     browser = BROWSERS.includes(String(stage?.browser)) ? String(stage.browser) : "msedge";
   return {
     command: process.execPath,
-    args: [at.cli, "--browser", browser, "--user-data-dir", at.profile, "--output-dir", at.output, "--allow-unrestricted-file-access"],
+    args: [at.cli, "--browser", browser, "--user-data-dir", at.profile, "--output-dir", at.output],
     cwd: at.work,
     env: browser === "chromium" ? { PLAYWRIGHT_BROWSERS_PATH: at.engine } : {}
   };
@@ -356,18 +359,25 @@ function runInstall(file, args, env, cwd, { stall = 0, grows = "", onProgress = 
         ...platform.OWN_GROUP
       });
     let tail = "",
-      /** @type {NodeJS.Timeout | undefined} */ timer;
+      stalled = false,
+      settled = false,
+      /** @type {NodeJS.Timeout | undefined} */ timer,
+      /** @type {NodeJS.Timeout | undefined} */ wait;
+    const stallError = () => Object.assign(Error("下载卡住了"), { stalled: true });
     const watch = () => {
-      if (!stall) return;
+      if (!stall || stalled || settled) return;
       clearTimeout(timer);
       timer = setTimeout(() => {
+        stalled = true;
         clearInterval(meter);
-        // 下载在它另起的子进程里，连根结束
+        // 先标记停滞，再结束整个子进程树。等 close（兜底 2s）才结算，
+        // 普通退出监听也必须认这个标记，才能保留换源重试所需的 stalled。
+        wait = setTimeout(() => finish(stallError()), 2000);
         platform.killTree(child);
-        reject(Object.assign(Error("下载卡住了"), { stalled: true }));
       }, stall);
     };
     const keep = (/** @type {Buffer} */ chunk) => {
+      if (stalled || settled) return;
       tail = (tail + chunk.toString()).slice(-1200);
       const percent = [...chunk.toString().matchAll(/(\d+)% of/g)].at(-1)?.[1];
       if (percent) onProgress(Number(percent));
@@ -383,19 +393,23 @@ function runInstall(file, args, env, cwd, { stall = 0, grows = "", onProgress = 
             size = now;
           }, 3000)
         : undefined;
-    const done = () => {
+    const finish = (/** @type {Error | null} */ error) => {
+      if (settled) return;
+      settled = true;
       clearTimeout(timer);
+      clearTimeout(wait);
       clearInterval(meter);
+      if (error) reject(error);
+      else resolve(tail);
     };
     child.stdout.on("data", keep);
     child.stderr.on("data", keep);
     child.on("error", error => {
-      done();
-      reject(error);
+      // 杀进程引发的 error 不代表子进程已结束，仍等待 close 或兜底。
+      if (!stalled) finish(error);
     });
     child.on("close", code => {
-      done();
-      code === 0 ? resolve(tail) : reject(Error(tail.trim().split("\n").slice(-3).join(" ") || `退出码 ${code}`));
+      finish(stalled ? stallError() : code === 0 ? null : Error(tail.trim().split("\n").slice(-3).join(" ") || `退出码 ${code}`));
     });
   });
 }
@@ -522,22 +536,30 @@ module.exports = function createStage({ root = () => "" } = {}) {
   // 设置 → 游目：家当在哪、依赖装没装、本机有哪几个浏览器
   async function home(req, res) {
     await readJson(req);
-    const going = Object.keys(installing)[0] || "";
+    const going = installing ? installingWhat : "";
     sendJson(res, 200, { ...stageState(root()), installing: going, progress: progress[going] ?? null });
   }
-  /** 正在装的：页面刷新后再点、或两处同点，跟着同一趟等，不另起一个（另起的会卡在 Playwright 的目录锁上干等） @type {Record<string, Promise<unknown>>} */
-  const installing = {};
+  /** 正在装的：deps 与 chromium 共用同一目录，串行互斥，避免两趟同时写坏 node_modules 或卡住目录锁 @type {Promise<unknown> | null} */
+  let installing = null;
+  /** 正在装的这一趟是什么（deps / chromium） */
+  let installingWhat = "";
   /** 内核下到几成（页面装着时隔一会儿问一次） @type {Record<string, number>} */
   const progress = {};
   // 装依赖（@playwright/mcp）或自带内核：等安装结束再回
   async function install(req, res) {
     const body = await readJson(req),
       what = body.what === "chromium" ? "chromium" : "deps";
+    if (installing && installingWhat !== what) return sendJson(res, 409, { error: "另一个游目安装任务正在进行，请稍候" });
     try {
-      await (installing[what] ||= installStage(what, root(), percent => (progress[what] = percent)).finally(() => {
-        delete installing[what];
-        delete progress[what];
-      }));
+      if (!installing) {
+        installingWhat = what;
+        installing = installStage(what, root(), percent => (progress[what] = percent)).finally(() => {
+          installing = null;
+          installingWhat = "";
+          delete progress[what];
+        });
+      }
+      await installing;
       sendJson(res, 200, stageState(root()));
     } catch (error) {
       sendJson(res, 500, { error: `没装上：${String(/** @type {any} */ (error).message || error).slice(0, 300)}` });
@@ -548,7 +570,12 @@ module.exports = function createStage({ root = () => "" } = {}) {
     const url = String((await readJson(req)).url || "");
     if (/^file:\/\//i.test(url)) {
       try {
-        if (!process.env.YAN_NO_EXTERNAL) openWithSystem(fileURLToPath(url));
+        const parsed = new URL(url);
+        // 与 /api/stage/raw 同一口径：拒远程主机与 UNC，防 Windows 上触发 SMB/NTLM 外联
+        if (parsed.hostname) throw Error("只认本机文件的地址");
+        const local = fileURLToPath(parsed);
+        if (/^[\\/]{2}/.test(local)) throw Error("只认本机文件的地址");
+        if (!process.env.YAN_NO_EXTERNAL) openWithSystem(local);
       } catch (error) {
         return sendJson(res, 400, { error: String(/** @type {any} */ (error).message || error) });
       }
@@ -604,14 +631,29 @@ module.exports = function createStage({ root = () => "" } = {}) {
     sendJson(res, 200, { url: pathToFileURL(file).href });
   }
   // 只显出、不打开：下载来的可能是程序，开它要人自己在资源管理器里点。
-  // 没记着路径的（人点的下载，之后执事没再动手，结果里没报存到哪）按名字在存下载的目录里找；找不着才开整个目录
+  // 没记着路径的（人点的下载，之后执事没再动手，结果里没报存到哪）按名字在存下载的目录里找；找不着才开整个目录。
+  // 传入的路径必须落在存下载的目录之内，防远程 UNC 触发 SMB 或显出任意位置
   async function reveal(req, res) {
     const body = await readJson(req),
       service = serviceOf(body, root()),
       { output } = browserOf(service.args, service.cwd),
       name = path.basename(String(body.name || "")),
+      insideOutput = file => {
+        if (!output || !file || /^[\\/]{2}/.test(file)) return false;
+        const resolved = path.resolve(file),
+          base = path.resolve(output);
+        if (resolved !== base && !resolved.startsWith(base + path.sep)) return false;
+        if (!fs.existsSync(resolved)) return false;
+        try {
+          const real = fs.realpathSync(resolved),
+            realBase = fs.realpathSync(base);
+          return real === realBase || real.startsWith(realBase + path.sep);
+        } catch {
+          return false;
+        }
+      },
       target = [String(body.path || ""), ...(output && name ? [path.join(output, name), path.join(output, savedName(name))] : [])].find(
-        file => file && fs.existsSync(file)
+        insideOutput
       );
     if (target) {
       platform.reveal(target);
@@ -640,6 +682,7 @@ module.exports.prepareBrowser = prepareBrowser;
 module.exports.prepareMcp = prepareMcp;
 module.exports.builtinConfig = builtinConfig;
 module.exports.installStage = installStage;
+module.exports.runInstall = runInstall;
 module.exports.stageState = stageState;
 module.exports.isPlaywright = isPlaywright;
 module.exports.sweepOutputs = sweepOutputs;

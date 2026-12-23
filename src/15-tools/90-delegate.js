@@ -442,7 +442,7 @@ async function runDelegate(step, args, ctx, profile, past, progress, resume = fa
   const task = resume ? String(step.sub.task) : String(args.task).trim();
   // 续的时候缺模型、缺工具：仍挂着，换好了再续
   if (!profile) return { ok: false, held: resume, content: t("没有可用的模型"), display: "无模型" };
-  const tools = toolDefinitions(conversation, { sub: true });
+  const tools = toolDefinitions(conversation, { sub: true, profile });
   if (!tools) return { ok: false, held: resume, content: t("此对话里没有可交给帮手的工具"), display: "无工具可用" };
   // 思考强度：主模型按活的难易给（省略即同主答），续派沿用这名帮手上一趟的；记下的是模型实际认的那一档，卡片上标出
   const asked = resume

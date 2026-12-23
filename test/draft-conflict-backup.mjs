@@ -1,4 +1,4 @@
-import { connect, check, sleep, PAGE, DEBUG, HOME } from "./lib.mjs";
+import { connect, check, sleep, PAGE, DEBUG, HOME, closePage } from "./lib.mjs";
 import { readFileSync } from "node:fs";
 
 const a = await connect();
@@ -125,6 +125,6 @@ try {
   );
 } finally {
   if (b) await b.close();
-  if (target) await fetch(DEBUG + "/json/close/" + target.id).catch(() => {});
+  if (target) await closePage(target.id);
   await a.close();
 }

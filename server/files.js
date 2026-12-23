@@ -160,7 +160,7 @@ module.exports = function createFiles({ filesHome, playable, route = jsonRoute, 
       if (body.meta && meta.kind !== "text") return { record };
       const raw = rawFileOf(dir, id, meta);
       if (!raw) return sendJson(res, 404, { error: "附件原件不在存储目录里" });
-      const bytes = fs.readFileSync(path.join(dir, raw));
+      const bytes = await fs.promises.readFile(path.join(dir, raw));
       if (meta.kind === "text") {
         record.data = decodeText(bytes)?.text ?? bytes.toString("utf8");
         if (history) return historyExcerpt(record, "data", record.data);

@@ -66,9 +66,16 @@ const bingJar = new Map(),
   bingLane = lane(3, 250);
 function keepCookies(headers) {
   for (const line of headers.getSetCookie?.() || []) {
-    const pair = line.split(";")[0],
+    const parts = line.split(";"),
+      pair = parts[0],
       at = pair.indexOf("=");
-    if (at > 0) bingJar.set(pair.slice(0, at).trim(), pair.slice(at + 1));
+    if (at <= 0) continue;
+    const name = pair.slice(0, at).trim();
+    if (/max-age\s*=\s*0\b/i.test(parts.slice(1).join(";"))) bingJar.delete(name);
+    else {
+      bingJar.set(name, pair.slice(at + 1));
+      while (bingJar.size > 64) bingJar.delete(bingJar.keys().next().value);
+    }
   }
 }
 async function searchBing(query, count) {
@@ -91,10 +98,17 @@ async function searchDuckDuckGo(query, count) {
   for (const match of text.matchAll(
     /<a rel="nofollow" class="result__a" href="([^"]+)"[^>]*>([\s\S]*?)<\/a>[\s\S]*?<a class="result__snippet"[^>]*>([\s\S]*?)<\/a>/g
   )) {
-    let url = match[1];
+    let url = decodeEntities(match[1]);
     const uddg = url.match(/[?&]uddg=([^&]+)/);
-    if (uddg) url = decodeURIComponent(uddg[1]);
+    if (uddg) {
+      try {
+        url = decodeURIComponent(uddg[1]);
+      } catch {
+        continue;
+      }
+    }
     if (url.startsWith("//")) url = `https:${url}`;
+    if (!/^https?:\/\//i.test(url)) continue;
     results.push({ title: stripTags(match[2]), url, snippet: stripTags(match[3]) });
     if (results.length >= count) break;
   }

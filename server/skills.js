@@ -278,12 +278,18 @@ module.exports = function createSkills({ skillsHome, bundled = "", route = jsonR
         );
     }
     const main = path.join(dir, SKILL_FILE);
-    await writeTextAtomic(main, file, undefined, () =>
-      fs.promises.readFile(main, "utf8").then(
-        current => !!from && current === old,
-        error => !from && error.code === "ENOENT"
-      )
-    );
+    try {
+      await writeTextAtomic(main, file, undefined, () =>
+        fs.promises.readFile(main, "utf8").then(
+          current => !!from && current === old,
+          error => !from && error.code === "ENOENT"
+        )
+      );
+    } catch (error) {
+      // 只撤掉自己留下的空目录；若别处在保存途中写进文件，原子保存已拒绝覆盖，不能反手把新文件递归删掉。
+      if (!from) await fs.promises.rmdir(dir).catch(() => {});
+      throw error;
+    }
     return { dir };
   });
   // 只凭点名与否：设置里点那一份的锦囊，就改 SKILL.md 头上 disable-model-invocation 那一行，别处一字不动

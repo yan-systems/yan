@@ -87,8 +87,14 @@ function officeZip(buffer) {
 }
 function readPart(buffer, record) {
   if (record.plain > PART_LIMIT) throw Error("文档内部 XML 超过编辑上限");
-  const packed = buffer.subarray(record.data, record.data + record.size),
+  const packed = buffer.subarray(record.data, record.data + record.size);
+  let plain = null;
+  try {
     plain = record.method === 0 ? packed : record.method === 8 ? inflateRawSync(packed, { maxOutputLength: PART_LIMIT }) : null;
+  } catch (error) {
+    if (/** @type {NodeJS.ErrnoException} */ (error).code === "ERR_BUFFER_TOO_LARGE") throw invalid();
+    throw error;
+  }
   if (!plain || plain.length !== record.plain || crc32(plain) !== record.central.readUInt32LE(16) || !isUtf8(plain)) throw invalid();
   const text = plain.toString("utf8");
   if (/<!DOCTYPE|<!ENTITY/i.test(text) || /<\?xml[^?]*encoding\s*=\s*["'](?!UTF-8["'])/i.test(text)) throw invalid();
@@ -114,9 +120,21 @@ function patchOffice(file, buffer, parts) {
   if (!parts || typeof parts !== "object" || Array.isArray(parts)) throw invalid();
   const edits = new Map();
   let total = 0;
+  for (const record of zip.records)
+    if (officePart(ext, record.name) && !(record.name in parts)) {
+      total += record.plain;
+      if (total > LIMIT) throw Error("文档内部 XML 超过编辑上限");
+    }
   for (const [name, text] of Object.entries(parts)) {
     const record = zip.records.find(r => r.name === name);
-    if (!record || !officePart(ext, name, true) || typeof text !== "string" || /<!DOCTYPE|<!ENTITY/i.test(text)) throw invalid();
+    if (
+      !record ||
+      !officePart(ext, name, true) ||
+      typeof text !== "string" ||
+      /<!DOCTYPE|<!ENTITY/i.test(text) ||
+      /<\?xml[^?]*encoding\s*=\s*["'](?!UTF-8["'])/i.test(text)
+    )
+      throw invalid();
     const plain = Buffer.from(text);
     total += plain.length;
     if (plain.length > PART_LIMIT || total > LIMIT) throw Error("文档内部 XML 超过编辑上限");

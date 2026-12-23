@@ -1,5 +1,5 @@
 // Two ordinary editors share one draft until a genuine divergent edit. Preserve both on conflict.
-import { connect, check, sleep, PAGE, DEBUG, HOME } from "./lib.mjs";
+import { connect, check, sleep, PAGE, DEBUG, HOME, closePage } from "./lib.mjs";
 import { readFileSync } from "node:fs";
 const { send, evalJs, waitFor, close } = await connect();
 const until = async (fn, timeout = 20000) => {
@@ -233,7 +233,7 @@ try {
   check("sending the copy leaves both shared draft and source branch", readDrafts()["thread:cas-editor:t"]?.text === "CAS B independent");
 } finally {
   await evalJs(`if(window.__draftCas){window.__draftCas.release();window.fetch=window.__draftCas.original} true`).catch(() => {});
-  await fetch(DEBUG + "/json/close/" + target.id).catch(() => {});
+  await closePage(target.id);
   ws.close();
   close();
 }
