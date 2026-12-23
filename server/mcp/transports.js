@@ -9,6 +9,7 @@
 const { spawn } = require("node:child_process");
 const { OWN_GROUP, killTree } = require("../platform.js");
 const { OUTBOUND_MARK, readLimitedBytes, ERROR_BODY_LIMIT } = require("../web.js");
+const { sandboxEnv } = require("../sandbox.js");
 const fs = require("node:fs");
 const path = require("node:path");
 
@@ -33,9 +34,9 @@ class StdioTransport {
     this.onclose = () => {};
   }
   start(limit = MESSAGE_LIMIT) {
-    // 先接桥接的工具环境（Windows 自备包，macOS 系统工具目录），配置里的 env 最后盖上；
+    // 先剥掉宿主环境里像机密的变量（与执事子进程同一口径），再接工具环境，用户显式配的 env 最后盖上；
     // Python 写的服务在中文 Windows 上默认按 GBK 写 stdout：统一成 UTF-8，且不缓冲
-    const env = { PYTHONIOENCODING: "utf-8", PYTHONUNBUFFERED: "1", ...this.toolEnv(process.env), ...this.env },
+    const env = { PYTHONIOENCODING: "utf-8", PYTHONUNBUFFERED: "1", ...this.toolEnv(sandboxEnv(process.env)), ...this.env },
       { file, args, shell } = resolveCommand(this.command, this.args, env);
     this.child = spawn(file, args, {
       cwd: this.cwd || undefined,
