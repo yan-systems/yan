@@ -188,9 +188,16 @@ function bindApprovalEvents() {
     c.commandPolicy = nextCommandPolicy(commandPolicyOf(c));
     saveStore();
     renderWorkAuto();
-    // 只放行指令与外部服务的请示；等着作答的表单不是「批不批」，不能拿 true 打发掉；守的关口不随档位放宽
+    // 只放行指令与外部服务的请示；等着作答的表单不是「批不批」，不能拿 true 打发掉；
+    // 守的关口不随档位放宽；已被沙箱拦下的指令也不在切到「审而后行」时直接放行（否则会绕过审查并出沙箱）
     if (c.commandPolicy !== "ask")
       for (const [stepId, entry] of pendingApprovals)
-        if (entry.conversationId === c.id && !entry.step.form && !entry.step.gate) settleApproval(stepId, true);
+        if (
+          entry.conversationId === c.id &&
+          !entry.step.form &&
+          !entry.step.gate &&
+          !(c.commandPolicy === "review" && entry.step.sandboxWhy)
+        )
+          settleApproval(stepId, true);
   };
 }

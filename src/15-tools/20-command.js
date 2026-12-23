@@ -35,7 +35,8 @@ defineTool({
         step.skipped = true;
         return { ok: false, content: prompt("assistant.declined"), display: "" };
       }
-      escalated = !!step.sandboxWhy;
+      // 只有仍在「问而后行」（人明确批了这一条）才算批准出沙箱；切到审而后行 / 径行时不静默关闭沙箱
+      escalated = !!step.sandboxWhy && commandPolicyOf(conversation) === "ask";
     }
     // 用户可能在请示条上把这一段对话切成了径行：执行前再取一次，不沿用旧档位
     policy = commandPolicyOf(conversation);
