@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { EventEmitter } from "node:events";
 import childProcess from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
@@ -16,9 +17,11 @@ test("视频换壳：只在同一原件间共用缓存，不混淆大小写不�
     cache = path.join(root, "cache");
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   // 换壳本身不是这个用例的对象。以读取原件代替启动 ffmpeg，仍走真实缓存与落盘。
-  const convert = t.mock.method(childProcess, "execFile", (_exe, args, _options, done) => {
+  const convert = t.mock.method(childProcess, "spawn", (_exe, args) => {
+    const child = new EventEmitter();
     fs.copyFileSync(args[args.indexOf("-i") + 1], args.at(-1));
-    queueMicrotask(() => done(null));
+    queueMicrotask(() => child.emit("close", 0));
+    return child;
   });
   const video = require("../../server/video.js")({ cacheHome: () => cache, ffmpeg: () => "ffmpeg" });
   fs.writeFileSync(upper, "source-A");

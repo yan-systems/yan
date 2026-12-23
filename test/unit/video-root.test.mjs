@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { EventEmitter } from "node:events";
 import childProcess from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -16,9 +17,11 @@ test("视频换壳在换根后分别完成，同根仍共享任务", async t => 
     pending = [];
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   fs.writeFileSync(file, "source-data");
-  t.mock.method(childProcess, "execFile", (_exe, args, _options, done) => {
+  t.mock.method(childProcess, "spawn", (_exe, args) => {
+    const child = new EventEmitter();
     fs.copyFileSync(file, args.at(-1));
-    pending.push(() => done(null));
+    pending.push(() => child.emit("close", 0));
+    return child;
   });
   let cache = a;
   const video = require("../../server/video.js")({ cacheHome: () => cache, ffmpeg: () => "ffmpeg" });
