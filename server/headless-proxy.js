@@ -37,6 +37,7 @@ module.exports = async function createPublicProxy(resolve = url => require("./we
       );
       upstream.on("socket", track);
       upstream.on("error", () => res.destroy());
+      req.on("error", () => upstream.destroy());
       res.once("close", () => upstream.destroy());
       req.pipe(upstream);
     } catch {

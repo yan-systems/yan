@@ -145,24 +145,30 @@ async function launch() {
     await new Promise(resolve => setTimeout(resolve, 500));
   }
   const proxy = await createPublicProxy();
-  const child = spawn(
-    file,
-    [
-      "--headless=new",
-      `--proxy-server=${proxy.url}`,
-      "--proxy-bypass-list=<-loopback>",
-      "--edge-skip-compat-layer-relaunch",
-      "--remote-debugging-port=0",
-      `--user-data-dir=${dir}`,
-      "--no-first-run",
-      "--no-default-browser-check",
-      "--disable-extensions",
-      "--disk-cache-size=33554432",
-      "--mute-audio",
-      "about:blank"
-    ],
-    { stdio: ["ignore", "ignore", "pipe"], windowsHide: true, ...OWN_GROUP }
-  );
+  let child;
+  try {
+    child = spawn(
+      file,
+      [
+        "--headless=new",
+        `--proxy-server=${proxy.url}`,
+        "--proxy-bypass-list=<-loopback>",
+        "--edge-skip-compat-layer-relaunch",
+        "--remote-debugging-port=0",
+        `--user-data-dir=${dir}`,
+        "--no-first-run",
+        "--no-default-browser-check",
+        "--disable-extensions",
+        "--disk-cache-size=33554432",
+        "--mute-audio",
+        "about:blank"
+      ],
+      { stdio: ["ignore", "ignore", "pipe"], windowsHide: true, ...OWN_GROUP }
+    );
+  } catch (error) {
+    proxy.close();
+    throw error;
+  }
   if (child.pid) {
     ownedChildren.add(child);
     child.once("exit", () => ownedChildren.delete(child));
@@ -326,7 +332,8 @@ async function render(url, { gate, waitFor = "", timeout = 20000, signal } = {})
         } catch {
           return void refuse();
         }
-        gate(target).then(() => send("Fetch.continueRequest", { requestId }).catch(() => {}), refuse);
+        const check = gate ? gate(target) : Promise.resolve().then(() => require("./web.js").assertPublicUrl(target));
+        check.then(() => send("Fetch.continueRequest", { requestId }).catch(() => {}), refuse);
       });
       try {
         await send("Fetch.enable", { patterns: [{ urlPattern: "*" }] });

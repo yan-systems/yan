@@ -221,7 +221,7 @@ function requestResponse(url, options, addresses) {
         const headers = new Headers();
         for (let i = 0; i < incoming.rawHeaders.length; i += 2) headers.append(incoming.rawHeaders[i], incoming.rawHeaders[i + 1]);
         const decode = { gzip: zlib.createGunzip, deflate: zlib.createInflate, br: zlib.createBrotliDecompress }[
-          headers.get("content-encoding")
+          String(headers.get("content-encoding") || "").toLowerCase()
         ];
         const empty = options.method === "HEAD" || [204, 205, 304].includes(incoming.statusCode);
         /** @type {import("node:stream").Readable} */
@@ -280,10 +280,11 @@ async function followResponse(url, { method = "GET", headers = {}, body = null, 
       if (next.origin !== current.origin && body && !["GET", "HEAD"].includes(method) && !dropsBody)
         throw Error("带请求正文的请求不能跨来源跳转，请直接请求目标地址");
       current = next;
-      // 303 与 POST 后的 301/302 按浏览器惯例改成 GET
+      // 303 与 POST 后的 301/302 按浏览器惯例改成 GET，同时剥掉只属于请求体的头
       if (dropsBody) {
         method = "GET";
         body = null;
+        headers = Object.fromEntries(Object.entries(headers).filter(([name]) => !/^(content-type|content-encoding)$/i.test(name)));
       }
       continue;
     }
@@ -370,7 +371,10 @@ const handleHttp = jsonRoute(async body => {
   if (!HTTP_METHODS.has(method)) throw Error(`不支持的方法 ${method}`);
   const headers = {};
   for (const [name, value] of Object.entries(body.headers && typeof body.headers === "object" ? body.headers : {}))
-    if (/^[\w-]+$/.test(name) && !/^(host|content-length|connection|cookie|x-yan-outbound)$/i.test(name))
+    if (
+      /^[\w-]+$/.test(name) &&
+      !/^(host|content-length|connection|cookie|transfer-encoding|upgrade|proxy-authorization|keep-alive|x-yan-outbound)$/i.test(name)
+    )
       headers[name] = String(value).slice(0, 4000);
   const payload =
     body.body === undefined || body.body === null ? null : typeof body.body === "string" ? body.body : JSON.stringify(body.body);
@@ -423,7 +427,7 @@ const handleImage = jsonRoute(async body => {
     timeout: 20000
   });
   const type = (response.headers.get("content-type") || "").split(";")[0].trim().toLowerCase();
-  if (!response.ok || !type.startsWith("image/")) {
+  if (!response.ok || !/^image\/[a-z0-9.+-]+$/i.test(type)) {
     await response.body?.cancel().catch(() => {});
     throw Error(!response.ok ? `对方回 ${response.status}` : `不是图片（${type || "未知类型"}）`);
   }
