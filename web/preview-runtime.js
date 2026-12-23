@@ -517,7 +517,8 @@ self.postMessage({ type: "loaded" });
     attempt(true);
   }
   window.addEventListener("message", event => {
-    if (event.source !== parent || event.data?.id !== previewId) return;
+    // 独立导出的页面预览 ID 为空，不能再接受外部 iframe 投递的 render/compute 消息
+    if (standalone || event.source !== parent || event.data?.id !== previewId) return;
     if (event.data.type === "yan-preview-render") {
       if (event.data.scroll) setScrollable(true);
       applyTheme(event.data.theme);
