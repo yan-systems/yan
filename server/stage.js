@@ -364,9 +364,17 @@ function runInstall(file, args, env, cwd, { stall = 0, grows = "", onProgress = 
       clearTimeout(timer);
       timer = setTimeout(() => {
         clearInterval(meter);
-        // 下载在它另起的子进程里，连根结束
+        // 下载在它另起的子进程里，连根结束；先等子进程 close（兜底 2s）再抛出，避免立刻删 __dirlock 时旧进程还在写同一目录
+        let settled = false;
+        const fail = () => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(wait);
+          reject(Object.assign(Error("下载卡住了"), { stalled: true }));
+        };
+        const wait = setTimeout(fail, 2000);
+        child.once("close", fail);
         platform.killTree(child);
-        reject(Object.assign(Error("下载卡住了"), { stalled: true }));
       }, stall);
     };
     const keep = (/** @type {Buffer} */ chunk) => {
@@ -527,19 +535,27 @@ module.exports = function createStage({ root = () => "" } = {}) {
     const going = Object.keys(installing)[0] || "";
     sendJson(res, 200, { ...stageState(root()), installing: going, progress: progress[going] ?? null });
   }
-  /** 正在装的：页面刷新后再点、或两处同点，跟着同一趟等，不另起一个（另起的会卡在 Playwright 的目录锁上干等） @type {Record<string, Promise<unknown>>} */
-  const installing = {};
+  /** 正在装的：deps 与 chromium 共用同一目录，串行互斥，避免两趟同时写坏 node_modules 或卡住目录锁 @type {Promise<unknown> | null} */
+  let installing = null;
+  /** 正在装的这一趟是什么（deps / chromium） */
+  let installingWhat = "";
   /** 内核下到几成（页面装着时隔一会儿问一次） @type {Record<string, number>} */
   const progress = {};
   // 装依赖（@playwright/mcp）或自带内核：等安装结束再回
   async function install(req, res) {
     const body = await readJson(req),
       what = body.what === "chromium" ? "chromium" : "deps";
+    if (installing && installingWhat !== what) return sendJson(res, 409, { error: "另一个游目安装任务正在进行，请稍候" });
     try {
-      await (installing[what] ||= installStage(what, root(), percent => (progress[what] = percent)).finally(() => {
-        delete installing[what];
-        delete progress[what];
-      }));
+      if (!installing) {
+        installingWhat = what;
+        installing = installStage(what, root(), percent => (progress[what] = percent)).finally(() => {
+          installing = null;
+          installingWhat = "";
+          delete progress[what];
+        });
+      }
+      await installing;
       sendJson(res, 200, stageState(root()));
     } catch (error) {
       sendJson(res, 500, { error: `没装上：${String(/** @type {any} */ (error).message || error).slice(0, 300)}` });
@@ -550,7 +566,12 @@ module.exports = function createStage({ root = () => "" } = {}) {
     const url = String((await readJson(req)).url || "");
     if (/^file:\/\//i.test(url)) {
       try {
-        if (!process.env.YAN_NO_EXTERNAL) openWithSystem(fileURLToPath(url));
+        const parsed = new URL(url);
+        // 与 /api/stage/raw 同一口径：拒远程主机与 UNC，防 Windows 上触发 SMB/NTLM 外联
+        if (parsed.hostname) throw Error("只认本机文件的地址");
+        const local = fileURLToPath(parsed);
+        if (/^[\\/]{2}/.test(local)) throw Error("只认本机文件的地址");
+        if (!process.env.YAN_NO_EXTERNAL) openWithSystem(local);
       } catch (error) {
         return sendJson(res, 400, { error: String(/** @type {any} */ (error).message || error) });
       }
@@ -606,14 +627,29 @@ module.exports = function createStage({ root = () => "" } = {}) {
     sendJson(res, 200, { url: pathToFileURL(file).href });
   }
   // 只显出、不打开：下载来的可能是程序，开它要人自己在资源管理器里点。
-  // 没记着路径的（人点的下载，之后执事没再动手，结果里没报存到哪）按名字在存下载的目录里找；找不着才开整个目录
+  // 没记着路径的（人点的下载，之后执事没再动手，结果里没报存到哪）按名字在存下载的目录里找；找不着才开整个目录。
+  // 传入的路径必须落在存下载的目录之内，防远程 UNC 触发 SMB 或显出任意位置
   async function reveal(req, res) {
     const body = await readJson(req),
       service = serviceOf(body, root()),
       { output } = browserOf(service.args, service.cwd),
       name = path.basename(String(body.name || "")),
+      insideOutput = file => {
+        if (!output || !file || /^[\\/]{2}/.test(file)) return false;
+        const resolved = path.resolve(file),
+          base = path.resolve(output);
+        if (resolved !== base && !resolved.startsWith(base + path.sep)) return false;
+        if (!fs.existsSync(resolved)) return false;
+        try {
+          const real = fs.realpathSync(resolved),
+            realBase = fs.realpathSync(base);
+          return real === realBase || real.startsWith(realBase + path.sep);
+        } catch {
+          return false;
+        }
+      },
       target = [String(body.path || ""), ...(output && name ? [path.join(output, name), path.join(output, savedName(name))] : [])].find(
-        file => file && fs.existsSync(file)
+        insideOutput
       );
     if (target) {
       platform.reveal(target);
