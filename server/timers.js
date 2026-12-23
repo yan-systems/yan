@@ -90,8 +90,9 @@ module.exports = function createTimers({ home, known, route = jsonRoute, start =
     // 周期的下一回沿用已发出的时刻，不能在补写约簿时悄悄改掉页面收到的 next。
     if (posted) return posted.next;
     const { due, every, step, note, created } = timer;
-    // 确保周期下一回严格晚于 now（防御极端浮点数导致 next <= now 引发 0ms 死循环）
-    const next = every ? Math.max(now + every, due + every * (1 + Math.floor((now - due) / every))) : undefined;
+    // 正常迟到仍沿用原约定的周期相位；只在极端浮点计算未能排到未来时兜底，避免 0ms 死循环。
+    let next = every ? due + every * (1 + Math.floor((now - due) / every)) : undefined;
+    if (every && (!Number.isFinite(next) || next <= now)) next = now + every;
     fs.mkdirSync(firedDir(), { recursive: true });
     writeAtomic(
       file,
