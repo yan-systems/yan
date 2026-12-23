@@ -142,6 +142,18 @@ test("stage.open 拒绝远程主机 file:// 与 UNC", async () => {
   }
 });
 
+test("stage.home 在没在装时也答得出状态（安装串行化后不再按空表取值）", async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "yan-stage-home-"));
+  try {
+    const stage = createStage({ root: () => root });
+    const home = await invokeJson(stage.routes["POST /api/stage/home"], {});
+    assert.equal(home.status, 200);
+    assert.equal(home.data.installing, "");
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("isReadOnlyCommand 拒绝 wmic /output /node /format、tree -o、git log -L/-G/-S 与 tail -n 10 -f", () => {
   const { isReadOnlyCommand } = load(["isReadOnlyCommand"]);
   for (const cmd of [
