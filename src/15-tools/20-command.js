@@ -181,6 +181,7 @@ function watchBackground(conversation, assistant, step) {
   if (bgWatches.has(step.id) || !step.bg) return;
   // 叫醒时用这段对话自己的模型（续答与记账都归它），不是页面此刻开着的那段的
   const controller = new AbortController(),
+    scope = bootstrap.store,
     profile = requestJob(conversation.id)?.profile || activeProfile(conversation);
   bgWatches.set(step.id, controller);
   holdAwake();
@@ -188,7 +189,7 @@ function watchBackground(conversation, assistant, step) {
   bridge("/api/work/watch", { id: step.bg.id, key: step.bg.key }, controller.signal)
     .then(
       data => {
-        if (data.superseded) return;
+        if (data.superseded || bootstrap.store !== scope) return;
         // 等的这阵子别处可能写过这段，store 里已换了对象：签要改在当前那份上，改在旧的上人看不到、也存不下
         const message = store.conversations.find(c => c.id === conversation.id)?.messages.find(m => m.id === assistant.id),
           current = message && allSteps(message).find(s => s.id === step.id);
@@ -238,7 +239,7 @@ function watchBackground(conversation, assistant, step) {
         if (error.name === "AbortError") return;
         // 桥接断了一下（重启、睡眠醒来）：稍候再等；重启过的，那时会回 lost
         setTimeout(() => {
-          if (store.conversations.some(c => c.id === conversation.id) && step.bg?.state === "running")
+          if (bootstrap.store === scope && store.conversations.some(c => c.id === conversation.id) && step.bg?.state === "running")
             watchBackground(conversation, assistant, step);
         }, 10000);
       }
@@ -417,14 +418,19 @@ function isReadOnlyCommand(command) {
   if (/[;&<>`\r\n{}()]|\|\|/.test(text) || /-(?:ComputerName|CimSession|Session|Credential)\b/i.test(text)) return false;
   // git log / diff 带 --output 会写文件，--ext-diff 会跑外部程序：都不算只读
   if (/--output\b|--ext-diff\b|--textconv\b/i.test(text)) return false;
-  // 读着不放的（Get-Content -Wait、tail -f）会一直挂到超时：照样请示
-  if (/\s-Wait\b|\btail\s+(?:-\w*f|--follow)/i.test(text)) return false;
+  // 读着不放的（Get-Content -Wait、tail -f）会一直挂到超时；tree -o 写文件；wmic /output /node /format 可写盘、联远端或跑 XSL：都照样请示
+  if (
+    /\s-Wait\b|\btail\b[^\n|]*(?:\s-\w*f\b|\s--follow\b)|\btree\b[^\n|]*\s-o\b|\bwmic(?:\.exe)?\b[^\n|]*\/(?:output|node|format)\b/i.test(
+      text
+    )
+  )
+    return false;
   const parts = text.split("|").map(part => part.trim());
-  // diff/show 与带补丁的 log 可能运行仓库配置的外部程序。只认可明确关闭两者的简单写法。
+  // diff/show 与带补丁的 log（含 -L/-G/-S）可能运行仓库配置的外部程序。只认可明确关闭两者的简单写法。
   const gitPatch =
     /^git\s+(?:diff|show)\b/i.test(parts[0]) ||
     (/^git\s+log\b/i.test(parts[0]) &&
-      /(?:\s-[A-Za-z]*[pcu]\b|\s--(?:patch|cc|combined-all-paths|stat|numstat|shortstat|dirstat|raw)\b)/i.test(parts[0]));
+      /(?:\s-[A-Za-z]*[pcuLGS]\b|\s--(?:patch|cc|combined-all-paths|stat|numstat|shortstat|dirstat|raw)\b)/i.test(parts[0]));
   if (gitPatch) {
     const options = parts[0].split(/\s+--(?:\s|$)/, 1)[0];
     if (/["'\\]/.test(options)) return false;

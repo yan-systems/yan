@@ -59,6 +59,8 @@ async function switchStoreRoot(data) {
   if (data.adopted) for (const state of [dirtyChatIds, chatHashes, chatStamps, chatBases]) state.clear();
   resetChatLeases();
   mailbags.clear();
+  ledgers.clear();
+  ledgersCut.clear();
   rewinding.clear();
   checkpointing.clear();
   resetEnvStatus();

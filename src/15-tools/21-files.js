@@ -417,7 +417,9 @@ async function loadLedger(conversation, signal, role = "main") {
     if (role === "main") ledgers.delete(conversation.id);
     return null;
   }
+  const scope = bootstrap.store;
   const data = await bridge("/api/work/read", { ...workScope(conversation), path: LEDGER_PATH, limit: 2000 }, signal).catch(() => null);
+  if (bootstrap.store !== scope) return null;
   const raw = String(data?.text || ""),
     clip = /\n…（内容过长已截断[^\n]*$/,
     text = raw
