@@ -278,12 +278,17 @@ module.exports = function createSkills({ skillsHome, bundled = "", route = jsonR
         );
     }
     const main = path.join(dir, SKILL_FILE);
-    await writeTextAtomic(main, file, undefined, () =>
-      fs.promises.readFile(main, "utf8").then(
-        current => !!from && current === old,
-        error => !from && error.code === "ENOENT"
-      )
-    );
+    try {
+      await writeTextAtomic(main, file, undefined, () =>
+        fs.promises.readFile(main, "utf8").then(
+          current => !!from && current === old,
+          error => !from && error.code === "ENOENT"
+        )
+      );
+    } catch (error) {
+      if (!from) await fs.promises.rm(dir, { recursive: true, force: true }).catch(() => {});
+      throw error;
+    }
     return { dir };
   });
   // 只凭点名与否：设置里点那一份的锦囊，就改 SKILL.md 头上 disable-model-invocation 那一行，别处一字不动

@@ -166,8 +166,9 @@ function sweepOutputs(dir, pattern = AUTO_OUTPUT) {
     for (const name of fs.readdirSync(dir))
       if (pattern.test(name))
         try {
-          const file = path.join(dir, name);
-          if (fs.statSync(file).mtimeMs < cutoff) fs.rmSync(file, { force: true });
+          const file = path.join(dir, name),
+            stat = fs.lstatSync(file);
+          if (stat.isFile() && stat.mtimeMs < cutoff) fs.rmSync(file, { force: true });
         } catch {}
   } catch {}
 }
