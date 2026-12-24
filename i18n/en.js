@@ -1258,7 +1258,6 @@ var YAN_EN = {
   "{0} 件 · 这一答改过": "{0} {0|file|files} · changed in this reply",
   "目录不可用：{0}": "Folder unavailable: {0}",
   "没有这一处：{0}": "Nothing at {0}",
-  "打开 {0}": "Open {0}",
   源码: "Source",
   表格: "Table",
   添行: "Row",
@@ -1582,7 +1581,6 @@ var YAN_EN = {
   已更新: "Updated",
   已记入: "Saved",
   忘却: "Forget",
-  未找到: "Not found",
   翻记忆: "Recall",
   查旧谈: "Search past chats",
   "{0} 段": "{0} {0|chat|chats}",
@@ -2333,6 +2331,14 @@ var YAN_EN = {
   "「{0}」的 {1} 须是字符串数组": "{0}: {1} must be an array of strings",
   "「{0}」的 {1} 须是「名: 值」的字符串对象": "{0}: {1} must be a key-value object of strings",
   "「{0}」的单次最多等须是正数": "{0}: timeout must be a positive number",
-  "执事还在用着浏览器或正在作答，稍后再放开": "Agent is using the browser or replying; release after it finishes"
+  "执事还在用着浏览器或正在作答，稍后再放开": "Agent is using the browser or replying; release after it finishes",
+  "落笔，便有回声": "Write, and receive an echo",
+  "图片、文档与代码文件 · 单件 256 MB": "Images, documents and code · up to 256 MB each",
+  候: "Waiting",
+  设置栏目: "Settings sections",
+  "我说「打开浏览器」即指这个": 'Used when you say "open the browser"',
+  "音{0}": "Vol {0}",
+  "这份 ipynb 不是有效的 JSON，抽不出正文": "This ipynb is not valid JSON; cannot extract text",
+  输出: "Output"
 };
 if (typeof module === "object") module.exports = YAN_EN;

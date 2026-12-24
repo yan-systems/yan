@@ -84,7 +84,7 @@ window.YAN_PROMPTS.order = [
   { key: "mcp.hint" },
   { key: "skills.hint", tool: "read_document" },
   { key: "skills.home", tool: "run_command" },
-  { key: "assistant.drawing", roles: ["main", "side"] },
+  { key: "assistant.drawing", roles: ["main"] },
   { key: "assistant.manner", roles: ["main", "side"] },
   { key: "side.passage", roles: ["side"] },
   { key: "side.whole", roles: ["side"] },

@@ -186,7 +186,11 @@ function renderSettings() {
   renderReleaseFooter();
   if (!SETTINGS_TABS[settingsTab]) settingsTab = "general";
   const [html, bind, lead] = SETTINGS_TABS[settingsTab];
-  document.querySelectorAll(".tab-btn").forEach(b => b.classList.toggle("active", b.dataset.tab === settingsTab));
+  document.querySelectorAll(".tab-btn").forEach(b => {
+    const active = b.dataset.tab === settingsTab;
+    b.classList.toggle("active", active);
+    b.setAttribute("aria-selected", String(active));
+  });
   const host = $("#settingsContent");
   const tabChanged = host.dataset.tab !== settingsTab;
   host.dataset.tab = settingsTab;

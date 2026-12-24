@@ -24,7 +24,7 @@ function renderSendButtons() {
   document.documentElement.classList.toggle("following-conversation", elsewhere);
   document.querySelectorAll(".send-trigger").forEach(b => {
     sealGlyph(b, stop);
-    b.title = sendPreparing
+    const label = sendPreparing
       ? t("正在备寄")
       : elsewhere
         ? t("另一个页面正在这段对话里作答，这里跟着看")
@@ -35,6 +35,8 @@ function renderSendButtons() {
           : running
             ? t("插言引路：模型说到落点便读这句，可就此改道")
             : t("寄出");
+    b.title = label;
+    b.setAttribute("aria-label", label);
     b.classList.toggle("stop-btn", stop);
     b.classList.toggle("empty", !running && !has);
     b.disabled = sendPreparing || (!running && !crew && ended);

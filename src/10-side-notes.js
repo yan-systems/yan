@@ -449,6 +449,7 @@ function renderSideSend() {
   if (!button) return;
   sealGlyph(button, running);
   button.title = running ? t("搁笔") : t("寄出");
+  button.setAttribute("aria-label", button.title);
   button.classList.toggle("stop-btn", running);
   button.classList.toggle("empty", !running && !$("#sideInput")?.value.trim());
 }
