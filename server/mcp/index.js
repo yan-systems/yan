@@ -226,7 +226,10 @@ module.exports = function createMcp({ version, toolEnv, prepare = config => conf
   }
 
   process.on("exit", () => {
-    for (const { client } of clients.values()) client.close();
+    for (const { client } of clients.values()) {
+      if (client.closeSync) client.closeSync();
+      else client.close();
+    }
   });
 
   // 换存储位置时把连接全收掉：服务的路径在准备时按当时的根拼死，连接复用也不以根为键。

@@ -35,10 +35,10 @@ const defaultStore = {
   settings: {
     name: t("访客"),
     theme: "light",
-    inkMotion: "on",
+    inkMotion: "system",
     compactTrail: false,
     font: "mixed",
-    accent: "#9b5540",
+    accent: "",
     activeProfileId: "",
     presets: [],
     presetId: "",

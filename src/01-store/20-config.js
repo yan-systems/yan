@@ -148,7 +148,7 @@ function saveConfigNow({ force = false } = {}) {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body,
-    keepalive: unloading && body.length < 60000,
+    keepalive: unloading && (body.length * 3 < 60000 || new Blob([body]).size < 60000),
     signal: unloading ? undefined : AbortSignal.timeout(20000)
   })
     .then(async response => {

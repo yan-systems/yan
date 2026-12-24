@@ -302,25 +302,25 @@ html.theme-fade * {
   animation: blink 1s steps(1) infinite;
 }
 :root[data-ink-motion="on"] .message[data-status="streaming"] .meta-seal {
-  animation: sealBreathe 1.5s ease-in-out infinite !important;
+  animation: sealBreathe 1.5s ease-in-out infinite;
 }
 :root[data-ink-motion="on"] .message[data-status="streaming"] .meta-seal:after {
-  animation: sealBloom 1.5s ease-out infinite !important;
+  animation: sealBloom 1.5s ease-out infinite;
 }
 :root[data-ink-motion="on"] .message[data-status="streaming"] .meta-seal:before {
-  animation: sealBloom 1.5s ease-out 0.5s infinite !important;
+  animation: sealBloom 1.5s ease-out 0.5s infinite;
 }
 :root[data-ink-motion="on"] .meta-seal.stamped {
-  animation: sealStamp 0.55s cubic-bezier(0.2, 0.8, 0.2, 1) !important;
+  animation: sealStamp 0.55s cubic-bezier(0.2, 0.8, 0.2, 1);
 }
 :root[data-ink-motion="on"] .meta-seal.stamped:after {
-  animation: sealBloom 0.8s ease-out 0.12s forwards !important;
+  animation: sealBloom 0.8s ease-out 0.12s forwards;
 }
 :root[data-ink-motion="on"] .ink-fresh {
-  animation-name: inkIn !important;
-  animation-duration: 0.62s !important;
-  animation-timing-function: cubic-bezier(0.2, 0.6, 0.2, 1) !important;
-  animation-fill-mode: both !important;
+  animation-name: inkIn;
+  animation-duration: 0.62s;
+  animation-timing-function: cubic-bezier(0.2, 0.6, 0.2, 1);
+  animation-fill-mode: both;
 }
 :root[data-ink-motion="off"] .message[data-status="streaming"] .meta-seal,
 :root[data-ink-motion="off"] .message[data-status="streaming"] .meta-seal:before,
@@ -598,7 +598,24 @@ button:focus:not(:focus-visible) {
   .meta-seal.stamped,
   .meta-seal.stamped:after,
   .ink-fresh,
+  .ink-cursor,
   .leaving,
+  .history-state.running,
+  .history-state.waiting,
+  .viz-pending:after,
+  .viz-pending-signal,
+  .viz-sketch path,
+  .stage-tab-live,
+  .stage-nav.loading::after,
+  .send-btn.stop-btn::after,
+  .send-btn.stop-btn .seal-glyph,
+  .tool-step-delegate[data-status="running"],
+  .tool-step-delegate[data-status="running"] > .tool-step-head .sub-seal,
+  .tool-step-delegate[data-status="running"] > .tool-step-head .tool-label,
+  .helper-list-item[data-status="running"] .helper-list-no,
+  .helper-run[data-status="running"] .helper-meta .meta-seal,
+  .tool-step-plan[data-status="running"] .plan-svg[data-plan="doing"] circle,
+  .tool-stack[data-state="streaming"] .tool-step-plan:not(.plan-old) .plan-svg[data-plan="doing"] circle,
   .source-stack.is-new,
   .message-error.is-new,
   .resume-note.is-new,

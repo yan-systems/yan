@@ -124,4 +124,4 @@ function bindClepsydraEvents() {
     if (clepsydraOpen && !host.contains(/** @type {Node} */ (event.target))) setClepsydraOpen(false);
   });
 }
-defineLayer({ name: "clepsydra", rank: 92, open: () => clepsydraOpen, close: () => setClepsydraOpen(false) });
+defineLayer({ name: "clepsydra", rank: 50, open: () => clepsydraOpen, close: () => setClepsydraOpen(false) });

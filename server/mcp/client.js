@@ -207,6 +207,11 @@ class McpClient {
     this.lost(Error("已关闭"));
     this.transport?.close();
   }
+  closeSync() {
+    this.lost(Error("已关闭"));
+    if (this.transport?.closeSync) this.transport.closeSync();
+    else this.transport?.close();
+  }
 }
 function withTimeout(promise, ms, message) {
   let timer;
