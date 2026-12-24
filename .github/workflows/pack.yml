@@ -51,6 +51,10 @@ jobs:
       - uses: actions/setup-node@v5
         with:
           node-version: 24
+      - uses: actions/cache@v4
+        with:
+          path: dist/.cache
+          key: pack-node-${{ matrix.target }}-${{ hashFiles('pack/pack.mjs') }}
       - run: npm run pack
       - run: node pack/smoke.mjs
       - uses: actions/upload-artifact@v4

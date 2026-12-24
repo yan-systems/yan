@@ -28,6 +28,10 @@ jobs:
       - uses: actions/setup-node@v5
         with:
           node-version: 24
+      - uses: actions/cache@v4
+        with:
+          path: node_modules
+          key: tsc-check-${{ runner.os }}-${{ hashFiles('pack/check.mjs') }}
       - run: npm run unit
       - run: npm run check
       - run: npx --yes prettier@3.3.3 --check .
@@ -98,6 +102,11 @@ jobs:
       - uses: actions/setup-node@v5
         with:
           node-version: 22
+      - if: ${{ matrix.shard == 1 }}
+        uses: actions/cache@v4
+        with:
+          path: node_modules
+          key: tsc-check-${{ runner.os }}-${{ hashFiles('pack/check.mjs') }}
       - if: ${{ matrix.shard == 1 }}
         run: npm run check
       - if: ${{ matrix.shard == 1 }}
