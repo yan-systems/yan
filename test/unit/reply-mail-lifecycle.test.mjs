@@ -103,7 +103,7 @@ test("工具还在跑时按止：已入队的定时和后台另起一答，已�
     bridge: (path, args, signal) => {
       backgroundRequests.push(path);
       assert.equal(path, "/api/work/watch");
-      assert.deepEqual(args, { id: "bg1", key: "k" });
+      assert.deepEqual(args, { id: "bg1", key: "k", delivery: "bg:bg-step" });
       assert.ok(!signal.aborted);
       return finishBg.promise;
     },

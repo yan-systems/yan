@@ -47,6 +47,7 @@ module.exports = function createWork({
       discardBackground,
       checkBackground,
       watchBackground,
+      ackBackground,
       shellRunning,
       backgroundRunning
     } = createShell({
@@ -240,7 +241,12 @@ module.exports = function createWork({
     failed
   );
   // 等一条后台指令结束：请求一直挂着（走总线不占连接），结束了才回；页面停了、关了，请求随之作罢
-  const handleWorkWatch = jsonRoute(async (body, req, res) => watchBackground(body.id, body.key, requestSignal(res), res), failed);
+  const handleWorkWatch = jsonRoute(
+    async (body, req, res) => watchBackground(body.id, body.key, requestSignal(res), res, String(body.delivery || "")),
+    failed
+  );
+  // 页面把结束回报写进对话目录后确认：桥接这才丢掉留存的回报正文
+  const handleWorkAck = jsonRoute(async body => ackBackground(body.id, String(body.key || ""), String(body.delivery || "")), failed);
   // 发指令前先问一声会不会拦。问而后行（没说档位的也算）问严的沙箱——会拦的照样请示，用户批了这一条就出沙箱跑；
   // 审而后行问宽的沙箱、往外发的几样与审查规则——会拦的交专司里的审查模型再判（见 src/15-tools/03-review.js），
   // 准了即带 reviewed 来跑；审查也不放行的（调桥接、藏字）标 hard，不必去问。kind 只给审查算「同类外发做过没有」
@@ -289,6 +295,7 @@ module.exports = function createWork({
       "POST /api/work/release": handleWorkRelease,
       "POST /api/work/check": handleWorkCheck,
       "POST /api/work/watch": handleWorkWatch,
+      "POST /api/work/ack": handleWorkAck,
       ...preview.routes,
       ...createFiles(work),
       ...createFind(work),

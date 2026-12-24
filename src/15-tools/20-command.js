@@ -176,17 +176,75 @@ function releaseForeground(conversationId, scope) {
 // 桥接那头等它结束再回话（/api/work/watch，走总线不占连接），结果照帮手回报的路子寄给这段对话（mailReport）：
 // 正作答就在回合边界递上，没在作答就另起一答。模型挂上就能收尾去睡，不必轮询；只等时刻则用 set_timer（见 23-timer.js）。
 // 页面刷新后重新等上（rewatchBackground）；桥接那头只报一回，几处页面同等着也不会叫醒两次
+// 后台结束回报确认：只有确认写进对话目录（chatBases）后才通知桥接丢掉留存正文，与 timer-ack 同一套口径
+const pendingBgAcks = new Map(),
+  ackingBgAcks = new Map();
+let pendingBgAckScope = null;
+function trackBgAck(delivery, item) {
+  if (pendingBgAckScope !== item.scope) {
+    pendingBgAcks.clear();
+    ackingBgAcks.clear();
+    pendingBgAckScope = item.scope;
+  }
+  pendingBgAcks.set(delivery, item);
+}
+function bgReportSaved(to, delivery, item = null) {
+  const base = chatBases.get(to);
+  if (!base) return false;
+  if (!item?.stopped && !base.includes(delivery)) return false;
+  if (item?.stopped && !base.includes(item.step)) return false;
+  try {
+    const parsed = JSON.parse(base);
+    if (item?.stopped)
+      return everyMessage(parsed).some(message => allSteps(message).some(s => s.id === item.step && s.bg?.state === "stopped"));
+    return (
+      timerReportSeen(parsed, delivery) ||
+      everyMessage(parsed).some(message => allSteps(message).some(s => s.bg?.report?.relay?.delivery === delivery))
+    );
+  } catch {
+    return false;
+  }
+}
+async function flushBackgroundAcks(targetId = "") {
+  const scope = bootstrap.store;
+  if (pendingBgAckScope !== scope) {
+    pendingBgAcks.clear();
+    ackingBgAcks.clear();
+    pendingBgAckScope = scope;
+    return;
+  }
+  for (const [delivery, item] of [...pendingBgAcks]) {
+    if (targetId && item.to !== targetId) continue;
+    if (ackingBgAcks.has(delivery) || remoteBusy.has(item.to)) continue;
+    if (!store.conversations.some(c => c.id === item.to)) {
+      pendingBgAcks.delete(delivery);
+      continue;
+    }
+    if (!bgReportSaved(item.to, delivery, item)) continue;
+    const token = {};
+    ackingBgAcks.set(delivery, token);
+    try {
+      const result = await bridge("/api/work/ack", { id: item.id, key: item.key, delivery });
+      if (result?.ok && pendingBgAckScope === scope && pendingBgAcks.get(delivery) === item) pendingBgAcks.delete(delivery);
+    } catch {
+    } finally {
+      if (ackingBgAcks.get(delivery) === token) ackingBgAcks.delete(delivery);
+    }
+    if (bootstrap.store !== scope || pendingBgAckScope !== scope) break;
+  }
+}
 /** @param {Conversation} conversation @param {Message} assistant @param {Step} step */
 function watchBackground(conversation, assistant, step) {
   if (bgWatches.has(step.id) || !step.bg) return;
   // 叫醒时用这段对话自己的模型（续答与记账都归它），不是页面此刻开着的那段的
   const controller = new AbortController(),
     scope = bootstrap.store,
-    profile = requestJob(conversation.id)?.profile || activeProfile(conversation);
+    profile = requestJob(conversation.id)?.profile || activeProfile(conversation),
+    watchDelivery = `bg:${step.id}`;
   bgWatches.set(step.id, controller);
   holdAwake();
   renderClepsydra();
-  bridge("/api/work/watch", { id: step.bg.id, key: step.bg.key }, controller.signal)
+  bridge("/api/work/watch", { id: step.bg.id, key: step.bg.key, delivery: watchDelivery }, controller.signal)
     .then(
       data => {
         if (data.superseded || bootstrap.store !== scope) return;
@@ -205,7 +263,13 @@ function watchBackground(conversation, assistant, step) {
         const fresh = !data.reported;
         if (fresh) step.output = trimOutput([step.output, commandOutput(data)].filter(Boolean).join("\n"));
         // 模型亲手按了结束、三秒里进程还没退出的：它此刻才退出，不必再叫醒一回（不然刚起的服务被自己再报一次）
-        if (data.stopped) return settleBackground(step, "stopped", data.exitCode, assistant);
+        if (data.stopped) {
+          if (fresh && step.bg.id && step.bg.key)
+            trackBgAck(watchDelivery, { id: step.bg.id, key: step.bg.key, to: conversation.id, step: step.id, scope, stopped: true });
+          settleBackground(step, "stopped", data.exitCode, assistant);
+          if (fresh) saveStore();
+          return;
+        }
         // 先把回报连同稳定投递号记在这一步上，再改签、再寄：页面若在「桥接回了」与「回报落盘」之间刷掉，
         // 开页时凭这一步把话续递出去；寄到之后凭投递号去重，不会因为刷新寄两回。
         const delivery = `bg:${step.id}`,
@@ -228,7 +292,11 @@ function watchBackground(conversation, assistant, step) {
             delivery,
             ...(step.gist ? { gist: step.gist } : {})
           };
-        if (fresh) step.bg.report = { text: report, relay };
+        if (fresh) {
+          step.bg.report = { text: report, relay };
+          if (step.bg.id && step.bg.key)
+            trackBgAck(delivery, { id: step.bg.id, key: step.bg.key, to: conversation.id, step: step.id, scope });
+        }
         settleBackground(step, "done", data.exitCode, assistant);
         if (!fresh) return;
         // 回报先落盘（签已经在 settleBackground 里改好），再交给收件口；落盘没赶上也还有这一步可凭
@@ -298,18 +366,25 @@ function bgStepOf(conversation, id) {
 // 把记号清掉。与定时到点同一条路：先有可恢复的回报，再确认送达，按稳定投递号去重。
 /** @param {Conversation} conversation */
 function settleBackgroundReports(conversation) {
-  let changed = false;
+  let changed = false,
+    ack = false;
   for (const message of conversation.messages || [])
     for (const step of allSteps(message)) {
       const stored = step.bg?.report;
       if (!stored) continue;
-      if (timerReportSeen(conversation, stored.relay.delivery, true)) {
+      const delivery = stored.relay?.delivery;
+      if (delivery && step.bg.id && step.bg.key && typeof chatBases === "object" && bgReportSaved(conversation.id, delivery)) {
+        trackBgAck(delivery, { id: step.bg.id, key: step.bg.key, to: conversation.id, step: step.id, scope: bootstrap.store });
+        ack = true;
+      }
+      if (timerReportSeen(conversation, delivery, true)) {
         delete step.bg.report;
         changed = true;
       } else {
         mailReport(conversation, { report: stored.text, step, profile: activeProfile(conversation), relay: stored.relay });
       }
     }
+  if (ack) void flushBackgroundAcks(conversation.id);
   if (changed) {
     markDirty(conversation.id);
     saveStoreSoon();

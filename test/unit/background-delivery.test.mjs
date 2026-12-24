@@ -146,3 +146,99 @@ test("前台转后台的编号写出途中断开：进程不会成为孤儿", { 
   await sleep(4500);
   assert.equal(fs.existsSync(path.join(root, "result.txt")), false, "孤儿进程不应再产生副作用");
 });
+
+test("带投递号的后台完成回报：写完但未确认前重连仍取回完整正文，确认后才报 reported", { timeout: 15000 }, async t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "yan-bg-ack-"));
+  const work = createWork({ archiveHome: () => root, workHome: () => root, toolEnv: env => env });
+  const routes = {
+    "/run": "POST /api/work/run",
+    "/watch": "POST /api/work/watch",
+    "/ack": "POST /api/work/ack"
+  };
+  const server = http.createServer((req, res) => work.routes[routes[req.url]](req, res));
+  await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
+  t.after(async () => {
+    server.closeAllConnections();
+    await new Promise(resolve => server.close(resolve));
+    fs.rmSync(root, { recursive: true, force: true, maxRetries: 50, retryDelay: 100 });
+  });
+  const post = (route, body) =>
+    fetch(`http://127.0.0.1:${server.address().port}${route}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body)
+    }).then(res => res.json());
+  const command =
+    process.platform === "win32"
+      ? "Write-Output start; Start-Sleep -Milliseconds 2500; Write-Output bg-ack-payload-123"
+      : "echo start; sleep 2.5; echo bg-ack-payload-123";
+  const job = await post("/run", {
+    workdir: root,
+    command,
+    background: true
+  });
+  assert.equal(job.running, true, "首报返回时指令仍应在运行");
+  const identity = { id: job.id, key: job.key, delivery: "bg:s1" };
+  // 模拟服务端响应已写完（onResponseSettled 收到 finished = true），但页面在落盘确认前丢失了这份响应
+  const first = await post("/watch", identity);
+  assert.equal(first.reported, undefined);
+  assert.equal(first.exitCode, 0);
+  assert.ok(first.stdout.includes("bg-ack-payload-123"), JSON.stringify(first));
+
+  // 未确认前重连：仍取回完整正文，不退化为 { reported: true }
+  const replay = await post("/watch", identity);
+  assert.equal(replay.reported, undefined);
+  assert.equal(replay.exitCode, 0);
+  assert.ok(replay.stdout.includes("bg-ack-payload-123"), JSON.stringify(replay));
+  assert.ok(replay.command, "重取的回报仍应带上原指令");
+
+  // 错误的投递号不能清掉待确认正文
+  assert.deepEqual(await post("/ack", { id: job.id, key: job.key, delivery: "bg:wrong" }), { ok: true, acked: false });
+  const stillThere = await post("/watch", identity);
+  assert.ok(stillThere.stdout.includes("bg-ack-payload-123"), JSON.stringify(stillThere));
+
+  // 正确投递号确认后：幂等，且后续监听只回 reported: true
+  assert.deepEqual(await post("/ack", identity), { ok: true, acked: true });
+  assert.deepEqual(await post("/ack", identity), { ok: true, acked: false });
+  const after = await post("/watch", identity);
+  assert.equal(after.reported, true);
+  assert.equal(after.stdout, undefined);
+});
+
+test("带投递号的并发监听：后挂的先拿完整回报，先挂的仍收 superseded", { timeout: 15000 }, async t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "yan-bg-ack-race-"));
+  const work = createWork({ archiveHome: () => root, workHome: () => root, toolEnv: env => env });
+  const routes = {
+    "/run": "POST /api/work/run",
+    "/watch": "POST /api/work/watch",
+    "/ack": "POST /api/work/ack"
+  };
+  const server = http.createServer((req, res) => work.routes[routes[req.url]](req, res));
+  await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
+  t.after(async () => {
+    server.closeAllConnections();
+    await new Promise(resolve => server.close(resolve));
+    fs.rmSync(root, { recursive: true, force: true, maxRetries: 50, retryDelay: 100 });
+  });
+  const post = (route, body) =>
+    fetch(`http://127.0.0.1:${server.address().port}${route}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body)
+    }).then(res => res.json());
+  const command =
+    process.platform === "win32"
+      ? "Write-Output ready; Start-Sleep -Milliseconds 2500; Write-Output race-ok"
+      : "echo ready; sleep 2.5; echo race-ok";
+  const job = await post("/run", { workdir: root, command, background: true });
+  assert.equal(job.running, true, "首报返回时指令仍应在运行");
+  const identity = { id: job.id, key: job.key, delivery: "bg:s1" };
+  const w1 = post("/watch", identity);
+  await sleep(100);
+  const w2 = post("/watch", identity);
+  const [r1, r2] = await Promise.all([w1, w2]);
+  assert.equal(r1.superseded, true, "先挂的监听在后挂的拿到回报后应让位");
+  assert.ok(r2.stdout.includes("race-ok"), JSON.stringify(r2));
+  assert.equal(r2.reported, undefined);
+  assert.deepEqual(await post("/ack", identity), { ok: true, acked: true });
+});
