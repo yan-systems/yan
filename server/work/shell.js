@@ -399,6 +399,9 @@ module.exports = function createShell({ toolEnv }) {
       }
     }
     if (res?.destroyed) return;
+    // 带投递号的监听已把结束回报留存等页面确认（pendingReport）：别的读者（同轮 check_command、没带投递号的老监听）
+    // 按已交付处理——只报结束、不重读正文，响应写完也不推进游标、不替它记已报过，这份账留给 ackBackground。
+    const awaitingAck = !!res && !delivery && !!job.pendingReport;
     // 一次交一段：从上次交到的位置起，至多 WORK_OUTPUT_LIMIT 字；交付到哪儿才把游标推到哪儿，下一回接着取，
     // 不把没交出去的那截悄悄跳过去。缓冲把还没交的那截挤掉了才报省略，并说清多少字没留住。
     const piece = (key, stderr = false) => {
@@ -420,8 +423,8 @@ module.exports = function createShell({ toolEnv }) {
     };
     // 人的终端按桥接收到的先后显示两路输出：all 就是这条合并流，stderr 不再另交一份。
     const terminal = job.terminal === true,
-      out = piece(terminal ? "all" : "out"),
-      err = terminal ? null : piece("err", true);
+      out = awaitingAck ? { text: "", next: job.read[terminal ? "all" : "out"], more: false } : piece(terminal ? "all" : "out"),
+      err = terminal ? null : awaitingAck ? { text: "", next: job.read.err, more: false } : piece("err", true);
     const report = {
       id: job.id,
       key: job.key,
@@ -451,13 +454,10 @@ module.exports = function createShell({ toolEnv }) {
         if (finished) {
           if (delivery && !report.running) {
             job.pendingReport = { delivery, seq: watchSeq, report: delivered, end };
-          } else {
+          } else if (!job.pendingReport) {
             advanceRead(job, end);
             // 监听回报记下获选的序号，分清让位的旧监听与写回报时刚接入的新监听。
-            if (!report.running) {
-              job.reported ||= watchSeq || true;
-              job.pendingReport = null;
-            }
+            if (!report.running) job.reported ||= watchSeq || true;
           }
         }
         job.reporting = null;
