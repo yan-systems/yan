@@ -157,6 +157,10 @@ await evalJs(
   `document.querySelector("#chatInput").value = "第三次"; document.querySelector("#chatInput").dispatchEvent(new Event("input")); document.querySelector("#chatSend").click(); true`
 );
 await waitFor(`document.querySelectorAll('.tool-step[data-status="pending"]').length === 1`);
+check(
+  "send button aria-label switches to stop",
+  (await evalJs(`document.querySelector("#chatSend").getAttribute("aria-label")`)) === "搁笔"
+);
 await evalJs(`document.querySelector("#chatSend").click(); true`);
 await sleep(400);
 const step3 = await evalJs(
@@ -164,7 +168,12 @@ const step3 = await evalJs(
 );
 check("stop settles pending step", step3.status === "skipped" && step3.meta === "已止" && !step3.hasButtons, JSON.stringify(step3));
 check("message stopped", (await evalJs(`[...document.querySelectorAll('.message.assistant')].at(-1)?.dataset.status`)) === "stopped");
-check("send button back to 寄", (await evalJs(`document.querySelector("#chatSend").textContent`)) === "寄");
+check(
+  "send button back to 寄",
+  (await evalJs(
+    `[document.querySelector("#chatSend").textContent, document.querySelector("#chatSend").title, document.querySelector("#chatSend").getAttribute("aria-label")].join("|")`
+  )) === "寄|寄出|寄出"
+);
 
 // ---- 场景 4：三档切到径行 + 多轮工具调用
 await evalJs(`document.querySelector("#openSettings")?.click() || document.querySelector('[data-open-settings]')?.click(); true`);
