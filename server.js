@@ -3,15 +3,18 @@ const http = require("node:http");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
+const { performance } = require("node:perf_hooks");
 const { createHash } = require("node:crypto");
 // 拼接规则（server/build.js）的修改时间变了就重新载入：页面脚本本是即时拼的，改拼法也不必重启桥接
 const BUILD_FILE = require.resolve("./server/build.js");
 const HOT_CACHE_TTL_MS = 1000;
+// 热路径节流取单调时钟：用 Date.now() 时系统时间一回拨，差值为负，缓存会被当成「刚检查过」而一直不刷新
+const hotNow = () => performance.now();
 let bundler = require(BUILD_FILE),
   bundlerStamp = fs.statSync(BUILD_FILE).mtimeMs,
-  bundlerCheckedAt = Date.now();
+  bundlerCheckedAt = hotNow();
 function currentBundler() {
-  const now = Date.now();
+  const now = hotNow();
   if (now - bundlerCheckedAt < HOT_CACHE_TTL_MS) return bundler;
   bundlerCheckedAt = now;
   const stamp = fs.statSync(BUILD_FILE).mtimeMs;
@@ -135,10 +138,10 @@ const STARTED_AT = Date.now();
 // 更新执行器留在程序目录里的一次性口令：只有它拉起的那一只桥接拿得到（开机读走即删），
 // 执行器据此把自己人与占着同一端口的另一份言分开，不必拿版本与启动时刻去猜
 const LAUNCH_TOKEN = require("./server/update.js").takeLaunchToken(ROOT);
-let staleCache = { at: 0, value: false },
-  bundleHashCache = { at: 0, stamp: "", hash: "" };
+let staleCache = { at: -Infinity, value: false },
+  bundleHashCache = { at: -Infinity, stamp: "", hash: "" };
 function bridgeStale() {
-  const now = Date.now();
+  const now = hotNow();
   if (now - staleCache.at < HOT_CACHE_TTL_MS) return staleCache.value;
   staleCache = {
     at: now,
@@ -147,7 +150,7 @@ function bridgeStale() {
   return staleCache.value;
 }
 function currentBundleHash() {
-  const now = Date.now();
+  const now = hotNow();
   if (now - bundleHashCache.at < HOT_CACHE_TTL_MS && bundleHashCache.hash) return bundleHashCache.hash;
   const stamp = currentBundler().scriptStamp();
   if (stamp !== bundleHashCache.stamp || !bundleHashCache.hash) {
@@ -360,7 +363,7 @@ function publicStaticTarget(requested) {
 function serveBundle(req, res, urlPath) {
   const entry = BUNDLES[urlPath];
   if (!entry) return false;
-  const now = Date.now();
+  const now = hotNow();
   let cached = BUNDLE_CACHE.get(urlPath);
   if (!cached || now - cached.checkedAt >= HOT_CACHE_TTL_MS) {
     const bundle = entry.build();
