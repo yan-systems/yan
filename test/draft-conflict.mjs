@@ -167,10 +167,17 @@ try {
   })()`);
   await evalJs(put("CAS A independent"));
   await waitFor(`window.__draftCas.gated===1`);
+  await bs("Page.bringToFront");
   await be(put("CAS B independent"));
+  await until(() => be(`__yanState().drafts["cas-editor"]?.text === "CAS B independent"`));
   await until(async () => {
     const config = JSON.parse(readFileSync(HOME + "/配置.json", "utf8"));
     return config.drafts["cas-editor"]?.text === "CAS B independent";
+  }).catch(async error => {
+    // 盘上没有时把 B 页此刻的草稿一并报出，分清是输入没落进页里还是写盘没成
+    throw Error(
+      `${error.message}；B 页 ${await be(`JSON.stringify(__yanState().drafts["cas-editor"] || null)`)}，盘上 ${JSON.stringify(readDrafts())}`
+    );
   });
   await evalJs(`window.__draftCas.release(); true`);
   await waitFor(`window.__draftCas.conflicts>0`);

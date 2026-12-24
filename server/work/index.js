@@ -184,14 +184,15 @@ module.exports = function createWork({
       reviewed = body.permission === "review" && body.reviewed === true,
       // macOS 上严档沙箱再加一道 seatbelt：静态筛查管不住脚本里现拼的写盘路径（见 server/work/shell.js）
       seatbelt = strictBox(body);
-    const unreviewable = reviewed && sandbox.screenUnreviewable(command);
+    const scan = reviewed || boxed || body.permission === "review" ? sandbox.scanCommand(command) : null;
+    const unreviewable = reviewed && sandbox.screenUnreviewable(command, { scan });
     if (unreviewable) throw Error(`审查拒绝：${unreviewable}`);
     if (boxed && !reviewed) {
-      const why = looseTier(body) ? sandbox.screenLoose(command) : sandbox.screenCommand(command, workdir);
+      const why = looseTier(body) ? sandbox.screenLoose(command, { scan }) : sandbox.screenCommand(command, workdir, { scan });
       if (why) throw Error(why);
     }
     if (body.permission === "review" && !reviewed) {
-      const why = sandbox.screenAutoReview(command, { workdir });
+      const why = sandbox.screenAutoReview(command, { workdir, scan });
       if (why) throw Error(why);
     }
     if (body.background === true) {
@@ -247,13 +248,14 @@ module.exports = function createWork({
     const workdir = resolveWorkdir(body.workdir),
       command = String(body.command || "");
     if (body.permission === "review") {
-      // workdir 要传给审查规则：预检与真跑判的必须是同一条规则，否则会「预检放行、执行回绝」，也送不到审查模型
-      const system = body.sandbox === true ? sandbox.screenLoose(command) : null,
-        egress = sandbox.egressOf(command),
-        ruled = sandbox.screenAutoReview(command, { workdir }),
+      // 同一条指令复用一次词法扫描；workdir 要传给审查规则：预检与真跑判的必须是同一条规则
+      const scan = sandbox.scanCommand(command),
+        system = body.sandbox === true ? sandbox.screenLoose(command, { scan }) : null,
+        egress = sandbox.egressOf(command, { scan }),
+        ruled = sandbox.screenAutoReview(command, { workdir, scan }),
         // 两条规则都命中时都写上：审查看到的是完整的一把尺
         why = [system, egress?.why, ruled].filter(Boolean).join("；");
-      const hard = !!sandbox.screenUnreviewable(command) || !!sandbox.screenStoreCommand(command, storeRoot(), workdir);
+      const hard = !!sandbox.screenUnreviewable(command, { scan }) || !!sandbox.screenStoreCommand(command, storeRoot(), workdir);
       return {
         why,
         kind: egress ? egress.kind : "",

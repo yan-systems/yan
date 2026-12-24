@@ -54,16 +54,19 @@ module.exports = function createUsage({ file, route = jsonRoute }) {
     clearTimeout(group.timer);
     try {
       const state = read(target),
+        seen = new Set(state.batches),
         results = [];
       let dirty = false;
       for (const item of group.items) {
-        const result = apply(state, item.body);
+        const result = apply(state, item.body, seen);
         dirty ||= result.changed;
         results.push(result.duplicate ? { ok: true, duplicate: true } : { ok: true });
       }
       if (dirty) {
         fs.mkdirSync(path.dirname(target), { recursive: true });
-        const { days, batches, corrupt } = state;
+        const { days, corrupt } = state;
+        // 只记最近的批次回执，防止长期运行下用量簿无限增长；整批写盘前截一次即可。
+        const batches = [...seen].slice(-10000);
         if (corrupt) fs.writeFileSync(target + "." + uniqueStamp() + ".bad", corrupt, { flag: "wx", flush: true });
         writeAtomic(target, JSON.stringify({ 言: "用量", days, batches }, null, 1), true);
       }
@@ -72,10 +75,10 @@ module.exports = function createUsage({ file, route = jsonRoute }) {
       for (const item of group.items) item.reject(error);
     }
   }
-  function apply(state, body) {
+  function apply(state, body, seen) {
     const days = state.days;
     const batchId = typeof body.batchId === "string" && /^[\w-]{1,100}$/.test(body.batchId) ? body.batchId : "";
-    if (batchId && state.batches.includes(batchId)) return { changed: false, duplicate: true };
+    if (batchId && seen.has(batchId)) return { changed: false, duplicate: true };
     let changed = false;
     for (const item of Array.isArray(body.items) ? body.items : []) {
       if (!item || typeof item !== "object") continue;
@@ -88,8 +91,7 @@ module.exports = function createUsage({ file, route = jsonRoute }) {
       row[kind] = (Number(row[kind]) || 0) + n;
       changed = true;
     }
-    // 只记最近的批次回执，防止长期运行下用量簿无限增长。
-    if (changed && batchId) state.batches = [...state.batches.slice(-9999), batchId];
+    if (changed && batchId) seen.add(batchId);
     return { changed, duplicate: false };
   }
   const handleAdd = route(
