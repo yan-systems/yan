@@ -75,17 +75,29 @@ try {
   );
 
   // 往下回到 80px 内即接着跟，不要求追上正在长的最后一像素。
-  // 不同平台的原生滚轮位移可能有倍率和取整。
-  // 根据实际离底距离逐步靠近，不假定滚轮的每一 delta 都等于一个像素。
-  let beforeDown = await evalJs(gap);
-  for (let i = 0; i < 12 && beforeDown <= 80; i++) {
-    await wheel(-24);
-    beforeDown = await evalJs(gap);
+  // 不同平台的原生滚轮位移可能有倍率和取整（macOS 上一单位 delta 折成十几像素）。
+  // 先用一小步 delta 量出它在这儿折成多少像素，再按实测倍率逐步靠近。
+  async function wheelGap(deltaY) {
+    await wheel(deltaY);
+    // 滚轮可能带平滑滚动：等离底距离停稳再读，免得把途中的数当成落点
+    let last = await evalJs(gap);
+    for (let i = 0; i < 10; i++) {
+      await frames();
+      const next = await evalJs(gap);
+      if (next === last) return next;
+      last = next;
+    }
+    return last;
   }
-  let near = beforeDown;
+  let beforeDown = await evalJs(gap);
+  for (let i = 0; i < 12 && beforeDown <= 80; i++) beforeDown = await wheelGap(-24);
+  let near = beforeDown,
+    pxPerDelta = 0;
   for (let i = 0; i < 80 && near >= 80; i++) {
-    await wheel(Math.min(24, Math.max(1, Math.floor((near - 60) / 4))));
-    near = await evalJs(gap);
+    const before = near,
+      step = pxPerDelta ? Math.min(24, Math.max(1, Math.floor((near - 60) / pxPerDelta))) : 8;
+    near = await wheelGap(step);
+    if (before > near) pxPerDelta = (before - near) / step;
   }
   const followed = await grow("A");
   check(

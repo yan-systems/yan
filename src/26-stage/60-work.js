@@ -312,28 +312,32 @@ function workRenderTableEditor(tab, draft, trigger = null) {
   let colCount = cols,
     activeRow = 0,
     activeCol = 0;
-  const syncText = (force = false) => {
+  // 按行缓存序列化结果：每次按键只重算改到的那一行，不再每键把 800 行全量 JSON.stringify 一遍
+  const rowEntry = r => {
+    const row = rows[r],
+      orig = originals[r];
+    if (!orig) return { index: -1, text: serializeDelimitedRow(row, split) };
+    let end = row.length;
+    while (end > orig.width && row[end - 1] === "") end--;
+    const cells = end === row.length ? row : row.slice(0, end);
+    return {
+      index: orig.index,
+      text: orig.key === JSON.stringify(cells) ? orig.raw : serializeDelimitedRow(cells, split)
+    };
+  };
+  let rowEntries = rows.map((_, r) => rowEntry(r));
+  const flushEntries = (dirtyRow = -1, force = false) => {
     if (!force && !parsed.rows.length && rows.length === 1 && colCount === 1 && !rows[0][0]) {
       draft.text = "";
       return workPaintTabs();
     }
-    const entries = rows.map((row, r) => {
-      const orig = originals[r];
-      // 新添的行照当前表格宽度写满；本来就在文件里的行，末尾新补出来的空格不算数据，丢掉。
-      // 但至少留到原行本来有的列：原行末列是空的（如 "a,b,"）也得保住，那一列在原文里是有的
-      if (!orig) return { index: -1, text: serializeDelimitedRow(row, split) };
-      let end = row.length;
-      while (end > orig.width && row[end - 1] === "") end--;
-      const cells = end === row.length ? row : row.slice(0, end);
-      return {
-        index: orig.index,
-        text: orig.key === JSON.stringify(cells) ? orig.raw : serializeDelimitedRow(cells, split)
-      };
-    });
+    if (dirtyRow >= 0 && dirtyRow < rows.length) rowEntries[dirtyRow] = rowEntry(dirtyRow);
+    else rowEntries = rows.map((_, r) => rowEntry(r));
     // 逐条接回原文而不是 join("\n")：记录之间的物理空行、记录内的换行与原换行风格都留着
-    draft.text = rebuildDelimited(source, parsed.spans, entries, parsed.trailingNewline);
+    draft.text = rebuildDelimited(source, parsed.spans, rowEntries, parsed.trailingNewline);
     workPaintTabs();
   };
+  const syncText = (force = false) => flushEntries(-1, force);
   const render = (focusAt = null) => {
     const position = workCapturePosition(),
       head = rows[0]
@@ -381,7 +385,7 @@ function workRenderTableEditor(tab, draft, trigger = null) {
         c = Number(cell.dataset.col),
         val = workCellText(cell);
       if (rows[r]) rows[r][c] = val;
-      syncText(true);
+      flushEntries(r, true);
     });
     stage.querySelector(".work-table-actions")?.addEventListener("click", event => {
       const btn = /** @type {HTMLElement|null} */ (/** @type {Element} */ (event.target).closest("[data-table-action]"));

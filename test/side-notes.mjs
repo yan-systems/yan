@@ -419,6 +419,10 @@ await waitFor(
   `(d => d?.dataset.state === "live" && d.open)([...document.querySelectorAll("#sideMessages .message.assistant")].at(-1)?.querySelector(".reasoning"))`,
   3000
 );
+check(
+  "side send button aria-label switches to stop",
+  (await evalJs(`document.querySelector("#sideSend").getAttribute("aria-label")`)) === "搁笔"
+);
 await evalJs(
   `[...document.querySelectorAll("#sideMessages .message.assistant")].at(-1).querySelector(".reasoning > summary").click(); true`
 );
@@ -433,7 +437,12 @@ check(
   )
 );
 await waitFor(`[...document.querySelectorAll("#sideMessages .message.assistant")].at(-1)?.dataset.status === "complete"`);
-check("side seal muted again after sending", await evalJs(`document.querySelector("#sideSend").classList.contains("empty")`));
+check(
+  "side seal muted again after sending",
+  (await evalJs(
+    `[document.querySelector("#sideSend").classList.contains("empty"), document.querySelector("#sideSend").title, document.querySelector("#sideSend").getAttribute("aria-label")].join("|")`
+  )) === "true|寄出|寄出"
+);
 // 同一条回复里同样的词出现两次，注的是第二处：重画后仍落在第二处（记着第几次出现）
 await evalJs(`document.querySelector("#sideClose").click(); true`);
 await sendMain("PLAIN SAMEWORD", 4);

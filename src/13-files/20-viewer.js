@@ -1083,9 +1083,13 @@ function rebuildDelimited(text, spans, entries, trailingNewline = false) {
       lastEmitted = -1;
     }
   }
-  // 末尾只接最后一个原记录之后的换行：再往后是被删掉的那些记录，不能整段带回来
-  if (kept) out += (text.slice(spans[lastOriginal][1]).match(/^[\r\n]*/) || [""])[0];
-  else if (trailingNewline) out += "\n";
+  // 末尾只接最后一个原记录之后的换行：再往后是被删掉的那些记录，不能整段带回来（用指针免得切出数 MB 剩余文本）
+  if (kept) {
+    const start = spans[lastOriginal][1];
+    let end = start;
+    while (end < text.length && (text.charCodeAt(end) === 13 || text.charCodeAt(end) === 10)) end++;
+    if (end > start) out += text.slice(start, end);
+  } else if (trailingNewline) out += "\n";
   return out;
 }
 /** @param {boolean} [stop] 点的是 ×：摊着的若是正放的那一曲，一并停下；别的关法只收起，正放着的挂上顶栏接着放 */
