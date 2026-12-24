@@ -262,7 +262,7 @@ test("备份先读同一份冷行迹：视图共用读取，接回后仍重画�
   assert.equal(JSON.parse(await backup.text()).conversations[0].messages[1].reasoning, piece.reasoning, "备份带回了思绪");
   try {
     assert.deepEqual(painted, ["chat", "helper", "side"], "视图也须收到就绪通知");
-    assert.deepEqual(calls.slice(1), [["/api/work/watch", { id: "bg1", key: "k1" }]], "共读一次，旧后台重新监听一次");
+    assert.deepEqual(calls.slice(1), [["/api/work/watch", { id: "bg1", key: "k1", delivery: "bg:s1" }]], "共读一次，旧后台重新监听一次");
     assert.equal(f.bgWatches.has("s1"), true);
   } finally {
     releaseWatch?.({ superseded: true });

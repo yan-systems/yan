@@ -374,8 +374,16 @@ module.exports = function createShell({ toolEnv }) {
     release?.();
     return { released: !!release };
   }
+  // 推进已交付位置：只往前走，避免确认迟到时把 check_command 已读到的位置拉回去
+  function advanceRead(job, end) {
+    job.read = {
+      out: Math.max(job.read.out, end.out),
+      err: Math.max(job.read.err, end.err),
+      all: Math.max(job.read.all, end.all)
+    };
+  }
   // 等到指令结束、输出停了一会儿（服务器起好了往往就不再出声）或时间到；交出去的是上次取过之后的新输出
-  async function backgroundReport(job, waitMs, res, watchSeq = 0) {
+  async function backgroundReport(job, waitMs, res, watchSeq = 0, delivery = "") {
     const start = Date.now(),
       until = start + waitMs;
     while (!res?.destroyed && Date.now() < until && job.exitCode === null && Date.now() - Math.max(job.grew, start) < 1500)
@@ -391,6 +399,9 @@ module.exports = function createShell({ toolEnv }) {
       }
     }
     if (res?.destroyed) return;
+    // 带投递号的监听已把结束回报留存等页面确认（pendingReport）：别的读者（同轮 check_command、没带投递号的老监听）
+    // 按已交付处理——只报结束、不重读正文，响应写完也不推进游标、不替它记已报过，这份账留给 ackBackground。
+    const awaitingAck = !!res && !delivery && !!job.pendingReport;
     // 一次交一段：从上次交到的位置起，至多 WORK_OUTPUT_LIMIT 字；交付到哪儿才把游标推到哪儿，下一回接着取，
     // 不把没交出去的那截悄悄跳过去。缓冲把还没交的那截挤掉了才报省略，并说清多少字没留住。
     const piece = (key, stderr = false) => {
@@ -412,8 +423,8 @@ module.exports = function createShell({ toolEnv }) {
     };
     // 人的终端按桥接收到的先后显示两路输出：all 就是这条合并流，stderr 不再另交一份。
     const terminal = job.terminal === true,
-      out = piece(terminal ? "all" : "out"),
-      err = terminal ? null : piece("err", true);
+      out = awaitingAck ? { text: "", next: job.read[terminal ? "all" : "out"], more: false } : piece(terminal ? "all" : "out"),
+      err = terminal ? null : awaitingAck ? { text: "", next: job.read.err, more: false } : piece("err", true);
     const report = {
       id: job.id,
       key: job.key,
@@ -432,28 +443,47 @@ module.exports = function createShell({ toolEnv }) {
       err: terminal ? job.read.err : err.next,
       all: terminal ? out.next : job.read.all
     };
-    if (!res) job.read = end;
+    const delivered = delivery && !report.running ? { ...report, command: job.command, ...(job.stopped ? { stopped: true } : {}) } : report;
+    if (!res) advanceRead(job, end);
     else {
-      // 查看与监听共用一份输出：一次只交一份，写完才推进到这份快照的末尾；断线就让下一请求照旧领取。
+      // 查看与监听共用一份输出：一次只交一份；带投递号的监听结束回报在收到页面确认（ackBackground）前先留着正文，
+      // 防止响应写进已断开的连接后重连只拿到「已报过」而丢掉回报；其余情况照旧写完即推进。
       let release;
       job.reporting = new Promise(resolve => (release = resolve));
       onResponseSettled(res, finished => {
         if (finished) {
-          job.read = end;
-          // 监听回报记下获选的序号，分清让位的旧监听与写回报时刚接入的新监听。
-          if (!report.running) job.reported ||= watchSeq || true;
+          if (delivery && !report.running) {
+            job.pendingReport = { delivery, seq: watchSeq, report: delivered, end };
+          } else if (!job.pendingReport) {
+            advanceRead(job, end);
+            // 监听回报记下获选的序号，分清让位的旧监听与写回报时刚接入的新监听。
+            if (!report.running) job.reported ||= watchSeq || true;
+          }
         }
         job.reporting = null;
         release();
       });
     }
-    return report;
+    return delivered;
   }
   // 尚未把编号交给页面便断开：无人能再凭编号叫停它，立即撤去并收掉进程。
   function discardBackground(job) {
     backgroundJobs.delete(job.id);
+    job.pendingReport = null;
     job.reported = true;
     killTree(job.child);
+  }
+  // 页面把结束回报写进对话目录后凭投递号确认：这时才丢掉留存正文并记成已报过，重复确认按幂等处理。
+  function ackBackground(id, key, delivery) {
+    const job = backgroundJobs.get(String(id || ""));
+    if (!job || (key && job.key !== key)) return { ok: true, acked: false };
+    if (terminalLeases.has(job) && key !== job.key) throw Error("终端指令编号已失效");
+    const ackId = typeof delivery === "string" ? delivery.slice(0, 200) : "";
+    if (!job.pendingReport || !ackId || job.pendingReport.delivery !== ackId) return { ok: true, acked: false };
+    advanceRead(job, job.pendingReport.end);
+    job.reported ||= job.pendingReport.seq || true;
+    job.pendingReport = null;
+    return { ok: true, acked: true };
   }
   // 桥接退出（正常退与信号终止）时的收口在模块那层，见上面的 armExitHooks
   // check_command：取后台指令的新输出；stop 时先收掉它（最多等三秒）
@@ -489,10 +519,12 @@ module.exports = function createShell({ toolEnv }) {
   }
   // 等后台指令结束再回话：页面据此叫醒模型，不必轮询。后挂的监听优先，先前的等到回报写完才作罢；
   // 若优先的监听断开，由还在等的接替。模型自己用 check_command 看到它结束也算报过（页面只改签，不叫醒）。
-  async function watchBackground(id, key, signal, res) {
+  // 带 delivery（bg:<步骤 id>）时，结束回报须等页面落盘后调 ackBackground 确认才丢；未确认前重连可取回同一份正文。
+  async function watchBackground(id, key, signal, res, delivery = "") {
     const job = backgroundJobs.get(String(id || ""));
     if (!job || (key && job.key !== key)) return { id, lost: true, ...(evictedJobs.has(String(id)) ? { evicted: true } : {}) };
     if (terminalLeases.has(job) && key !== job.key) return { id, lost: true };
+    const ackId = typeof delivery === "string" ? delivery.slice(0, 200) : "";
     const reported = () => ({ id, reported: true, exitCode: job.exitCode });
     if (job.reported) return reported();
     const watches = (job.watches ??= new Set()),
@@ -512,8 +544,32 @@ module.exports = function createShell({ toolEnv }) {
         if (job.reported) return typeof job.reported === "number" && job.reported > seq ? { id, superseded: true } : reported();
         // 先等正在写的响应结清；否则等最后挂上的监听领取或离开。
         const pending = job.reporting || [...watches].at(-1);
-        if (pending === gone)
-          return { ...(await backgroundReport(job, 0, res, seq)), command: job.command, ...(job.stopped ? { stopped: true } : {}) };
+        if (pending === gone) {
+          if (job.pendingReport) {
+            if (job.pendingReport.seq > seq || (ackId && job.pendingReport.delivery !== ackId)) return { id, superseded: true };
+            const snapshot = job.pendingReport;
+            let release;
+            job.reporting = new Promise(resolve => (release = resolve));
+            onResponseSettled(res, finished => {
+              if (finished && job.pendingReport === snapshot) {
+                if (ackId) snapshot.seq = seq;
+                else {
+                  advanceRead(job, snapshot.end);
+                  job.reported ||= seq || true;
+                  job.pendingReport = null;
+                }
+              }
+              job.reporting = null;
+              release();
+            });
+            return snapshot.report;
+          }
+          return {
+            ...(await backgroundReport(job, 0, res, seq, ackId)),
+            command: job.command,
+            ...(job.stopped ? { stopped: true } : {})
+          };
+        }
         await Promise.race([pending, gone]);
       }
       return { id, superseded: true };
@@ -532,6 +588,7 @@ module.exports = function createShell({ toolEnv }) {
     discardBackground,
     checkBackground,
     watchBackground,
+    ackBackground,
     // 还有后台指令在跑：言.exe 起的桥接据此不随页面退出（见 server.js 的 --exit-with-page）
     shellRunning: () => runningShells.size > 0,
     backgroundRunning: () => [...backgroundJobs.values()].some(job => job.exitCode === null)

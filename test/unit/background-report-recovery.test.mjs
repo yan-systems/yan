@@ -148,3 +148,61 @@ test("开页时：还没送到的回报续递一次，已经送到的清掉记�
   assert.equal(f.sent().length, 1, "已经送到就不再寄");
   assert.equal(step.bg.report, undefined, "记号清掉");
 });
+
+test("后台回报确认：未写进对话目录前不确认，落盘后按投递号确认且只确认一次", async () => {
+  const f = load([
+    "watchBackground",
+    "flushBackgroundAcks",
+    "chatBases",
+    "bootstrap",
+    `calls: () => window.__ackCalls`,
+    `setup: (c, a, step) => {
+      window.YAN_PROMPTS = { work: { bgDone: "后台 {{id}} 结束：{{stdout}}" } };
+      bootstrap.store = { root: "A" };
+      store = { settings: { activeProfileId: "p" }, profiles: [{ id: "p" }], conversations: [c] };
+      activeProfile = () => ({ id: "p" });
+      requestJob = () => null;
+      remoteBusy.clear();
+      window.__ackCalls = [];
+      bridge = async (route, body) => {
+        window.__ackCalls.push([route, body]);
+        if (route === "/api/work/ack") return { ok: true, acked: true };
+        return { id: "bg1", key: "k", running: false, exitCode: 0, stdout: "done", stderr: "", durationMs: 5, command: "echo hi" };
+      };
+      holdAwake = () => {};
+      renderClepsydra = () => {};
+      refreshSteps = () => {};
+      workQueueRefresh = () => {};
+      markDirty = () => {};
+      saveStoreSoon = () => {};
+      saveStore = () => {};
+      mailReport = () => {};
+    }`
+  ]);
+  const step = {
+      id: "s1",
+      name: "run_command",
+      status: "running",
+      title: "echo hi",
+      output: "",
+      bg: { id: "bg1", key: "k", state: "running" }
+    },
+    assistant = { id: "a", role: "assistant", status: "streaming", content: "", steps: [step] },
+    conversation = { id: "c", messages: [assistant] };
+  f.setup(conversation, assistant, step);
+  f.watchBackground(conversation, assistant, step);
+  await tick();
+  assert.deepEqual(f.calls(), [["/api/work/watch", { id: "bg1", key: "k", delivery: "bg:s1" }]]);
+
+  // 还没落盘（chatBases 里无该回报）：flushBackgroundAcks 不确认
+  await f.flushBackgroundAcks("c");
+  assert.equal(f.calls().length, 1, "未写进对话目录前不得确认");
+
+  // 落盘后（chatBases 里有 step.bg.report）：确认一次并从待确认表移除
+  f.chatBases.set("c", JSON.stringify(conversation));
+  await f.flushBackgroundAcks("c");
+  assert.deepEqual(f.calls().slice(1), [["/api/work/ack", { id: "bg1", key: "k", delivery: "bg:s1" }]]);
+
+  await f.flushBackgroundAcks("c");
+  assert.equal(f.calls().length, 2, "确认成功后不重复发 ack");
+});
