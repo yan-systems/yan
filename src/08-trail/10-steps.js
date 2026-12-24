@@ -301,9 +301,9 @@ function workStepHtml(step, title) {
   return `<div class="tool-step${folded ? " folded" : ""}${foldable ? " foldable" : ""}${step.readOnly ? " is-read-only" : ""}" data-tool="${escapeHtml(step.name)}" data-step-id="${escapeHtml(step.id)}" data-status="${escapeHtml(status)}">${stepHeadHtml(`${trailLabelHtml(step.name, toolLabel(step.name))}<span class="tool-title${command && !gist ? " tool-cmd" : ""}" title="${escapeHtml(title)}">${escapeHtml(gist || title)}</span><span class="tool-meta" title="">${meta}</span>${stepStateHtml(status, (command || step.name === "check_command") && typeof step.exitCode === "number" && step.exitCode !== 0)}`, foldable, folded)}${body}</div>`;
 }
 // 步骤有了变动（入册、跑完、请示、帮手有进展）：照这一答此刻的样子重画，工作条与差遣面板跟着更新
-/** @param {Message} assistant */
-function refreshSteps(assistant) {
-  paintMessage(assistant);
+/** @param {Message} assistant @param {{ notes?: boolean }} [options] */
+function refreshSteps(assistant, options) {
+  paintMessage(assistant, options);
   renderHelperBar();
   renderHelperPanel();
 }

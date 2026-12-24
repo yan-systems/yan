@@ -70,7 +70,7 @@ function syncList(host, parts, animate = false) {
 }
 
 // 页上这条回复（正文或旁注里）照它此刻的样子重画；不在页上就不画。返回画到的那一条
-/** @param {Message} message @param {{ steps?: boolean }} [options] */
+/** @param {Message} message @param {{ steps?: boolean, notes?: boolean }} [options] */
 function paintMessage(message, options = {}) {
   const article = document.querySelector(`[data-message="${CSS.escape(message.id)}"]`);
   if (article?.classList.contains("assistant") && !article.classList.contains("compacted"))
@@ -90,10 +90,14 @@ function branchFor(message) {
 /**
  * @param {HTMLElement} article
  * @param {Message} message
- * @param {{ steps?: boolean, side?: boolean, branch?: any }} [options]
- *   steps 为假：只是正文、思绪多写了几个字（流式逐帧），步骤没动，不必逐步核对；side：旁注里的答，动作不同、不标旁注数
+ * @param {{ steps?: boolean, notes?: boolean, side?: boolean, branch?: any }} [options]
+ *   steps 为假：只是正文、思绪多写了几个字（流式逐帧），步骤没动，不必逐步核对；notes 为假：仅刷帮手进展等不碰正文/思绪的重画，不必重落旁注锚点；side：旁注里的答，动作不同、不标旁注数
  */
-function paintAssistant(article, message, { steps = true, side = !!article.closest("#sideMessages"), branch = undefined } = {}) {
+function paintAssistant(
+  article,
+  message,
+  { steps = true, notes = true, side = !!article.closest("#sideMessages"), branch = undefined } = {}
+) {
   if (branch === undefined) branch = side ? null : branchFor(message);
   const status = message.status || "complete",
     canResume = !side && canResumeAnswer(currentConversation(), message),
@@ -118,7 +122,7 @@ function paintAssistant(article, message, { steps = true, side = !!article.close
   // 写完落印：只在眼看着它写完时盖一下，重画出来的旧答不再盖
   if (was === "streaming" && status === "complete") article.querySelector(".meta-seal")?.classList.add("stamped");
   article._painted = true;
-  if (status !== "streaming" && !side && article.isConnected) decorateNoteAnchors(article);
+  if (status !== "streaming" && notes && !side && article.isConnected) decorateNoteAnchors(article);
 }
 /**
  * 回复的身子：思绪、行迹、正文、成品、改动、出处
@@ -498,12 +502,12 @@ function paintTimeline(body, source, o) {
     reasoning = String(source.reasoning || ""),
     base = last ? last.at : 0,
     thinking = reasoningLive({ .../** @type {Message} */ (source), content: o.visible }),
-    // 已收尾的字会挂在节点上久留：另抄一份免得每组钉住一份当时的整串；流式中每帧跳过摊平复制，收尾再抄（见 ownCopy）
-    rawThought = reasoning.slice(groups.reduce((max, group) => Math.max(max, group.rat), 0)).trim(),
-    thought = o.live ? rawThought : ownCopy(rawThought),
+    // 已收尾的字会挂在节点上久留：另抄一份免得每组钉住一份当时的整串；流式中每帧跳过摊平复制，收尾再抄；并进上一组的那份只判空，不必抄（见 ownCopy）
+    tailThought = reasoning.slice(groups.reduce((max, group) => Math.max(max, group.rat), 0)).trim(),
     rawSaid = o.visible.slice(base),
-    said = o.live ? rawSaid : ownCopy(rawSaid);
-  const merged = !!(o.merge && o.live && last && thought && reasoning.slice(last.rfrom, last.rat).trim());
+    said = o.live ? rawSaid : ownCopy(rawSaid),
+    merged = !!(o.merge && o.live && last && tailThought && reasoning.slice(last.rfrom, last.rat).trim()),
+    thought = merged || !tailThought ? "" : o.live ? tailThought : ownCopy(tailThought);
   /** @type {Part[]} */
   const parts = groups.map((group, i) => {
     const tip = i === groups.length - 1;

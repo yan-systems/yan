@@ -192,8 +192,11 @@ await waitFor(
   })()`,
   5000
 );
-// 确认前提是题头真的可见，再同步滚动监听并独立检查按钮，不能等待按钮消失来掩盖回归。
-await evalJs(`document.querySelector("#chatScroll").dispatchEvent(new Event("scroll")); true`);
+// 确认前提是题头真的可见，再派发滚动并等这一帧的合批判定（scroll 监听里的 syncRunningHead 与 syncOutline 同走 rAF），
+// 随后独立检查按钮；不等「按钮消失」这个条件，免得把回归掩盖过去。
+await evalJs(
+  `(h => { h.dispatchEvent(new Event("scroll")); return new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))); })(document.querySelector("#chatScroll"))`
+);
 check("while the trail head is on screen no fold button floats", !(await foldShown()));
 await evalJs(
   `(() => { const host = document.querySelector("#chatScroll"), summary = document.querySelector(".message.assistant .tool-stack > summary"); host.scrollTop += summary.getBoundingClientRect().top - host.getBoundingClientRect().top + 160; host.dispatchEvent(new Event("scroll")); })(); true`
