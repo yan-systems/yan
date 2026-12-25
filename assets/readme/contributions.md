@@ -2,6 +2,7 @@
 
 Upstream contributions collected from public GitHub records and maintainer-selected contributions. / 言参与的上游贡献，自动发现与人工补录。
 
+- [duriantaco/skylos #1397](https://github.com/duriantaco/skylos/pull/1397) — fix(init): preserve pyproject.toml line endings
 - [tokio-rs/tokio #8891](https://github.com/tokio-rs/tokio/pull/8891) — stream: cancel timeout when the stream ends
 - [umputun/ralphex #515](https://github.com/umputun/ralphex/pull/515) — fix(git): report a staged case-twin of the plan as dirty
 - [py-pdf/pypdf #4609](https://github.com/py-pdf/pypdf/pull/4609) — ENH: \_cmap.py: Derive an encoding from an embedded truetype fontfile
