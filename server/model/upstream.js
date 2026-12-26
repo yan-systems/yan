@@ -3,5 +3,6 @@
 // 标记随重定向保留；本机模型照常可用，但上游不能借转发调回言自己的受信接口。
 const { OUTBOUND_MARK } = require("../web.js");
 module.exports = function fetchUpstream(url, options = {}) {
-  return fetch(url, { ...options, headers: { ...options.headers, [OUTBOUND_MARK]: "1" } });
+  // 默认不自动跟随跨域重定向，避免把 x-api-key / session_id 等自定义头或含凭据的 POST 体转发到别的源
+  return fetch(url, { redirect: "manual", ...options, headers: { ...options.headers, [OUTBOUND_MARK]: "1" } });
 };

@@ -27,7 +27,7 @@ function editorText(buffer, decoded) {
 const fingerprint = buffer => crypto.createHash("sha1").update(buffer).digest("hex").slice(0, 16);
 
 module.exports = function createFiles(work) {
-  const { failed, resolveWorkdir, targetOf, missingHint, shownPath, strictBox, lockFile } = work;
+  const { failed, resolveWorkdir, targetOf, missingHint, shownPath, strictBox, lockFile, storeRoot } = work;
   // 锁按实际目标认。排队期间链接或父目录改了，旧的门禁与锁不再代表当前目标。
   async function lockTarget(workdir, body, file, signal) {
     const original = await canonicalPath(file);
@@ -318,16 +318,24 @@ module.exports = function createFiles(work) {
     }
     return target;
   }
-  // 只预检落点，不读正文、不发下载请求。走实际工具同一套路径门禁，不给被范围拦住的路径送审。
+  // 只预检落点，不读正文、不发下载请求。走实际工具同一套路径门禁，并一并按规范化真实路径判是否落在存储根的技能目录里。
   const handleFileScreen = jsonRoute(async body => {
-    if (body.permission !== "review" || body.sandbox !== true || body.roam !== true) return { outside: null };
+    if (body.permission !== "review") return { outside: null, skills: false };
     const workdir = resolveWorkdir(body.workdir),
       file =
         body.download === true
           ? await downloadTarget(workdir, body, downloadUrl(body.url))
           : await targetOf(workdir, body, { write: true });
-    if (pathIsInside(workdir, file)) return { outside: null };
-    return { outside: file };
+    const storage = typeof storeRoot === "function" ? storeRoot() : "";
+    let skills = false;
+    if (storage) {
+      const skillsDir = path.join(storage, "技能"),
+        realSkills = await canonicalPath(skillsDir),
+        realFile = await canonicalPath(file);
+      skills = pathIsInside(skillsDir, file) || pathIsInside(realSkills, realFile);
+    }
+    const outside = body.sandbox === true && body.roam === true && !pathIsInside(workdir, file) ? file : null;
+    return { outside, skills };
   }, failed);
   const handleWorkDownload = jsonRoute(async (body, req, res) => {
     // 页面停了就别再动文件：排队等锁时停下，锁到手也不写（见 locks.js）

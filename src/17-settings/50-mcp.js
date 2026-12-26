@@ -188,11 +188,19 @@ function mcpUnmask(name, config, previous) {
     }
     config[key] = original;
   }
+  // env / headers 的遮蔽值同样只允许在目标地址/启动命令未变时原样恢复，避免改 url 或 command 后把旧密钥交给新目标
+  const sameUrl = typeof previous?.url === "string" && config.url === previous.url;
+  const sameLaunch =
+    previous &&
+    config.command === previous.command &&
+    (config.cwd || "") === (previous.cwd || "") &&
+    JSON.stringify(config.args ?? []) === JSON.stringify(previous.args ?? []);
   for (const part of ["env", "headers"])
     for (const [key, value] of Object.entries(config[part] || {})) {
       if (value !== SECRET_MASK) continue;
       const original = previous?.[part]?.[key];
-      if (original === undefined) throw Error(t`「${name}」的 ${key} 仍是遮蔽占位，原值已不可寻，请重填`);
+      const allowed = part === "headers" ? sameUrl : sameLaunch;
+      if (original === undefined || !allowed) throw Error(t`「${name}」的 ${key} 仍是遮蔽占位，原值已不可寻，请重填`);
       config[part][key] = original;
     }
   return config;

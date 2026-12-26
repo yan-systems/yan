@@ -886,14 +886,19 @@ async function fileViewerBody(reader, name, kind, revision = viewerRevision, pre
       if (revision !== viewerRevision) return;
       const frame = $(`#fileViewerStage iframe[data-viewer-app="${id}"][sandbox="allow-scripts"]`);
       if (!frame) return;
-      frame.addEventListener(
-        "load",
-        () => {
-          if (revision === viewerRevision && frame.isConnected && frame.getAttribute("sandbox") === "allow-scripts")
+      let loaded = false;
+      frame.addEventListener("load", () => {
+        if (revision !== viewerRevision || !frame.isConnected) return;
+        if (!loaded) {
+          loaded = true;
+          if (frame.getAttribute("sandbox") === "allow-scripts")
             frame.contentWindow?.postMessage({ type: "yan-preview-render", id, html: source, theme, scroll: true }, "*");
-        },
-        { once: true }
-      );
+          return;
+        }
+        // 沙箱内脚本自导航时立即清空 iframe，防止绕过离线 CSP 或仿冒预览 UI
+        frame.src = "about:blank";
+        toast(t("预览已尝试跳转，已拦截"));
+      });
       frame.src = `./preview.html#${id}`;
     }, 0);
     return `<iframe class="file-viewer-frame" data-viewer-app="${id}" sandbox="allow-scripts" title="${t(`隔离的网页预览`)}"></iframe>`;

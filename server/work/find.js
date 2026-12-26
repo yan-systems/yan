@@ -13,37 +13,125 @@ const WORK_LIST_LIMIT = 300;
 module.exports = function createFind(work) {
   const { failed, resolveWorkdir, targetOf, missingHint, shownPath, strictBox, storeRoot } = work;
   // 极简 glob：**/ 跨目录（末尾的 ** 是其下一切）、* 不跨目录、? 单字符、{a,b} 任一；没有 / 的模式只匹配文件名
-  function globToRegExp(pattern) {
-    // 折叠连续的 **/ 或 **，避免 **/**/**/**/**/x 触发回溯爆炸（ReDoS）
+  // 用记忆化状态匹配代替回溯正则，避免 a*a*a*...b、**a**a**...b 这类交替通配在主线程触发 ReDoS
+  function expandGlobBraces(pattern) {
+    const start = pattern.indexOf("{");
+    if (start < 0) return pattern.includes("}") ? null : [pattern];
+    let depth = 0,
+      end = -1;
+    const parts = [];
+    let partStart = start + 1;
+    for (let i = start; i < pattern.length; i++) {
+      const ch = pattern[i];
+      if (ch === "{") depth += 1;
+      else if (ch === "}") {
+        depth -= 1;
+        if (depth === 0) {
+          end = i;
+          parts.push(pattern.slice(partStart, i));
+          break;
+        }
+      } else if (ch === "," && depth === 1) {
+        parts.push(pattern.slice(partStart, i));
+        partStart = i + 1;
+      }
+    }
+    if (end < 0) return null;
+    const head = pattern.slice(0, start),
+      tails = expandGlobBraces(pattern.slice(end + 1));
+    if (!tails) return null;
+    const out = [];
+    for (const part of parts) {
+      const expanded = expandGlobBraces(part);
+      if (!expanded) return null;
+      for (const mid of expanded) {
+        for (const tail of tails) {
+          out.push(head + mid + tail);
+          if (out.length > 128) return null;
+        }
+      }
+    }
+    return out;
+  }
+  function tokenizeGlob(text) {
+    const tokens = [];
+    for (let i = 0; i < text.length; ) {
+      if (text[i] === "*" && text[i + 1] === "*") {
+        while (text[i] === "*") i += 1;
+        if (text[i] === "/") {
+          i += 1;
+          if (tokens[tokens.length - 1] !== "**/") tokens.push("**/");
+        } else if (tokens[tokens.length - 1] !== "**") tokens.push("**");
+      } else {
+        tokens.push(text[i]);
+        i += 1;
+      }
+    }
+    return tokens;
+  }
+  function matchGlobTokens(tokens, value) {
+    const m = tokens.length,
+      n = value.length;
+    // prev[j] 表示 tokens[0..i) 能否匹配 value[0..j)
+    let prev = new Uint8Array(n + 1);
+    prev[0] = 1;
+    for (let i = 0; i < m; i++) {
+      const tok = tokens[i],
+        next = new Uint8Array(n + 1);
+      if (tok === "**") {
+        let seen = 0;
+        for (let j = 0; j <= n; j++) {
+          if (prev[j]) seen = 1;
+          next[j] = seen;
+        }
+      } else if (tok === "**/") {
+        // **/ 必须停在目录边界（/ 之后），或者匹配零个目录段
+        let anyPrev = 0;
+        for (let j = 0; j <= n; j++) {
+          if (prev[j]) {
+            next[j] = 1;
+            anyPrev = 1;
+          }
+          if (anyPrev && j > 0 && value[j - 1] === "/") next[j] = 1;
+        }
+      } else if (tok === "*") {
+        let run = 0;
+        for (let j = 0; j <= n; j++) {
+          if (prev[j]) run = 1;
+          if (run) next[j] = 1;
+          if (j < n && value[j] === "/") run = 0;
+        }
+      } else if (tok === "?") {
+        for (let j = 0; j < n; j++) if (prev[j] && value[j] !== "/") next[j + 1] = 1;
+      } else {
+        for (let j = 0; j < n; j++) if (prev[j] && value[j] === tok) next[j + 1] = 1;
+      }
+      prev = next;
+    }
+    return prev[n] === 1;
+  }
+  function compileGlob(pattern) {
     const text = String(pattern || "")
       .trim()
       .replace(/\\/g, "/")
       .replace(/(?:\*\*\/)+/g, "**/")
       .replace(/\*{2,}/g, "**");
     if (!text) return null;
-    let body = "",
-      braces = 0;
-    for (let i = 0; i < text.length; i++) {
-      const ch = text[i];
-      if (ch === "*" && text[i + 1] === "*") {
-        i += 1;
-        if (text[i + 1] === "/") {
-          i += 1;
-          body += "(?:.*/)?";
-        } else body += ".*";
-      } else if (ch === "*") body += "[^/]*";
-      else if (ch === "?") body += "[^/]";
-      else if (ch === "{") {
-        braces += 1;
-        body += "(?:";
-      } else if (ch === "}" && braces) {
-        braces -= 1;
-        body += ")";
-      } else if (ch === "," && braces) body += "|";
-      else body += ch.replace(/[.+^${}()|[\]]/g, "\\$&");
-    }
-    if (braces) return null;
-    return new RegExp(`^${text.includes("/") ? "" : "(?:.*/)?"}${body}$`, "i");
+    const branches = expandGlobBraces(text);
+    if (!branches) return null;
+    const matchers = branches.map(branch => ({
+      fullPath: branch.includes("/"),
+      tokens: tokenizeGlob(branch.toLowerCase())
+    }));
+    return {
+      test(rel) {
+        const lower = String(rel || "")
+            .replace(/\\/g, "/")
+            .toLowerCase(),
+          base = lower.includes("/") ? lower.slice(lower.lastIndexOf("/") + 1) : lower;
+        return matchers.some(matcher => matchGlobTokens(matcher.tokens, matcher.fullPath ? lower : base));
+      }
+    };
   }
   // 一层一层往下列（先列完浅的一层再往深处去）：条目到上限时丢的是最深处，不会因为头一个子目录很大，根目录下的文件全没列出来。
   // 列完按路径排好，同一目录的挨在一起。进不去的大目录（node_modules、dist……）照列它自己，标上「未展开」
@@ -90,8 +178,8 @@ module.exports = function createFind(work) {
       throw Error(
         stat ? `${body.path} 是文件，不是目录` : `目录不存在：${body.path || "."}${await missingHint(workdir, dir, strictBox(body))}`
       );
-    const filter = globToRegExp(body.pattern);
-    if (body.pattern && !filter) throw Error(`pattern 写得不完整（花括号没配对）：${body.pattern}`);
+    const filter = compileGlob(body.pattern);
+    if (body.pattern && !filter) throw Error(`pattern 写得不完整（花括号没配对或展开过多）：${body.pattern}`);
     const signal = requestSignal(res);
     const out = await listTree(dir, Math.floor(clampNumber(body.depth, filter ? 8 : 2, 1, 8)), filter, signal).catch(error => {
       if (!signal.aborted) throw error;
@@ -160,8 +248,8 @@ module.exports = function createFind(work) {
         isLiteral = true;
         note = `正则无效（${error.message}），已按字面搜`;
       }
-    const filter = globToRegExp(body.glob);
-    if (body.glob && !filter) throw Error(`glob 写得不完整（花括号没配对）：${body.glob}`);
+    const filter = compileGlob(body.glob);
+    if (body.glob && !filter) throw Error(`glob 写得不完整（花括号没配对或展开过多）：${body.glob}`);
     const limit = Math.floor(clampNumber(body.limit, 60, 1, SEARCH_MATCH_LIMIT));
     const stat = await fs.promises.stat(dir).catch(() => null);
     if (!stat) throw Error(`目录不存在：${body.path || "."}${await missingHint(workdir, dir, boxed)}`);

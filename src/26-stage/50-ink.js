@@ -344,12 +344,14 @@ function stageQuoteChanged() {
 // 点那一问上方的引文：回到游目那一页（开着就换过去，没开着就在当前页打开）
 /** @param {string} url */
 function stageRevisit(url) {
+  const safe = stageWebUrl(url);
+  if (!safe) return toast(t("仅支持打开 http/https 链接"));
   openStage();
   workLeave();
   if (!stage.ws) return toast(t("浏览器未开"));
-  const open = [...stage.tabs].find(([, tab]) => tab.url === url);
+  const open = [...stage.tabs].find(([, tab]) => tab.url === safe);
   if (open) stageActivate(open[0]);
-  else stageGo(url);
+  else stageGo(safe);
 }
 
 function bindStageInk() {

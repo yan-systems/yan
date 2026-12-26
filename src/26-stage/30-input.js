@@ -260,6 +260,16 @@ function stageOpenInApp(url, wanted = false) {
     error => toast(t`打开失败：${String(error.message || error).slice(0, 80)}`)
   );
 }
+// 仅放行 http / https 的网页地址（给不可信网页右键菜单、引用与书签用，防 CDP 越权打开 file://、edge://、chrome://、javascript:）
+/** @param {string} raw */
+function stageWebUrl(raw) {
+  try {
+    const url = new URL(String(raw || "").trim());
+    return url.protocol === "http:" || url.protocol === "https:" ? url.href : "";
+  } catch {
+    return "";
+  }
+}
 // 地址栏里输的话换成网址：本机路径（盘符起头的、/ 起头的）、本机服务、带协议的照走；像网址的（有点、没空格）补 https；余下当成要搜的话，交给纸签里选的那家。
 // 路径里的 % # ? 是文件名的一部分，转义了才不被当成网址的记号
 /** @param {string} raw */

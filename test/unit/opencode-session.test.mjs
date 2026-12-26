@@ -144,7 +144,7 @@ test("会话能力只匹配受信 HTTPS Go 端点，不猜子域、相似路径�
   ]) {
     await ask(goProfile({ baseUrl }), { sessionId: "ses_yan_abc123" });
     assert.equal(sent.headers["x-opencode-session"], undefined, baseUrl);
-    assert.equal(sent.redirect, undefined);
+    assert.equal(sent.redirect, "manual");
   }
 });
 
@@ -262,7 +262,7 @@ test("显式设置只绑定原来的地址和协议，改地址、改接口、�
     await ask(profile, { sessionId: "ses_yan_test" });
     assert.equal(sent.headers["x-new-vendor-session-id"], undefined);
     assert.equal(sent.headers["User-Agent"], undefined);
-    assert.equal(sent.redirect, undefined);
+    assert.equal(sent.redirect, "manual");
   }
 });
 
