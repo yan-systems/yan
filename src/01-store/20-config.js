@@ -50,6 +50,7 @@ function resetConfigSync() {
   spentHere.clear();
   spentSettled.clear();
 }
+onRootReset(resetConfigSync);
 function noteSpend(id, amount) {
   spentHere.set(id, (spentHere.get(id) || 0) + amount);
 }

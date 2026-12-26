@@ -3990,6 +3990,52 @@ function boundaryFileTargets(name, args, ps) {
   return [];
 }
 
+// 沿外层简单语句跟踪 cd / pushd / popd（管道、后台与 || 右侧不改变外层目录），供越界写审查与存储根删搬守卫共用。
+/**
+ * @param {ReturnType<typeof shellText>} scanned
+ * @param {{ win: boolean, initialCwd: string, decode: (scanned: ReturnType<typeof shellText>, start: number, end: number) => string, resolveCd: (cwd: string, dest: string) => string, onStatement: (info: { name: string, args: string[], cwd: string, redirects: string[] }) => string | null }} options
+ */
+function walkStatementsWithCwd(scanned, { win, initialCwd, decode, resolveCd, onStatement }) {
+  const saved = [];
+  let cwd = initialCwd;
+  for (const { start, end, before, after, redirects } of boundaryStatements(scanned)) {
+    const at = resolveNameStart(scanned, start, end, false),
+      [program, ...args] = argumentsAt(scanned, at, end, scanned.shell).map(word => decode(scanned, word.start, word.end)),
+      name = program
+        ? program
+            .split(win ? /[\\/]/ : "/")
+            .pop()
+            .replace(/\.(?:exe|cmd)$/i, "")
+            .toLowerCase()
+        : "";
+    if (name && (CD_COMMAND.test(name) || /^(?:popd|pop-location)$/.test(name))) {
+      // 重定向先按旧 cwd 判定，再更新后续语句的当前目录。
+      if (redirects.length) {
+        const hit = onStatement({ name: "", args: [], cwd, redirects });
+        if (hit) return hit;
+      }
+      // 管道、后台任务不会可靠地改变外层目录；|| 右侧也不能用左侧成功后的目录。
+      if (before === "|" || before === "||" || /^(?:\||\|\||&)$/.test(after)) continue;
+      if (/^(?:pushd|push-location)$/.test(name)) saved.push(cwd);
+      if (/^(?:popd|pop-location)$/.test(name)) {
+        if (saved.length) cwd = saved.pop();
+      } else {
+        const dest = win
+          ? (() => {
+              const location = boundaryPsOperands(args);
+              return location ? (location.paths[0] ?? location.positional[0]) : undefined;
+            })()
+          : boundaryOperands(args)[0];
+        cwd = resolveCd(cwd, dest);
+      }
+      continue;
+    }
+    const hit = onStatement({ name, args, cwd, redirects });
+    if (hit) return hit;
+  }
+  return null;
+}
+
 /** @param {string} command @param {{ workdir?: string, platform?: NodeJS.Platform, scan?: ReturnType<typeof scanCommand> | null }} options */
 function outsideWorkWriteWhy(command, { workdir, platform = process.platform, scan = null } = {}) {
   const win = platform === "win32",
@@ -4005,64 +4051,46 @@ function outsideWorkWriteWhy(command, { workdir, platform = process.platform, sc
     return cwd ? P.resolve(cwd, value) : P.isAbsolute(value) && (!win || /^[a-z]:|^[\\/]{2}/i.test(value)) ? P.normalize(value) : null;
   };
   const why = (target, name) => (target && !insideUnder(P, root, target) ? `可能改动工作目录之外的路径（${name}：${target}）` : null);
-  const saved = [];
-  let cwd = root;
-  for (const { start, end, before, after, redirects } of boundaryStatements(scanned)) {
-    for (const raw of redirects) {
-      if (win ? /^(?:nul|con)(?:\.[^\\/]*)?$/i.test(raw) : raw === "/dev/null") continue;
-      const outside = why(resolve(cwd, raw), "重定向");
-      if (outside) return outside;
-    }
-    const at = resolveNameStart(scanned, start, end, false),
-      [program, ...args] = argumentsAt(scanned, at, end, scanned.shell).map(word => shellWord(scanned, word.start, word.end));
-    if (!program) continue;
-    const name = program
-      .split(win ? /[\\/]/ : "/")
-      .pop()
-      .replace(/\.(?:exe|cmd)$/i, "")
-      .toLowerCase();
-    if (CD_COMMAND.test(name) || /^(?:popd|pop-location)$/.test(name)) {
-      // 管道、后台任务不会可靠地改变外层目录；|| 右侧也不能用左侧成功后的目录。
-      if (before === "|" || before === "||" || /^(?:\||\|\||&)$/.test(after)) continue;
-      if (/^(?:pushd|push-location)$/.test(name)) saved.push(cwd);
-      if (/^(?:popd|pop-location)$/.test(name)) {
-        if (saved.length) cwd = saved.pop();
-      } else if (win) {
-        const location = boundaryPsOperands(args);
-        if (location) cwd = resolve(cwd, location.paths[0] ?? location.positional[0]);
-      } else cwd = resolve(cwd, boundaryOperands(args)[0]);
-      continue;
-    }
-    if (name === "git") {
-      const git = gitInvocation([name, ...args]);
-      const sub = git.sub.toLowerCase();
-      if (gitReadOnly(sub, git.args)) continue;
-      let repoCwd = cwd;
-      for (const dir of git.dirs) if (dir) repoCwd = resolve(repoCwd, dir);
-      const operands = boundaryOperands(
-        git.args,
-        /^(?:-b|--branch|-o|--origin|--depth|--filter|--reference(?:-if-able)?|--template|--separate-git-dir|-c|--config|-j|--jobs|--upload-pack|--track)$/
-      );
-      if (sub === "clone" || sub === "init") {
-        const dest = operands[sub === "clone" ? 1 : 0];
-        const outside = why(dest ? resolve(repoCwd, dest) : repoCwd, name);
+  return walkStatementsWithCwd(scanned, {
+    win,
+    initialCwd: root,
+    decode: shellWord,
+    resolveCd: (cwd, dest) => (dest === undefined && win ? cwd : resolve(cwd, dest)),
+    onStatement({ name, args, cwd, redirects }) {
+      for (const raw of redirects) {
+        if (win ? /^(?:nul|con)(?:\.[^\\/]*)?$/i.test(raw) : raw === "/dev/null") continue;
+        const outside = why(resolve(cwd, raw), "重定向");
         if (outside) return outside;
-      } else {
-        const outside =
+      }
+      if (!name) return null;
+      if (name === "git") {
+        const git = gitInvocation([name, ...args]);
+        const sub = git.sub.toLowerCase();
+        if (gitReadOnly(sub, git.args)) return null;
+        let repoCwd = cwd;
+        for (const dir of git.dirs) if (dir) repoCwd = resolve(repoCwd, dir);
+        const operands = boundaryOperands(
+          git.args,
+          /^(?:-b|--branch|-o|--origin|--depth|--filter|--reference(?:-if-able)?|--template|--separate-git-dir|-c|--config|-j|--jobs|--upload-pack|--track)$/
+        );
+        if (sub === "clone" || sub === "init") {
+          const dest = operands[sub === "clone" ? 1 : 0];
+          return why(dest ? resolve(repoCwd, dest) : repoCwd, name);
+        }
+        return (
           why(repoCwd, name) ||
           why(resolve(repoCwd, git.gitDir), name) ||
           why(resolve(repoCwd, git.workTree), name) ||
-          (sub === "worktree" && operands[0] === "add" ? why(resolve(repoCwd, operands[1]), name) : null);
+          (sub === "worktree" && operands[0] === "add" ? why(resolve(repoCwd, operands[1]), name) : null)
+        );
+      }
+      for (const raw of boundaryFileTargets(name, args, win)) {
+        const outside = why(resolve(cwd, raw), name);
         if (outside) return outside;
       }
-      continue;
+      return null;
     }
-    for (const raw of boundaryFileTargets(name, args, win)) {
-      const outside = why(resolve(cwd, raw), name);
-      if (outside) return outside;
-    }
-  }
-  return null;
+  });
 }
 
 // ── 往外发 ──
@@ -4853,38 +4881,18 @@ function screenStoreCommand(command, root, workdir, { scan = null } = {}) {
   // 删掉或搬走存储根本就不同了：`Remove-Item -Recurse ..`（在卷宗、工作里）、`ri -r .yan`（在上一层）、
   // `mv .. 别处`——都不写「配置」这类名字，上面两道一个也认不出。这一道跟踪 cd/pushd/popd，按当前目录判删/搬的目标
   if (!DELETE_WORD.test(raw) && !MOVE_WORD.test(raw)) return null;
-  const saved = [];
-  let cwd = cleanWorkdir;
-  for (const { start, end, before, after } of boundaryStatements(scanned)) {
-    const at = resolveNameStart(scanned, start, end, false),
-      [program, ...args] = argumentsAt(scanned, at, end, scanned.shell).map(word => guardWord(scanned, word.start, word.end));
-    if (!program) continue;
-    const name = program
-      .split(win ? /[\\/]/ : "/")
-      .pop()
-      .replace(/\.(?:exe|cmd)$/i, "")
-      .toLowerCase();
-    if (CD_COMMAND.test(name) || /^(?:popd|pop-location)$/.test(name)) {
-      if (before === "|" || before === "||" || /^(?:\||\|\||&)$/.test(after)) continue;
-      if (/^(?:pushd|push-location)$/.test(name)) saved.push(cwd);
-      if (/^(?:popd|pop-location)$/.test(name)) {
-        if (saved.length) cwd = saved.pop();
-      } else {
-        const dest = win
-          ? (() => {
-              const loc = boundaryPsOperands(args);
-              return loc ? (loc.paths[0] ?? loc.positional[0]) : "";
-            })()
-          : boundaryOperands(args)[0];
-        if (dest && !dynamicPath(dest)) cwd = P.resolve(cwd || ".", withoutExtendedPrefix(dest));
-        else cwd = "";
-      }
-      continue;
+  const hitTree = walkStatementsWithCwd(scanned, {
+    win,
+    initialCwd: cleanWorkdir,
+    decode: guardWord,
+    resolveCd: (cwd, dest) => (dest && !dynamicPath(dest) ? P.resolve(cwd || ".", withoutExtendedPrefix(dest)) : ""),
+    onStatement({ name, args, cwd }) {
+      if (!name || (!DELETE_PROGRAM.test(name) && !MOVE_PROGRAM.test(name))) return null;
+      const fakeCall = { name, shell: scanned.shell, args: args.map(value => ({ value })) };
+      return destructiveOperands(fakeCall).some(value => screenStoreRoot(value, root, cwd)) ? `拒绝：${STORE_TREE_WHY}` : null;
     }
-    if (!DELETE_PROGRAM.test(name) && !MOVE_PROGRAM.test(name)) continue;
-    const fakeCall = { name, shell: scanned.shell, args: args.map(value => ({ value })) };
-    if (destructiveOperands(fakeCall).some(value => screenStoreRoot(value, root, cwd))) return `拒绝：${STORE_TREE_WHY}`;
-  }
+  });
+  if (hitTree) return hitTree;
   // 嵌套 shell（cmd /c、powershell -c、bash -c 等）仍交回 commandInvocations 展开核验
   for (const call of commandInvocations(scanned, { keepHomeWords: true })) {
     if (!call.scan || call.scan === scanned) continue;

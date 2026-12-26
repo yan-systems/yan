@@ -179,13 +179,14 @@ function releaseForeground(conversationId, scope) {
 // 后台结束回报确认：只有确认写进对话目录（chatBases）后才通知桥接丢掉留存正文，与 timer-ack 同一套口径
 const pendingBgAcks = new Map(),
   ackingBgAcks = new Map();
-let pendingBgAckScope = null;
+onRootReset(() => {
+  pendingBgAcks.clear();
+  ackingBgAcks.clear();
+});
+onChatPersisted(flushBackgroundAcks);
 function trackBgAck(delivery, item) {
-  if (pendingBgAckScope !== item.scope) {
-    pendingBgAcks.clear();
-    ackingBgAcks.clear();
-    pendingBgAckScope = item.scope;
-  }
+  syncRootScope();
+  if (item.scope !== bootstrap.store) return;
   pendingBgAcks.set(delivery, item);
 }
 function bgReportSaved(to, delivery, item = null) {
@@ -206,13 +207,8 @@ function bgReportSaved(to, delivery, item = null) {
   }
 }
 async function flushBackgroundAcks(targetId = "") {
+  syncRootScope();
   const scope = bootstrap.store;
-  if (pendingBgAckScope !== scope) {
-    pendingBgAcks.clear();
-    ackingBgAcks.clear();
-    pendingBgAckScope = scope;
-    return;
-  }
   for (const [delivery, item] of [...pendingBgAcks]) {
     if (targetId && item.to !== targetId) continue;
     if (ackingBgAcks.has(delivery) || remoteBusy.has(item.to)) continue;
@@ -225,12 +221,12 @@ async function flushBackgroundAcks(targetId = "") {
     ackingBgAcks.set(delivery, token);
     try {
       const result = await bridge("/api/work/ack", { id: item.id, key: item.key, delivery });
-      if (result?.ok && pendingBgAckScope === scope && pendingBgAcks.get(delivery) === item) pendingBgAcks.delete(delivery);
+      if (result?.ok && isRootCurrent(scope) && pendingBgAcks.get(delivery) === item) pendingBgAcks.delete(delivery);
     } catch {
     } finally {
       if (ackingBgAcks.get(delivery) === token) ackingBgAcks.delete(delivery);
     }
-    if (bootstrap.store !== scope || pendingBgAckScope !== scope) break;
+    if (!isRootCurrent(scope)) break;
   }
 }
 /** @param {Conversation} conversation @param {Message} assistant @param {Step} step */
