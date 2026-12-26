@@ -203,6 +203,8 @@ module.exports = function createBus({ dispatch, onPages = () => {} }) {
   }
 
   return {
+    // 只在桥接内按活事件流认页。即使同一个 page 号重连，新旧流也不是同一份授权。
+    ownerOf: res => (res instanceof BusResponse && !res.destroyed && !res.stream.destroyed ? res.stream : null),
     routes: {
       "GET /api/bus": openStream,
       "POST /api/bus/send": send,

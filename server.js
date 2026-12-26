@@ -200,6 +200,7 @@ const STORE = require("./server/store.js")({
     MCP.closeAll();
   },
   onMove: () => {
+    REMOTE.stop();
     MODEL.resetAccountScope();
     ENV.resetJob();
     TIMERS.sync();
@@ -284,6 +285,13 @@ const MCP = require("./server/mcp/index.js")({
 const STAGE = STAGE_LIB({ root: () => STORE.paths().root });
 // 总线：长请求的响应从页面的一条事件流回去，不再一个请求占一条浏览器连接（见 server/bus.js）
 const BUS = require("./server/bus.js")({ dispatch });
+// 远程看台只随分享页的总线活着。正式入口未发布前不预置公网地址，也不接受页面指定转接站。
+const relayPort = Number(process.env.YAN_RELAY_PORT);
+const REMOTE = require("./server/remote/index.js")({
+  route: STORE.scopedRoute,
+  ownerOf: BUS.ownerOf,
+  origin: Number.isInteger(relayPort) && relayPort > 0 && relayPort <= 65535 && relayPort !== PORT ? `http://127.0.0.1:${relayPort}` : ""
+});
 // 模型转发：测试连接、列模型、对话；各家接口的差异都在 server/model/ 的登记表里（ChatGPT 订阅的登录凭证随存储根）
 const MODEL = require("./server/model/index.js")({ home: () => STORE.paths().root, route: STORE.scopedRoute });
 // 用量簿：按日记各类花了多少，给设置里的用量卡看（见 server/usage.js）
@@ -314,6 +322,7 @@ const OPEN_ROUTES = {
     ...UPDATE.openRoutes
   },
   TRUSTED_ROUTES = {
+    ...REMOTE.routes,
     ...WEB.routes,
     ...WORK.routes,
     ...SKILLS.routes,
