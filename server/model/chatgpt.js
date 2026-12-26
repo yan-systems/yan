@@ -181,7 +181,8 @@ module.exports = function createChatgpt({ home, route = jsonRoute }) {
     if (!pending) return;
     clearTimeout(pending.timer);
     pending.server.close();
-    pending.server.closeAllConnections?.();
+    // 只关空闲的 keep-alive 连接：已收下的回调可能还在换令牌，换完要回 409「登录或存储位置已变化」，不能把在途连接一刀切掉
+    pending.server.closeIdleConnections?.();
     pending = null;
   }
   function resetAccountScope() {
