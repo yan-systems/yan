@@ -68,12 +68,14 @@ pre.mermaid{margin:0;background:none;text-align:center;font:inherit;white-space:
   document.head.prepend(tokenSheet, kitSheet);
   const cssVar = name => theme.vars[name] || getComputedStyle(document.documentElement).getPropertyValue(`--${name}`).trim();
   function applyTheme(next) {
-    if (next?.vars) theme = next;
-    const defs = Object.entries(theme.vars)
+    if (next?.vars && typeof next.vars === "object" && !Array.isArray(next.vars)) theme = next;
+    const defs = Object.entries(theme.vars || {})
+      .filter(([name, value]) => /^[a-z0-9-]+$/i.test(name) && typeof value === "string" && !/[;{}]/.test(value))
       .map(([name, value]) => `--${name}:${value}`)
       .join(";");
+    const scheme = theme.scheme === "dark" || theme.scheme === "light" ? theme.scheme : theme.dark ? "dark" : "light";
     // 明暗与父页一致：color-scheme 不同的 iframe 会被浏览器垫一层不透明的底
-    tokenSheet.textContent = `:root{${defs};color-scheme:${theme.scheme || (theme.dark ? "dark" : "light")}}`;
+    tokenSheet.textContent = `:root{${defs};color-scheme:${scheme}}`;
     if (window.echarts?.__yan) rethemeCharts();
     if (window.mermaid && mermaidNodes().length) void drawMermaid(true);
   }

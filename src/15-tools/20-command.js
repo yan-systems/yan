@@ -501,11 +501,13 @@ function isReadOnlyCommand(command) {
   )
     return false;
   const parts = text.split("|").map(part => part.trim());
-  // diff/show 与带补丁的 log（含 -L/-G/-S）可能运行仓库配置的外部程序。只认可明确关闭两者的简单写法。
+  // diff/show 与带补丁的 log（含 -L/-G/-S/-U 紧贴参数）可能运行仓库配置的外部程序。只认可明确关闭两者的简单写法。
   const gitPatch =
     /^git\s+(?:diff|show)\b/i.test(parts[0]) ||
     (/^git\s+log\b/i.test(parts[0]) &&
-      /(?:\s-[A-Za-z]*[pcuLGS]\b|\s--(?:patch|cc|combined-all-paths|stat|numstat|shortstat|dirstat|raw)\b)/i.test(parts[0]));
+      /(?:\s-[A-Za-z]*[pcuLGSU]|\s--(?:patch|patch-with-raw|patch-with-stat|unified|word-diff|color-words|cc|combined-all-paths|stat|numstat|shortstat|dirstat|raw)(?:=|\b))/i.test(
+        parts[0]
+      ));
   if (gitPatch) {
     const options = parts[0].split(/\s+--(?:\s|$)/, 1)[0];
     if (/["'\\]/.test(options)) return false;

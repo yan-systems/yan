@@ -32,6 +32,7 @@ public static class YanTaskbar {
     foreach (int af in new int[] { 2, 23 }) {
       int size = 0;
       GetExtendedTcpTable(IntPtr.Zero, ref size, false, af, 3, 0);
+      if (size < 4) continue;
       IntPtr buf = Marshal.AllocHGlobal(size);
       try {
         if (GetExtendedTcpTable(buf, ref size, false, af, 3, 0) != 0) continue;
@@ -105,6 +106,7 @@ function hideFromTaskbar(port) {
   );
   child.on("error", () => watched.delete(port));
   child.on("exit", () => watched.delete(port));
+  child.unref();
 }
 
 module.exports = { hideFromTaskbar };

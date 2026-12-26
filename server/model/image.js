@@ -26,8 +26,19 @@ function sniff(bytes) {
   if (bytes.subarray(0, 3).toString() === "GIF") return "image/gif";
   return "";
 }
+const IMAGE_DATA_RE = /^data:(image\/(?:png|jpeg|webp|gif));base64,([A-Za-z0-9+/=\s]+)$/i;
+const MAX_IMAGES_PER_RESPONSE = 16;
+function validateDataImage(raw) {
+  const m = IMAGE_DATA_RE.exec(String(raw || ""));
+  if (!m) throw Error("接口交回的 data: 图片格式无效");
+  const bytes = Buffer.from(m[2], "base64");
+  if (!bytes.length || bytes.length > IMAGE_LIMIT) throw Error("图片过大或为空");
+  const guessed = sniff(bytes);
+  if (!guessed) throw Error("接口交回的 data: 内容不是有效图片");
+  return `data:${guessed};base64,${bytes.toString("base64")}`;
+}
 async function fetchImage(raw, signal, allowLoopback = false) {
-  if (raw.startsWith("data:")) return raw;
+  if (raw.startsWith("data:")) return validateDataImage(raw);
   const url = new URL(raw);
   if (!/^https?:$/.test(url.protocol)) throw Error("接口交回的图片地址无效");
   // 与其它公网请求同一条路：地址门禁、逐跳复检、带上出站标记。中转交回的网址可以是本机或内网，
@@ -88,14 +99,18 @@ module.exports = function createImage({ resolveProfile, upstreamError }) {
       if (!response.ok) throw Object.assign(Error(await upstreamError(response)), { status: response.status });
       const { buffer, truncated } = await readLimitedBytes(response, RESULT_LIMIT);
       if (truncated) throw Object.assign(Error(`生图接口的回话过大（超过 ${RESULT_LIMIT / 1024 / 1024} MB），不再往下读`), { status: 502 });
-      const data = /** @type {any} */ (JSON.parse(new TextDecoder().decode(buffer))),
-        items = Array.isArray(data.images) ? data.images : Array.isArray(data.data) ? data.data : [];
+      let data;
+      try {
+        data = /** @type {any} */ (JSON.parse(new TextDecoder().decode(buffer)));
+      } catch {
+        throw Object.assign(Error("生图接口返回的不是有效 JSON"), { status: 502 });
+      }
+      const rawItems = Array.isArray(data?.images) ? data.images : Array.isArray(data?.data) ? data.data : [],
+        items = rawItems.slice(0, MAX_IMAGES_PER_RESPONSE);
       const images = await Promise.all(
         items.map(async item => ({
           data: item?.b64_json
-            ? (bytes => `data:${sniff(bytes) || "image/png"};base64,${item.b64_json}`)(
-                Buffer.from(String(item.b64_json).slice(0, 64), "base64")
-              )
+            ? validateDataImage(`data:image/png;base64,${String(item.b64_json)}`)
             : await fetchImage(String(item?.url || ""), gone, localUpstream),
           ...(item?.revised_prompt ? { revised: String(item.revised_prompt) } : {})
         }))

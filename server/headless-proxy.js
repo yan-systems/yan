@@ -51,25 +51,41 @@ module.exports = async function createPublicProxy(resolve = url => require("./we
   server.on("connect", async (req, client, head) => {
     try {
       const url = new URL(`https://${req.url}`);
-      if (url.username || url.password || url.pathname !== "/") throw Error("无效的代理地址");
+      const port = Number(url.port) || 443;
+      if (url.username || url.password || url.pathname !== "/" || url.search || url.hash) throw Error("无效的代理地址");
       const addresses = await resolve(url);
       if (client.destroyed) return;
       const remote = track(
         net.connect({
           host: url.hostname.replace(/^\[|\]$/g, ""),
-          port: Number(url.port) || 443,
+          port,
           lookup: require("./web.js").pinnedLookup(addresses)
         })
       );
+      const connectTimer = setTimeout(() => remote.destroy(Error("连接超时")), 15000);
+      connectTimer.unref?.();
       remote.once("connect", () => {
+        clearTimeout(connectTimer);
         client.write("HTTP/1.1 200 Connection Established\r\n\r\n");
         if (head.length) remote.write(head);
         client.pipe(remote).pipe(client);
       });
-      remote.on("error", () => client.destroy());
-      client.on("error", () => remote.destroy());
-      client.once("close", () => remote.destroy());
-      remote.once("close", () => client.destroy());
+      remote.on("error", () => {
+        clearTimeout(connectTimer);
+        client.destroy();
+      });
+      client.on("error", () => {
+        clearTimeout(connectTimer);
+        remote.destroy();
+      });
+      client.once("close", () => {
+        clearTimeout(connectTimer);
+        remote.destroy();
+      });
+      remote.once("close", () => {
+        clearTimeout(connectTimer);
+        client.destroy();
+      });
     } catch {
       client.end("HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n");
     }

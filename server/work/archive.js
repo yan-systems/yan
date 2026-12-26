@@ -303,8 +303,12 @@ module.exports = function createArchive({
       let root, dir, name;
       const received = await receiveUpload(req, ARCHIVE_FILE_LIMIT, async head => {
         root = await archiveRoot(head?.root, { create: true });
-        // 点开头的（.gitignore、标题是「.NET 8」的导出）列卷宗时当隐藏项跳过，收进来就再也看不见、删不掉：去掉首尾的点与空格，与改名同一个规矩
-        name = path.basename(String(head?.name || "").trim()).replace(/^[. ]+|[. ]+$/g, "") || "未命名文件";
+        // 点开头的（.gitignore、标题是「.NET 8」的导出）列卷宗时当隐藏项跳过，收进来就再也看不见、删不掉：复用 cleanName 去掉非法字符与首尾点空格
+        let cleaned = "未命名文件";
+        try {
+          cleaned = cleanName(path.basename(String(head?.name || "")), false);
+        } catch {}
+        name = cleaned;
         dir = await archiveDirOf(root, head?.dir);
         await assertNotStorePath(dir);
         return path.join(dir, `.yan-upload-${uniqueStamp()}.tmp`);

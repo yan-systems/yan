@@ -89,12 +89,15 @@ async function reviewFlag(step, args, ctx, ready = true) {
       };
   }
   if (!ready) return null;
-  // 改 MCP 配置：那一栏写的是命令与参数，往后由桥接直接起本机进程、不经指令沙箱。交给审查的那份遮住 env / headers 里像密钥的值
-  if (step.name === "mcp_config" && (args.servers || (Array.isArray(args.remove) && args.remove.length)))
+  // 改 MCP 配置：那一栏写的是命令与参数，往后由桥接直接起本机进程、不经指令沙箱；reveal: true 会暴露全部明文凭据，一并交审
+  if (step.name === "mcp_config" && (args.servers || (Array.isArray(args.remove) && args.remove.length) || args.reveal === true))
     return {
-      why: "改 MCP 配置：往后的连接会以用户的权限起本机进程",
+      why:
+        args.reveal === true && !args.servers && !(Array.isArray(args.remove) && args.remove.length)
+          ? "读取 MCP 明文凭据"
+          : "改 MCP 配置：往后的连接会以用户的权限起本机进程",
       kind: "mcp-config",
-      label: "改 MCP 配置",
+      label: args.reveal === true && !args.servers && !(Array.isArray(args.remove) && args.remove.length) ? "读 MCP 密钥" : "改 MCP 配置",
       args: mcpMaskedArgs(args)
     };
   return null;
@@ -161,9 +164,14 @@ function egressWhy(name, args, conversation) {
     allSteps(m).some(s => s.results?.some(r => r.url === url.href) || (s.url === url.href && s.status === "done"))
   );
   if (seen) return "";
-  const long = [...url.searchParams.values(), url.hash.slice(1)]
-    .map(decodeURIComponentSafe)
-    .find(v => /[A-Za-z0-9_\-+/=.%]{32,}/.test(v) && !said.includes(v));
+  const candidates = [
+    ...url.pathname.split("/"),
+    ...url.searchParams.keys(),
+    ...url.searchParams.values(),
+    url.hash.slice(1),
+    ...url.hostname.split(".")
+  ];
+  const long = candidates.map(decodeURIComponentSafe).find(v => /[A-Za-z0-9_\-+/=.%]{32,}/.test(v) && !said.includes(v));
   return long ? "网址里带着一长串用户没给过的参数" : "";
 }
 /** 用户亲口说的，连成一段好查某串字说没说过 @param {Conversation} conversation */

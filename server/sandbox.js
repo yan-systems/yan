@@ -2330,7 +2330,7 @@ function destructiveOperands(call) {
 // PowerShell 的 -Recurse 及唯一前缀（-r、-Rec、-Recurse:$true；-Recurse:$false 不算）、
 // POSIX 短选项簇里的 r（-rf、-fr、-R）。del、erase、rm 在 PowerShell 里都是 Remove-Item 的别名，
 // 参数式与 cmd 式都要认——原先只认 Remove-Item -Recurse / rm -r / rmdir /s，换成 del 或 -Recurse:$true 就整个漏过去
-/** @param {{ name: string, args: { value: string }[], shell?: string, nameEnd: number }} call @param {any} scanned */
+/** @param {{ name: string, args: { value: string, start?: number, end?: number }[], shell?: string, nameEnd: number, scan?: any }} call @param {any} scanned */
 function recursiveDeleteCall(call, scanned) {
   const ps = call.shell === "powershell",
     flag = value =>
@@ -2341,7 +2341,10 @@ function recursiveDeleteCall(call, scanned) {
           /^-(?:r|re|rec|recu|recur|recurs|recurse)(?::(?!\$?false\b).*)?$/i.test(value) || /^-[rR][A-Za-z]+$/.test(value)
         : // 只在非 PowerShell 方言里认带 r 的短选项簇，免得把 -WhatIf 这类带 r 的词当成递归
           /^-[A-Za-z]*[rR][A-Za-z]*$/.test(value));
-  if (call.args.some(arg => flag(arg.value))) return true;
+  const decodedArgs = call.args.map(arg =>
+    typeof arg.start === "number" && typeof arg.end === "number" ? guardWord(call.scan ?? scanned, arg.start, arg.end) : arg.value
+  );
+  if (decodedArgs.some(flag)) return true;
   if (!ps) return false;
   // argumentsAt 遇 ( 即止：`Remove-Item (Join-Path .. 'other') -Recurse` 的 -Recurse 落在括号之后，
   // 参数表里看不到。同一语句的尾巴（到 ; | 换行为止）里有递归标志的，按递归删算——
@@ -3756,7 +3759,7 @@ const CD_COMMAND = /^(?:cd|chdir|sl|set-location|pushd|push-location)$/i;
  * （`git checkout -- ../x` 报 is outside repository）
  * @param {string} text @param {string} workdir @param {boolean} win @returns {string | null}
  */
-function gitEscapeWhy(text, workdir, win) {
+function gitEscapeWhy(text, workdir, win, scanned = null) {
   // 按 win 选 path 的那一套：测试会在 macOS 上跑 Windows 路径，不能拿 POSIX 的 resolve 去解析盘符
   const api = win ? path.win32 : path,
     root = win ? api.normalize(workdir).toLowerCase() : api.normalize(workdir).replace(/(?<=.)[\\/]+$/, ""),
@@ -3764,21 +3767,15 @@ function gitEscapeWhy(text, workdir, win) {
       const relative = api.relative(root, target);
       return !relative || (relative !== ".." && !relative.startsWith(`..${api.sep}`) && !api.isAbsolute(relative));
     };
+  const scan = scanned || shellText(String(text || ""), win ? "powershell" : "posix");
   /** 当前目录；cd 到静态看不出的地方（不带参数回家目录、带 shell 展开）后记那个写法，按出去了算 */
   let here = workdir,
     unknown = "";
-  for (const tokens of commandSegments(text)) {
-    if (CD_COMMAND.test(tokens[0] || "")) {
-      // Set-Location -Path x：跳过开关取头一个目录参数
-      const target = tokens.slice(1).find(token => !token.startsWith("-"));
-      if (!target || dynamicPath(target)) unknown = target || tokens[0];
-      else if (!unknown) here = api.resolve(here, target);
-      continue;
-    }
+  const checkGit = (tokens, baseCwd, baseUnknown) => {
     const invocation = gitInvocation(tokens);
-    if (!invocation) continue;
-    let cwd = here,
-      outside = unknown || null;
+    if (!invocation) return null;
+    let cwd = baseCwd,
+      outside = baseUnknown || null;
     for (const dir of outside ? [] : invocation.dirs) {
       if (dynamicPath(dir)) {
         outside = dir;
@@ -3794,9 +3791,66 @@ function gitEscapeWhy(text, workdir, win) {
         break;
       }
     }
-    if (!outside) continue;
-    if (!invocation.opts.some(opt => GIT_RUNS_COMMANDS.has(opt)) && gitReadOnly(invocation.sub, invocation.args)) continue;
+    if (!outside) return null;
+    if (!invocation.opts.some(opt => GIT_RUNS_COMMANDS.has(opt)) && gitReadOnly(invocation.sub, invocation.args)) return null;
     return `沙箱拒绝：git 动的仓库在工作目录之外（${outside}，经 cd 或 -C / --git-dir / --work-tree）；只有 log、status、diff、show 这类查看子命令能跨出去，要改动那一处请把工作目录设在那一处`;
+  };
+  for (const { start, end } of boundaryStatements(scan)) {
+    // 保留前置的 env / command 与 VAR=val，才能拿到 env -C / --chdir 的目标目录
+    const tokens = argumentsAt(scan, start, end, scan.shell).map(word => guardWord(scan, word.start, word.end));
+    if (!tokens.length) continue;
+    // 跳过 POSIX 前置的 env / command 包装与 VAR=val 赋值，识别 env -C / --chdir
+    let idx = 0,
+      segCwd = here,
+      segUnknown = unknown;
+    while (idx < tokens.length) {
+      const tok = tokens[idx];
+      if (!win && /^[A-Za-z_]\w*=/.test(tok)) {
+        idx++;
+        continue;
+      }
+      if (!win && (tok === "command" || tok === "exec" || tok === "nohup")) {
+        idx++;
+        while (idx < tokens.length && /^-[A-Za-z-]+$/.test(tokens[idx])) idx++;
+        continue;
+      }
+      if (!win && tok === "env") {
+        idx++;
+        while (idx < tokens.length) {
+          const opt = tokens[idx];
+          if (opt === "-C" || opt === "--chdir") {
+            const next = tokens[++idx] || "";
+            if (!next || dynamicPath(next)) segUnknown = next || opt;
+            else if (!segUnknown) segCwd = api.resolve(segCwd, next);
+            idx++;
+            continue;
+          }
+          if (opt.startsWith("--chdir=")) {
+            const next = opt.slice(8);
+            if (!next || dynamicPath(next)) segUnknown = next || opt;
+            else if (!segUnknown) segCwd = api.resolve(segCwd, next);
+            idx++;
+            continue;
+          }
+          if (/^[A-Za-z_]\w*=/.test(opt) || opt.startsWith("-")) {
+            idx++;
+            continue;
+          }
+          break;
+        }
+        continue;
+      }
+      break;
+    }
+    const rest = tokens.slice(idx);
+    if (CD_COMMAND.test(rest[0] || "")) {
+      const target = rest.slice(1).find(token => !token.startsWith("-"));
+      if (!target || dynamicPath(target)) unknown = target || rest[0];
+      else if (!unknown) here = api.resolve(here, target);
+      continue;
+    }
+    const why = checkGit(rest, segCwd, segUnknown);
+    if (why) return why;
   }
   return null;
 }
@@ -4353,15 +4407,52 @@ function hostOfAuthority(authority) {
  * 认带协议头的地址、带路径或端口的主机、裸主机名与 IP；认不出的（装在变量里）留给调用方按「出去了」算
  * @param {string[]} args
  */
+const HTTP_PROXY_HOST_LONG = new Set(["--proxy", "--preproxy", "--socks4", "--socks4a", "--socks5", "--socks5-hostname"]);
+const HTTP_REMAP_LONG = new Set(["--connect-to", "--resolve"]);
+function proxyHostOf(value) {
+  const clean = String(value || "").trim();
+  if (!clean) return "";
+  if (/^[a-z0-9+.-]+:\/\//i.test(clean)) {
+    const m = clean.match(/^[a-z0-9+.-]+:\/\/([^\s/?#]+)/i);
+    return m ? hostOfAuthority(m[1]) : clean;
+  }
+  return hostOfAuthority(clean);
+}
+function remapTargetHost(flag, value) {
+  const parts = String(value || "").split(":");
+  if (flag === "--connect-to") return parts.length >= 4 ? parts[2] : "";
+  if (flag === "--resolve") return parts.length >= 3 ? parts.slice(2).join(":") : "";
+  return "";
+}
 function httpHosts(args) {
   const hosts = [];
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
+    if (!arg) continue;
+    if (arg === "-x" && i + 1 < args.length) {
+      const h = proxyHostOf(args[++i]);
+      if (h) hosts.push(h);
+      continue;
+    }
+    const eq = arg.indexOf("="),
+      flag = (eq > 0 ? arg.slice(0, eq) : arg).toLowerCase();
+    if (HTTP_PROXY_HOST_LONG.has(flag)) {
+      const val = eq > 0 ? arg.slice(eq + 1) : args[++i];
+      const h = proxyHostOf(val);
+      if (h) hosts.push(h);
+      continue;
+    }
+    if (HTTP_REMAP_LONG.has(flag)) {
+      const val = eq > 0 ? arg.slice(eq + 1) : args[++i];
+      const h = remapTargetHost(flag, val);
+      if (h) hosts.push(h);
+      continue;
+    }
     if (eatsNextArg(arg)) {
       i++;
       continue;
     }
-    if (!arg || arg.startsWith("-") || arg.startsWith("@")) continue;
+    if (arg.startsWith("-") || arg.startsWith("@")) continue;
     const url = arg.match(/^(?:https?|ftp):\/\/([^\s/?#]+)/i);
     if (url) {
       hosts.push(hostOfAuthority(url[1]));
@@ -4541,7 +4632,7 @@ function screenCommand(command, workdir, { platform = process.platform, scan } =
   // git 把仓库指到别处：`git -C .. checkout -- f`、`cd ..; git reset --hard` 里都没有一个「改动路径」，
   // 上面的写路径规则看不出它动的是上层的工作树，于是整个漏过。这里跟着 cd 与 -C / --git-dir / --work-tree 判一遍；
   // 落到外面时只放行查看类子命令（git -C .. log 仍放行），目录内的 -C sub 照旧
-  const gitWhy = gitEscapeWhy(text, workdir, win);
+  const gitWhy = gitEscapeWhy(text, workdir, win, scanned);
   if (gitWhy) return gitWhy;
   const netCalls = commandInvocations(scanned, { parseXargs: true }).filter(call => {
     const scan = call.scan ?? scanned;

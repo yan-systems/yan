@@ -169,7 +169,16 @@ module.exports = function createEnv({ envHome, route = jsonRoute, inUse = () => 
       job: job && { running: job.running, step: job.step, error: job.error, log: job.log.slice(-60) }
     };
   }
+  function validPackageList(value, label) {
+    if (value === undefined) return [];
+    if (!Array.isArray(value) || value.some(item => typeof item !== "string" || !item.trim() || item.trim().startsWith("-")))
+      throw Error(`${label} 必须是有效的包名数组（不能以 - 开头）`);
+    return value.map(item => item.trim());
+  }
   async function prepare({ packs = [], pip = [], npm = [] }, say, step) {
+    if (!Array.isArray(packs) || packs.some(id => typeof id !== "string")) throw Error("packs 必须是字符串数组");
+    const extraPip = validPackageList(pip, "pip"),
+      extraNpm = validPackageList(npm, "npm");
     const chosen = PACKS.filter(pack => pack.base || packs.includes(pack.id)),
       before = readJsonFile(repairFile()) || readManifest(),
       dropped = PACKS.filter(pack => (before?.packs || []).includes(pack.id) && !chosen.includes(pack)),
@@ -181,8 +190,8 @@ module.exports = function createEnv({ envHome, route = jsonRoute, inUse = () => 
     mirror = await pickSource();
     m = MIRRORS[mirror];
     say(mirror === "china" ? "国内镜像快些，走镜像" : "官方源快些，走官方");
-    const pipPackages = unique([...chosen.flatMap(pack => pack.pip || []), ...pip]),
-      npmPackages = unique([...chosen.flatMap(pack => pack.npm || []), ...npm]),
+    const pipPackages = unique([...chosen.flatMap(pack => pack.pip || []), ...extraPip]),
+      npmPackages = unique([...chosen.flatMap(pack => pack.npm || []), ...extraNpm]),
       // 上回装了、这回不要的：去掉仍被别组或「另装」用着的
       pipDrop = droppedPackages([...dropped.flatMap(pack => pack.pip || []), ...(before?.pip || [])], pipPackages, "pip"),
       npmDrop = droppedPackages([...dropped.flatMap(pack => pack.npm || []), ...(before?.npm || [])], npmPackages, "npm"),
@@ -200,8 +209,8 @@ module.exports = function createEnv({ envHome, route = jsonRoute, inUse = () => 
       repairFile(),
       JSON.stringify({
         packs: unique([...(before?.packs || []), ...chosen.map(pack => pack.id)]),
-        pip: unique([...(before?.pip || []), ...pip]),
-        npm: unique([...(before?.npm || []), ...npm])
+        pip: unique([...(before?.pip || []), ...extraPip]),
+        npm: unique([...(before?.npm || []), ...extraNpm])
       })
     );
     step("取 uv");
@@ -214,11 +223,11 @@ module.exports = function createEnv({ envHome, route = jsonRoute, inUse = () => 
     }
     if (pipDrop.length) {
       step(`卸 Python 包 ${pipDrop.length} 个`);
-      await run(uv, ["pip", "uninstall", "--python", python, ...pipDrop], env, say);
+      await run(uv, ["pip", "uninstall", "--python", python, "--", ...pipDrop], env, say);
     }
     if (npmDrop.length) {
       step(`卸 Node 工具 ${npmDrop.length} 个`);
-      await run(process.execPath, [npmCli(), "uninstall", "-g", ...npmDrop], npmEnv, say);
+      await run(process.execPath, [npmCli(), "uninstall", "-g", "--", ...npmDrop], npmEnv, say);
     }
     for (const pack of dropped) {
       for (const name of Object.keys(pack.links || {}))
@@ -233,11 +242,11 @@ module.exports = function createEnv({ envHome, route = jsonRoute, inUse = () => 
     }
     if (pipPackages.length) {
       step(`装 Python 包 ${pipPackages.length} 个`);
-      await run(uv, ["pip", "install", "--python", python, ...pipPackages], env, say);
+      await run(uv, ["pip", "install", "--python", python, "--", ...pipPackages], env, say);
     }
     if (npmPackages.length) {
       step(`装 Node 工具 ${npmPackages.length} 个`);
-      await run(process.execPath, [npmCli(), "install", "-g", "--no-fund", "--no-audit", ...npmPackages], npmEnv, say);
+      await run(process.execPath, [npmCli(), "install", "-g", "--no-fund", "--no-audit", "--", ...npmPackages], npmEnv, say);
     }
     // 自己下载的工具链：要有入口才算装好，不能只认目录。
     for (const pack of chosen.filter(pack => pack.fetch)) {
@@ -320,7 +329,12 @@ module.exports = function createEnv({ envHome, route = jsonRoute, inUse = () => 
       ),
       found = fs.existsSync(dir) && fs.readdirSync(dir).find(file => match.test(file));
     if (!found) throw Error(`没找到工具入口 ${name}`);
-    fs.writeFileSync(path.join(bin, `${name}.cmd`), `@"${path.join(dir, found)}"${fixed.map(arg => ` ${arg}`).join("")} %*\r\n`);
+    // 批处理内 % 即使在引号里也会被 cmd.exe 展开，双写为 %%
+    const escapedTarget = path.join(dir, found).replace(/%/g, "%%");
+    fs.writeFileSync(
+      path.join(bin, `${name}.cmd`),
+      `@"${escapedTarget}"${fixed.map(arg => ` ${arg.replace(/%/g, "%%")}`).join("")} %*\r\n`
+    );
     say(`${name} → ${[found, ...fixed].join(" ")}`);
     // 包升级后原件换了，旧的硬链接还指着旧的：每回先拆再立；不同盘立不了硬链接就整份拷
     if (exe && !fixed.length && unlinkExe(name, say))
