@@ -293,8 +293,12 @@ module.exports = function createChatgpt({ home, route = jsonRoute }) {
         await fetchUpstream(`${AUTH}/.well-known/openid-configuration`, { signal: AbortSignal.timeout(10000) })
       );
       if (config.revocation_endpoint) {
-        const response = await fetchUpstream(config.revocation_endpoint, {
+        const revokeUrl = new URL(config.revocation_endpoint),
+          authOrigin = new URL(AUTH).origin;
+        if (revokeUrl.origin !== authOrigin) throw Error("吊销地址与登录源不符");
+        const response = await fetchUpstream(revokeUrl.href, {
           method: "POST",
+          redirect: "error",
           headers: { "Content-Type": "application/x-www-form-urlencoded" },
           body: new URLSearchParams({ token: auth.tokens.refresh_token, token_type_hint: "refresh_token", client_id: auth.clientId || "" }),
           signal: AbortSignal.timeout(10000)

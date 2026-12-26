@@ -197,16 +197,18 @@ function stageMenuOpen(box) {
   if (!stagePopupByUser()) return;
   const { anchor } = stagePopupAt(box.x, box.y),
     /** @type {MenuItem[][]} */ groups = [];
-  if (box.link)
+  const linkUrl = box.link ? stageWebUrl(box.link) : "",
+    imgUrl = box.img ? stageWebUrl(box.img) : "";
+  if (linkUrl)
     groups.push([
-      { id: "link-open", label: t("新标签打开链接"), run: () => stageOpenBehind(box.link) },
+      { id: "link-open", label: t("新标签打开链接"), run: () => stageOpenBehind(linkUrl) },
       {
         id: "link-copy",
         label: t("复制链接"),
-        run: () => void copyAndSay(stageReadable(box.link), { ok: t("链接已复制") })
+        run: () => void copyAndSay(stageReadable(linkUrl), { ok: t("链接已复制") })
       }
     ]);
-  if (box.img) groups.push([{ id: "img-open", label: t("新标签看图"), run: () => stageOpenBehind(box.img) }]);
+  if (imgUrl) groups.push([{ id: "img-open", label: t("新标签看图"), run: () => stageOpenBehind(imgUrl) }]);
   const copy = { id: "copy", label: t("复制"), note: "Ctrl+C", run: () => stageCombo("c") };
   if (box.edit)
     groups.push([
@@ -230,8 +232,10 @@ function stageMenuOpen(box) {
 // 在后台新开一页（与浏览器的「在新标签页中打开」一样，不跳过去）
 /** @param {string} url */
 function stageOpenBehind(url) {
+  const safe = stageWebUrl(url);
+  if (!safe) return toast(t("仅支持打开 http/https 链接"));
   stage.behindAt = Date.now();
-  void stageSend("Target.createTarget", { url, background: true }).catch(error =>
+  void stageSend("Target.createTarget", { url: safe, background: true }).catch(error =>
     toast(t`打开失败：${String(error.message || error).slice(0, 80)}`)
   );
 }

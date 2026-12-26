@@ -225,11 +225,14 @@ function vizTheme() {
     vars: Object.fromEntries(VIZ_TOKENS.map(name => [name, style.getPropertyValue(`--${name}`).trim()]))
   };
 }
+const appRendered = new WeakSet();
 function sendHtmlApp(el) {
   const iframe = el.querySelector("iframe"),
     id = el.dataset.appId;
-  if (iframe?.contentWindow && id)
+  if (iframe?.contentWindow && id && !appRendered.has(iframe)) {
+    appRendered.add(iframe);
     iframe.contentWindow.postMessage({ type: "yan-preview-render", id, html: htmlAppSource(el), theme: vizTheme() }, "*");
+  }
 }
 // 换了主题、朱色或字体：已在页上的交互内容就地换色，不重跑（里头的状态不丢）
 function rethemeHtmlApps(root = document) {
@@ -275,6 +278,22 @@ function mountHtmlApp(el) {
   if (label) label.textContent = t("html · 正在载入");
   const stage = el.querySelector(".html-app-stage");
   stage.innerHTML = `<iframe sandbox="allow-scripts" title="${t(`隔离的 HTML 交互预览`)}" src="./preview.html#${id}"></iframe>`;
+  const iframe = stage.querySelector("iframe");
+  if (iframe) {
+    let loaded = false;
+    iframe.addEventListener("load", () => {
+      if (!loaded) {
+        loaded = true;
+        return;
+      }
+      // 首次载入 preview.html 后若再次触发 load，说明沙箱内脚本尝试了自导航：立即切断并报误
+      if (!el.isConnected || el.dataset.appId !== id) return;
+      iframe.src = "about:blank";
+      el.dataset.appState = "error";
+      el.classList.add("html-app-error");
+      if (label) label.textContent = t("html · 已拦截跳转");
+    });
+  }
   settleHtmlAppLoad(el);
   appLoadTimers.set(
     el,
@@ -338,12 +357,15 @@ function bindHtmlAppEvents() {
     }
   });
   window.addEventListener("message", event => {
+    // 沙箱 iframe（无 allow-same-origin）的来源固定为 "null"；拒绝其余来源避免导航后仿冒消息
+    if (event.origin !== "null") return;
     const data = event.data;
     if (!data || !["yan-preview-ready", "yan-preview-state", "yan-preview-size", "yan-preview-escape"].includes(data.type)) return;
     const app = [...document.querySelectorAll(".html-app[data-app-id]")].find(
       el => el.dataset.appId === data.id && el.querySelector("iframe")?.contentWindow === event.source
     );
     if (!app) return;
+    if (app.dataset.appState === "error" && app.querySelector(".code-lang")?.textContent === t("html · 已拦截跳转")) return;
     settleHtmlAppLoad(app);
     if (data.type === "yan-preview-ready") return sendHtmlApp(app);
     if (data.type === "yan-preview-size") return sizeHtmlApp(app, Number(data.height) || 0);

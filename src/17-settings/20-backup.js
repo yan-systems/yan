@@ -17,7 +17,14 @@ async function exportData(includeFiles) {
     conversations.push(copy);
   }
   const whole = (/** @type {string} */ key, /** @type {any} */ value) => (key === "cold" ? undefined : value);
-  const mcpServers = Object.fromEntries(Object.entries(store.settings.mcpServers).map(([name, { env, headers, ...rest }]) => [name, rest]));
+  const mcpServers = Object.fromEntries(
+    Object.entries(store.settings.mcpServers).map(([name, config]) => {
+      // 复用 mcpReportMask 一并遮蔽 url/args 里的令牌；环境变量与请求头整段不入备份
+      const masked = typeof mcpReportMask === "function" ? mcpReportMask(config, false) : config || {};
+      const { env, headers, ...rest } = masked;
+      return [name, rest];
+    })
+  );
   /** @type {Store & { exportedAt: string, attachments?: Attachment[] }} */
   const safeStore = {
     ...store,
@@ -221,14 +228,26 @@ async function importData(file) {
       store.settings.presets.push(p);
       presets += 1;
     }
-  // 备份里的 MCP 服务不带环境变量与请求头（令牌多在那里），导入后要用到密钥的需自己补上
-  for (const [name, config] of Object.entries(incoming.settings.mcpServers || {}))
-    if (!store.settings.mcpServers[name] && config && typeof config === "object") {
+  // 备份里的 MCP 服务不带环境变量与请求头（令牌多在那里），导入后要用到密钥的需自己补上；同时拒绝原型键、保留名与非法配置
+  const FORBIDDEN_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+  const mcpCandidates = {};
+  for (const [name, config] of Object.entries(incoming.settings.mcpServers || {})) {
+    if (FORBIDDEN_KEYS.has(name) || Object.hasOwn(store.settings.mcpServers, name)) continue;
+    if (!config || typeof config !== "object" || Array.isArray(config)) continue;
+    const { env, headers, ...rest } = config;
+    mcpCandidates[name] = rest;
+  }
+  for (const [name, config] of Object.entries(mcpCandidates)) {
+    try {
+      if (typeof mcpValidateServers === "function") mcpValidateServers({ [name]: config }, {});
       store.settings.mcpServers[name] = config;
       servers += 1;
+    } catch {
+      // 跳过不合规或含保留名的服务条目，不影响其余数据导入
     }
+  }
   for (const [key, draft] of Object.entries(incoming.drafts))
-    if (!store.drafts[key] && (draft.text || draft.attachments.length || draft.quote)) {
+    if (!FORBIDDEN_KEYS.has(key) && !Object.hasOwn(store.drafts, key) && (draft.text || draft.attachments.length || draft.quote)) {
       store.drafts[key] = draft;
       drafts += 1;
     }

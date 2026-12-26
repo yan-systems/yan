@@ -1998,7 +1998,7 @@ const envVars = (/** @type {string} */ names) => String.raw`\$\{?env:(?:${names}
 const SYSTEM_VARS = String.raw`ProgramData|ProgramFiles(?:\(x86\))?|ProgramW6432|SystemRoot|windir`;
 // 用户目录与系统目录：查看放行，写入拒绝。只在判定为「写」的指令上查
 const HOME_VARS = String.raw`USERPROFILE|HOME|HOMEPATH|HOMEDRIVE|SystemDrive|APPDATA|LOCALAPPDATA|TEMP|TMP|Public|ALLUSERSPROFILE|${SYSTEM_VARS}`;
-const HOME_SYSTEM_PATH = new RegExp(String.raw`${envVars(HOME_VARS)}|\$\{?HOME\b|(^|[\s"'=])~([\\/]|$)`, "i");
+const HOME_SYSTEM_PATH = new RegExp(String.raw`${envVars(HOME_VARS)}|\$\{?HOME\b|(^|[\s"'=<>])~[^\\/\s"'<>]*([\\/]|$)`, "i");
 // 单独取删除操作数时，把这些已知的花括号变量留在一个词内；引号里的参数本就完整。
 const BRACED_HOME_PATH = new RegExp(String.raw`\$\{(?:env:(?:${HOME_VARS})\}|HOME\b)`, "gi");
 // 外联工具：只放行目标全在本机的（curl http://127.0.0.1:3000 这样测本地服务是常事；桥接自己的端口另有一条）。
@@ -2107,8 +2107,81 @@ const LOCAL_HOST = /^(localhost|127(\.\d{1,3}){3}|0\.0\.0\.0|\[::1\]|::1)$/i;
 const BRIDGE_PORT = Number(process.env.YAN_PORT || 8787);
 // 端口可写前导零（:08787）：.NET 与 Node 都当作同一个端口解析，这一道也要认出来
 const BRIDGE_RE = new RegExp(String.raw`(?:localhost|127(?:\.\d{1,3}){3}|0\.0\.0\.0|\[::1\])\s*:\s*0*${BRIDGE_PORT}(?!\d)`, "i");
-function callsBridge(text) {
-  return BRIDGE_RE.test(text);
+// 仅用 Node 内置 URL 解析候选 host:port：把十进制/十六进制/缩写 IPv4（2130706433、0x7f000001、127.1、0）、
+// 展开或映射的 IPv6（[::]、[::ffff:127.0.0.1]、[::ffff:7f00:1]、[0:0:0:0:0:0:0:1]）和尾点 localhost. 一并归回回环判定
+function isLoopbackAuthorityHost(host) {
+  const clean = String(host || "").toLowerCase().replace(/\.+$/, "");
+  if (clean === "localhost" || clean === "0.0.0.0" || clean === "::1" || clean === "::") return true;
+  if (/^127(?:\.\d{1,3}){3}$/.test(clean)) return true;
+  const bare = clean.startsWith("[") && clean.endsWith("]") ? clean.slice(1, -1) : clean;
+  if (bare === "::1" || bare === "::") return true;
+  if (bare.startsWith("::ffff:")) {
+    const tail = bare.slice(7);
+    if (/^127(?:\.\d{1,3}){3}$/.test(tail)) return true;
+    const hex = /^([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(tail);
+    if (hex && (parseInt(hex[1], 16) >> 8) === 127) return true;
+  }
+  return false;
+}
+const BRIDGE_CANDIDATE_RE = /(?:\[[^\]]+\]|[^\s"'`;|&<>()/]+)\s*:\s*0*(\d+)(?!\d)/g;
+function callsBridgeText(text) {
+  if (BRIDGE_RE.test(text)) return true;
+  for (const match of String(text || "").matchAll(BRIDGE_CANDIDATE_RE)) {
+    if (Number(match[1]) !== BRIDGE_PORT) continue;
+    const rawHost = match[0].slice(0, match[0].lastIndexOf(":")).trim().replace(/^[a-z]+:\/\//i, "");
+    if (!rawHost) continue;
+    try {
+      const parsed = new URL(`http://${rawHost}:${BRIDGE_PORT}`);
+      if (isLoopbackAuthorityHost(parsed.hostname)) return true;
+    } catch {
+      if (isLoopbackAuthorityHost(rawHost)) return true;
+    }
+  }
+  return false;
+}
+// 按词解码：剥掉相邻引号拼接、POSIX 反斜杠转义与 PowerShell 非单引号反引号转义，供静态门禁统一比对
+function guardWord(scanned, start, end) {
+  const { text, quotes, shell } = scanned;
+  if (shell !== "powershell") return shellWord(scanned, start, end);
+  let out = "";
+  for (let i = start; i < end; i++) {
+    if (quotes.has(i)) {
+      const qe = Math.min(quotes.get(i), end - 1);
+      const quote = text[i];
+      for (let j = i + 1; j < qe; j++) {
+        if (quote === '"' && text[j] === "`" && j + 1 < qe) j++;
+        out += text[j];
+      }
+      i = qe;
+      continue;
+    }
+    if (text[i] === "`" && i + 1 < end) i++;
+    out += text[i];
+  }
+  return out;
+}
+function guardWords(scanned) {
+  const { syntax, quotes } = scanned,
+    words = [];
+  for (let i = 0; i < syntax.length; ) {
+    while (i < syntax.length && /[\s;|&<>()]/.test(syntax[i])) i++;
+    if (i >= syntax.length) break;
+    const start = i;
+    while (i < syntax.length && !/[\s;|&<>()]/.test(syntax[i])) {
+      if (quotes.has(i)) i = quotes.get(i) + 1;
+      else i++;
+    }
+    if (i > start) words.push(guardWord(scanned, start, i));
+  }
+  return words;
+}
+function guardJoined(scanned) {
+  return guardWords(scanned).join(" ");
+}
+function callsBridge(text, scanned = null) {
+  if (callsBridgeText(text)) return true;
+  if (scanned) return callsBridgeText(guardJoined(scanned));
+  return false;
 }
 // 同一条指令在预检或执行时常要连过几道筛查：先扫一遍词法，后面的筛查复用这一份结果
 /** @param {string} command @param {{ platform?: NodeJS.Platform }} [options] */
@@ -2127,16 +2200,16 @@ const BRIDGE_WHY = "指令不调言的本机桥接（它的接口不经请示与
  */
 function screenUnreviewable(command, { platform = process.platform, scan } = {}) {
   const text = scan ? scan.raw : String(command || "");
-  if (callsBridge(text)) return BRIDGE_WHY;
   const scanned = scan ? scan.scanned : scanCommand(text, { platform }).scanned;
+  if (callsBridge(text, scanned)) return BRIDGE_WHY;
   return hasHiddenCommand(scanned) || pipesToShell(scanned.syntax) ? HIDDEN_WHY : null;
 }
 // 文件工具会用 screenPath 拦机密文件；指令通道也得拦显式点名，否则 `Get-Content .env` 能从 shell 绕过去。
 // 这里只认完整的路径片段，避免把 `dotnet user-secrets list`、`env.d.ts` 这类正常参数误判成文件。
 // 不带后缀的 credentials（~/.aws/credentials）要带路径才算：`rg credentials src` 只是搜字。
-// 尾部把「:」也算终点：`.env::$DATA` 是 Windows 上碰同一件文件本身（见 withoutDataStream）。
+// 尾部把「:」与 Windows 尾部点/空格也算终点：`.env::$DATA`、`id_rsa.` 碰的仍是同一件文件。
 const SECRET_PATH_IN_COMMAND =
-  /(^|[\s"'=;|&(])(?:[^\s"'`;|&<>()]*[\\/]credentials|(?:[^\s"'`;|&<>()]*[\\/])?(?:\.env(?:\.[^\s"'`;|&<>()\\/]*)?|[^\s"'`;|&<>()\\/]*\.(?:pem|key|pfx|p12|jks|keystore)|id_(?:rsa|ed25519|ecdsa|dsa)(?:\.pub)?|[^\s"'`;|&<>()\\/]*\.(?:credentials|secret|secrets)|credentials\.json|secrets\.(?:json|ya?ml|toml)))(?=$|:|[\s"'`;|&)])/i;
+  /(^|[\s"'=;|&<>(])(?:[^\s"'`;|&<>()]*[\\/]credentials|(?:[^\s"'`;|&<>()]*[\\/])?(?:\.env(?:\.[^\s"'`;|&<>()\\/]*)?|[^\s"'`;|&<>()\\/]*\.(?:pem|key|pfx|p12|jks|keystore)|id_(?:rsa|ed25519|ecdsa|dsa)(?:\.pub)?|[^\s"'`;|&<>()\\/]*\.(?:credentials|secret|secrets)|credentials\.json|secrets\.(?:json|ya?ml|toml)))[. ]*(?=$|:|[\s"'`;|&<>()])/i;
 // Windows 的 NTFS 数据流：「x::$DATA」「x:stream」写的是同一件文件 x 的另一个流（未命名流即 x 本身），fs 照常打开 x——
 // 「.env::$DATA」若原样去比，就绕过了机密文件这一道。比之前把每段里冒号起往后截掉；盘符段「C:」的冒号后是
 // 分隔符，开头的单个字母是盘符，都不截。只用于单条路径：混着别的话的文本（指令）不能这么截。
@@ -2146,7 +2219,7 @@ function withoutDataStream(value, win = process.platform === "win32") {
   return win ? text.replace(/(^|[\\/])([^\\/]*?)(?<!^[A-Za-z]):(?![\\/])[^\\/]*/g, "$1$2") : text;
 }
 // `.git` 要由 git 自己维护；显式读可以，直接用 shell 写、删、搬则拒绝。脚本内部仍不在静态筛查能力之内。
-const GIT_INTERNAL_PATH = /(^|[\s"'=;|&(])[^\s"'`;|&<>()]*\.git[\\/][^\s"'`;|&<>()]*/i;
+const GIT_INTERNAL_PATH = /(^|[\s"'=;|&<>(])[^\s"'`;|&<>()]*\.git[\\/][^\s"'`;|&<>()]*/i;
 // 「这条指令会不会改东西」——目录那一道全压在它身上（判定为改，路径才受约束），所以宁可多列：
 // 漏一个动词，就等于放行一次目录外的写入。重叠的前缀按长在前排（rmdir 在 rm 前、rename 在 ren 前）。
 // 指令由 Windows PowerShell 跑，它的别名是真会执行的：sc = Set-Content、ni = New-Item、ri = Remove-Item、mi / cpi / rni 同理，
@@ -2184,11 +2257,27 @@ const DIRECT_FILE_MUTATION = new RegExp(String.raw`${CMD}(?:${WRITE_VERBS})(?:\.
 
 // 审而后行只守系统目录；POSIX 的 /usr、/etc、macOS 的 /System 等也认。用户目录、临时目录、别的项目照常可写。
 const REVIEW_SYSTEM_PATH = new RegExp(
-  String.raw`${envVars(SYSTEM_VARS)}|(?<![A-Za-z0-9_])[a-z]:[\\/](?:windows|program files(?: \(x86\))?|programdata)(?=[\\/\s"']|$)|(?:^|[\s"'=])\/(?:usr|etc|bin|sbin|boot|lib(?:32|64)?|opt|System|Library|Applications|private\/(?:etc|var)|var\/(?:db|lib|log|run))(?=[\/\s"']|$)`,
+  String.raw`${envVars(SYSTEM_VARS)}|(?<![A-Za-z0-9_])[a-z]:[\\/]+(?:windows|program files(?: \(x86\))?|programdata|progra~\d+)(?=[\\/\s"']|$)|(?:^|[\s"'=<>])\/+(?:usr|etc|bin|sbin|boot|lib(?:32|64)?|opt|System|Library|Applications|private\/(?:etc|var)|var\/(?:db|lib|log|run))(?=[\/\s"']|$)`,
   "i"
 );
-function systemWriteWhy(writes, prefix) {
-  if (writes.writing && (REVIEW_SYSTEM_PATH.test(writes.text) || (writes.paths ?? []).some(p => REVIEW_SYSTEM_PATH.test(p))))
+function isSystemWriteToken(raw, win) {
+  const value = String(raw || "").replace(/^>+|^<+/, "");
+  if (!value) return false;
+  if (REVIEW_SYSTEM_PATH.test(value)) return true;
+  if (win) {
+    const clean = withoutExtendedPrefix(withoutDataStream(value, true));
+    if (/^[a-z]:[\\/]/i.test(clean)) return REVIEW_SYSTEM_PATH.test(path.win32.normalize(clean));
+  } else if (value.startsWith("/")) {
+    return REVIEW_SYSTEM_PATH.test(path.posix.normalize(value));
+  }
+  return false;
+}
+function systemWriteWhy(writes, prefix, win = process.platform === "win32") {
+  if (!writes.writing) return null;
+  if (REVIEW_SYSTEM_PATH.test(writes.text) || (writes.paths ?? []).some(p => isSystemWriteToken(p, win)))
+    return `${prefix}：不往 Windows、Program Files、/usr、/System 这类系统目录里写`;
+  const decoded = guardWords(shellText(writes.text, win ? "powershell" : "posix"));
+  if (decoded.some(tok => isSystemWriteToken(tok, win)))
     return `${prefix}：不往 Windows、Program Files、/usr、/System 这类系统目录里写`;
   return null;
 }
@@ -4426,18 +4515,21 @@ const BREW_INSTALL = cmd(String.raw`(?:[^\s"';&|()<>{}]+/)?brew`, String.raw`(?<
  */
 function screenCommand(command, workdir, { platform = process.platform, scan } = {}) {
   const ctx = scan || scanCommand(command, { platform });
-  if (callsBridge(ctx.raw)) return `沙箱拒绝：${BRIDGE_WHY}`;
   const { win, text, scanned } = ctx;
+  if (callsBridge(ctx.raw, scanned)) return `沙箱拒绝：${BRIDGE_WHY}`;
   const forbidden = forbiddenWhy(scanned, "严");
   if (forbidden) return `沙箱拒绝：${forbidden}`;
-  if (SECRET_PATH_IN_COMMAND.test(text)) return "沙箱拒绝：指令不读写 .env、密钥或凭据文件；需要普通配置时请改用不含机密的文件";
+  if (SECRET_PATH_IN_COMMAND.test(text) || SECRET_PATH_IN_COMMAND.test(guardJoined(scanned)))
+    return "沙箱拒绝：指令不读写 .env、密钥或凭据文件；需要普通配置时请改用不含机密的文件";
   // 目录这一道只锁「写」：查看整台机器是电脑检查的本分，锁住读等于把这件事堵死
   const writes = scanWrites(scanned, win);
   if (writes.writing) {
-    if (GIT_INTERNAL_PATH.test(stripReadSources(scanned, false))) return "沙箱拒绝：不直接改 .git 内部；请使用相应的 git 指令";
+    const writeText = stripReadSources(scanned, false);
+    if (GIT_INTERNAL_PATH.test(writeText) || GIT_INTERNAL_PATH.test(guardJoined(shellText(writeText, win ? "powershell" : "posix"))))
+      return "沙箱拒绝：不直接改 .git 内部；请使用相应的 git 指令";
     const why = screenWritePaths(writes.text, workdir, win, "沙箱拒绝", scanned) || innerPathWhy(writes.paths, workdir, win, "沙箱拒绝");
     if (why) return why;
-    const sysWhy = systemWriteWhy(writes, "沙箱拒绝");
+    const sysWhy = systemWriteWhy(writes, "沙箱拒绝", win);
     if (sysWhy) return sysWhy;
   }
   // 交给内层壳执行的脚本里有变量（插值、数组变量、splat）：外层 PowerShell 先展开，静态看不出会写到哪
@@ -4518,17 +4610,17 @@ function screenCommand(command, workdir, { platform = process.platform, scan } =
  */
 function screenAutoReview(command, { platform = process.platform, workdir = "", scan } = {}) {
   const ctx = scan || scanCommand(command, { platform });
-  if (callsBridge(ctx.raw)) return `审查拒绝：${BRIDGE_WHY}`;
-  const { win, text, scanned } = ctx,
-    forbidden = forbiddenWhy(scanned, "审");
+  const { win, text, scanned } = ctx;
+  if (callsBridge(ctx.raw, scanned)) return `审查拒绝：${BRIDGE_WHY}`;
+  const forbidden = forbiddenWhy(scanned, "审");
   if (forbidden) return `审查拒绝：${forbidden}`;
   if (BROAD_DELETE.test(text)) return "审查拒绝：不代为执行整目录、通配符或磁盘级删除";
   // 递归删工作目录之外的一整片：只按「含递归删的那一段」判（`cat /tmp/x; rm -rf ./build` 里前一段只是读，
   // 不该拿它当删除目标）；工作目录里的照旧，那是寻常清理
   const deleted = recursiveDeleteWhy(scanned, workdir, win);
   if (deleted) return deleted;
-  const writes = scanWrites(scanned);
-  const sysWhy = systemWriteWhy(writes, "审查拒绝");
+  const writes = scanWrites(scanned, win);
+  const sysWhy = systemWriteWhy(writes, "审查拒绝", win);
   if (sysWhy) return sysWhy;
   return null;
 }
@@ -4541,12 +4633,12 @@ function screenAutoReview(command, { platform = process.platform, workdir = "", 
  */
 function screenLoose(command, { platform = process.platform, scan } = {}) {
   const ctx = scan || scanCommand(command, { platform });
-  if (callsBridge(ctx.raw)) return `沙箱拒绝：${BRIDGE_WHY}`;
-  const { scanned } = ctx,
-    forbidden = forbiddenWhy(scanned, "宽");
+  const { win, scanned } = ctx;
+  if (callsBridge(ctx.raw, scanned)) return `沙箱拒绝：${BRIDGE_WHY}`;
+  const forbidden = forbiddenWhy(scanned, "宽");
   if (forbidden) return `沙箱拒绝：${forbidden}`;
-  const writes = scanWrites(scanned);
-  const sysWhy = systemWriteWhy(writes, "沙箱拒绝");
+  const writes = scanWrites(scanned, win);
+  const sysWhy = systemWriteWhy(writes, "沙箱拒绝", win);
   if (sysWhy) return sysWhy;
   return null;
 }
@@ -4651,10 +4743,10 @@ function storeSecretHit(raw, rootPath, workdir) {
   // 按存储根的形状选 path 实现：这一道在 macOS 上也要认得出 Windows 写法，反过来也一样
   const P = pathFor(rootPath),
     win = P === path.win32,
-    clean = withoutDataStream(String(raw || ""), win);
+    clean = withoutExtendedPrefix(withoutDataStream(String(raw || ""), win));
   if (!clean) return false;
   const shape = value => String(value).replace(/[\\/]/g, win ? "\\" : "/"),
-    resolved = normalizeLower(P.resolve(shape(workdir || ""), shape(clean)), P),
+    resolved = normalizeLower(P.resolve(shape(withoutExtendedPrefix(workdir || "")), shape(clean)), P),
     dir = P.dirname(resolved),
     base = P.basename(resolved);
   return STORE_SECRETS.some(name => {
@@ -4670,26 +4762,67 @@ function screenStoreCommand(command, root, workdir) {
   if (!root) return null;
   const raw = String(command || ""),
     P = pathFor(root),
-    rootPath = normalizeLower(P.resolve(root), P),
-    // 指令文本一并换成同一种分隔符再比，两种写法都能对上
-    text = raw.replace(/[\\/]/g, P === path.win32 ? "\\" : "/").toLowerCase(),
+    win = P === path.win32,
+    scanned = shellText(raw, win ? "powershell" : "posix"),
+    decodedWords = guardWords(scanned),
+    decodedText = decodedWords.join(" "),
+    rootPath = normalizeLower(P.resolve(withoutExtendedPrefix(root)), P),
+    cleanWorkdir = withoutExtendedPrefix(workdir || ""),
+    // 指令文本一并换成同一种分隔符再比，两种写法都能对上（同时比对原文与解码后文本，防反引号/引号拼接）
+    normalizeText = value => value.replace(/[\\/]/g, win ? "\\" : "/").toLowerCase(),
+    text = normalizeText(raw),
+    decoded = normalizeText(decodedText),
     base = rootPath,
-    named = STORE_SECRETS.some(name => text.includes(name.toLowerCase())),
-    near =
-      text.includes(base) ||
-      /(^|[\\/])\.yan(?:[\\/]|["'\s]|$)/.test(text) ||
-      insideUnder(P, rootPath, normalizeLower(P.resolve(workdir || ""), P));
-  if (named && near) return `拒绝：${STORE_WHY}`;
-  // 额外抽出引号包裹的片段，兼容存储根路径自身带空格时的通配访问（如 "C:\Users\John Doe\.yan\*.json"）
-  const tokens = [...(raw.match(/"([^"]+)"|'([^']+)'|[^\s"'`;|&<>()]+/g) || [])].map(tok => tok.replace(/^["']|["']$/g, ""));
-  if (tokens.some(token => storeSecretHit(token, rootPath, workdir))) return `拒绝：${STORE_WHY}`;
+    nearIn = value =>
+      value.includes(base) ||
+      /(^|[\s"'\\/])\.yan(?:[\\/]|["'\s]|$)/.test(value) ||
+      insideUnder(P, rootPath, normalizeLower(P.resolve(cleanWorkdir), P));
+  const named = STORE_SECRETS.some(name => {
+    const needle = name.toLowerCase();
+    return text.includes(needle) || decoded.includes(needle);
+  });
+  if (named && (nearIn(text) || nearIn(decoded))) return `拒绝：${STORE_WHY}`;
+  // 额外抽出解码后的词与引号包裹片段，兼容带空格路径与引号拼接/尾斜杠写法
+  const rawTokens = [...(raw.match(/"([^"]+)"|'([^']+)'|[^\s"'`;|&<>()]+/g) || [])].map(tok => tok.replace(/^["']|["']$/g, ""));
+  if ([...rawTokens, ...decodedWords].some(token => storeSecretHit(token, rootPath, cleanWorkdir))) return `拒绝：${STORE_WHY}`;
   // 删掉或搬走存储根本就不同了：`Remove-Item -Recurse ..`（在卷宗、工作里）、`ri -r .yan`（在上一层）、
-  // `mv .. 别处`——都不写「配置」这类名字，上面两道一个也认不出。这一道不再看名字，只看删/搬的目标落在哪
+  // `mv .. 别处`——都不写「配置」这类名字，上面两道一个也认不出。这一道跟踪 cd/pushd/popd，按当前目录判删/搬的目标
   if (!DELETE_WORD.test(raw) && !MOVE_WORD.test(raw)) return null;
-  const scanned = shellText(raw, P === path.win32 ? "powershell" : "posix");
+  const saved = [];
+  let cwd = cleanWorkdir;
+  for (const { start, end, before, after } of boundaryStatements(scanned)) {
+    const at = resolveNameStart(scanned, start, end, false),
+      [program, ...args] = argumentsAt(scanned, at, end, scanned.shell).map(word => guardWord(scanned, word.start, word.end));
+    if (!program) continue;
+    const name = program
+      .split(win ? /[\\/]/ : "/")
+      .pop()
+      .replace(/\.(?:exe|cmd)$/i, "")
+      .toLowerCase();
+    if (CD_COMMAND.test(name) || /^(?:popd|pop-location)$/.test(name)) {
+      if (before === "|" || before === "||" || /^(?:\||\|\||&)$/.test(after)) continue;
+      if (/^(?:pushd|push-location)$/.test(name)) saved.push(cwd);
+      if (/^(?:popd|pop-location)$/.test(name)) {
+        if (saved.length) cwd = saved.pop();
+      } else {
+        const dest = win ? (() => {
+          const loc = boundaryPsOperands(args);
+          return loc ? (loc.paths[0] ?? loc.positional[0]) : "";
+        })() : boundaryOperands(args)[0];
+        if (dest && !dynamicPath(dest)) cwd = P.resolve(cwd || ".", withoutExtendedPrefix(dest));
+        else cwd = "";
+      }
+      continue;
+    }
+    if (!DELETE_PROGRAM.test(name) && !MOVE_PROGRAM.test(name)) continue;
+    const fakeCall = { name, shell: scanned.shell, args: args.map(value => ({ value })) };
+    if (destructiveOperands(fakeCall).some(value => screenStoreRoot(value, root, cwd))) return `拒绝：${STORE_TREE_WHY}`;
+  }
+  // 嵌套 shell（cmd /c、powershell -c、bash -c 等）仍交回 commandInvocations 展开核验
   for (const call of commandInvocations(scanned, { keepHomeWords: true })) {
+    if (!call.scan || call.scan === scanned) continue;
     if (!DELETE_PROGRAM.test(call.name) && !MOVE_PROGRAM.test(call.name)) continue;
-    if (destructiveOperands(call).some(value => screenStoreRoot(value, root, workdir))) return `拒绝：${STORE_TREE_WHY}`;
+    if (destructiveOperands(call).some(value => screenStoreRoot(value, root, cleanWorkdir))) return `拒绝：${STORE_TREE_WHY}`;
   }
   return null;
 }

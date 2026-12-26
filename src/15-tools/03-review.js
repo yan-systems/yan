@@ -74,13 +74,13 @@ async function reviewFlag(step, args, ctx, ready = true) {
       args: maskedEgressArgs(args)
     };
   }
-  if (ready && ["write_file", "edit_file"].includes(step.name) && insideSkills(String(args.path || ""), conversation))
-    return { why: "往技能目录里写，往后的对话都会照着做", kind: "", label: "" };
-  if (sandboxed() && roamAllowed() && ["write_file", "edit_file", "download_file"].includes(step.name)) {
+  if (ready && ["write_file", "edit_file", "download_file"].includes(step.name)) {
     const download = step.name === "download_file",
       payload = { ...workScope(conversation), path: args.path, ...(download ? { download, url: args.url } : {}) },
       screened = await bridge("/api/work/file-screen", payload, signal).catch(() => null);
-    if (screened?.outside)
+    if (screened?.skills || insideSkills(String(args.path || ""), conversation))
+      return { why: "往技能目录里写，往后的对话都会照着做", kind: "", label: "" };
+    if (sandboxed() && roamAllowed() && screened?.outside)
       return {
         why: `要改动工作目录之外的文件（${screened.outside}）`,
         rulesFallback: true,
@@ -247,12 +247,20 @@ function decodeURIComponentSafe(text) {
     return text;
   }
 }
-/** 写的路径落在存储根的技能目录里没有（相对的按这段对话的目录接上；卷宗就在存储根下，../技能/… 即到，. 与 .. 先消掉再比） @param {string} raw @param {Conversation} conversation */
+/** 写的路径落在存储根的技能目录里没有（相对的按这段对话的目录接上；剥离 Windows 扩展前缀与每段尾点/空格，. 与 .. 先消掉再比） @param {string} raw @param {Conversation} conversation */
 function insideSkills(raw, conversation) {
   const skills = String(bootstrap.store?.skills || "");
   if (!skills || !raw) return false;
-  const full = /^([a-z]:)?[\\/]/i.test(raw) ? raw : `${workRoot(conversation) || ""}/${raw}`;
-  return `${normalizeWorkPath(full).toLowerCase()}/`.startsWith(`${normalizeWorkPath(skills).toLowerCase()}/`);
+  const stripWin = value =>
+    String(value || "")
+      .replace(/^[\\/]{2}[?.][\\/](?:UNC[\\/])?/i, match => (/unc/i.test(match) ? "\\\\" : ""))
+      .replace(/\\/g, "/")
+      .split("/")
+      .map(part => (part === "." || part === ".." || /^[a-z]:$/i.test(part) ? part : part.replace(/[. ]+$/, "")))
+      .join("/");
+  const clean = stripWin(raw),
+    full = /^([a-z]:)?\//i.test(clean) ? clean : `${stripWin(workRoot(conversation) || "")}/${clean}`;
+  return `${normalizeWorkPath(full).toLowerCase()}/`.startsWith(`${normalizeWorkPath(stripWin(skills)).toLowerCase()}/`);
 }
 
 /** 交审查模型判：准即返回 null 照做（step.reviewed 记下，带 kind 供同类外发计数），驳即交回结果。出错仅在单纯越界时回退原规则 @param {Step} step @param {Record<string, any>} args @param {ToolContext} ctx @param {{ why: string, kind?: string, label?: string, rulesFallback?: boolean }} flag */

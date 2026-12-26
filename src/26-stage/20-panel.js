@@ -324,7 +324,8 @@ async function stageMarksClick(pop, target) {
   try {
     if (go) {
       closeChipPop();
-      return stageGo(go.dataset.stageMark || "");
+      const safe = stageWebUrl(go.dataset.stageMark || "");
+      return safe ? stageGo(safe) : toast(t("仅支持打开 http/https 链接"));
     }
     const fold = hit("data-mark-fold");
     if (fold) {
