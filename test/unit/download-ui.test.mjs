@@ -15,6 +15,7 @@ function section(file, from, to) {
 const downloads = [
   section("03-ui-utils.js", "function downloadHref(", "// 把正文里的某条消息滚到视口"),
   section("03-ui-utils.js", "function localISO(", "// 汉字数字"),
+  source("01-store/00-scope.js"),
   section("01-store/90-open.js", "async function storeBridge(", "async function switchStoreRoot("),
   section("13-files/00-ingest.js", "async function downloadAttachment("),
   section("13-files/15-refs.js", "function localFileUrl(", "/** 一答的正文"),
@@ -63,7 +64,9 @@ function setup(overrides = {}) {
         super(...(args.length ? args : ["2026-11-17T12:00:00Z"]));
       }
     },
+    AbortController,
     AbortSignal,
+    DOMException,
     t: (text, ...values) => (typeof text === "string" ? text : text.reduce((s, part, i) => s + part + (values[i] ?? ""), "")),
     toast: message => notices.push(message),
     bootstrap: { store: { root: "A" } },
