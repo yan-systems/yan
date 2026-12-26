@@ -620,6 +620,7 @@ function npmCli() {
 function findFile(dir, name) {
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
     const file = path.join(dir, entry.name);
+    if (entry.isSymbolicLink()) continue;
     if (entry.isDirectory()) {
       const found = findFile(file, name);
       if (found) return found;

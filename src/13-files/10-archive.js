@@ -35,8 +35,9 @@ async function refreshArchive() {
   if (archiveLoading) {
     if (!archiveQueued) {
       const queued = archiveLoading.then(() => {
-        if (archiveQueued !== queued || !sameRoot()) return;
+        if (archiveQueued !== queued) return;
         archiveQueued = null;
+        if (!sameRoot()) return;
         return refreshArchive();
       });
       archiveQueued = queued;

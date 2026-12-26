@@ -374,11 +374,13 @@ function mergeConfig3(base, mine, theirs, unsettled = null, keepMemory = null) {
     b ||= {};
     m ||= {};
     t ||= {};
+    const forbidden = new Set(["__proto__", "constructor", "prototype"]);
     const out = {};
     for (const key of new Set([...Object.keys(t), ...Object.keys(m), ...Object.keys(b)])) {
-      const inB = key in b,
-        inM = key in m,
-        inT = key in t;
+      if (forbidden.has(key)) continue;
+      const inB = Object.hasOwn(b, key),
+        inM = Object.hasOwn(m, key),
+        inT = Object.hasOwn(t, key);
       if (inM && inT) out[key] = pick(b[key], m[key], t[key]);
       else if (inM && (!inB || !same(b[key], m[key])))
         out[key] = m[key]; // 自己新加的，或对方删了而自己又改过的

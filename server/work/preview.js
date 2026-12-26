@@ -137,6 +137,7 @@ module.exports = function createWorkPreview({ resolveWorkdir, storeRoot, bridgeP
       !relative.split("/").every(visiblePart) ||
       screenPath(relative) ||
       screenStorePath(target, storage) ||
+      screenStorePath(real, storage) ||
       screenStorePath(real, realStorage)
     )
       return null;

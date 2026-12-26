@@ -47,11 +47,12 @@ class McpClient {
     transport.onmessage = message => this.receive(message);
     transport.onclose = error => this.lost(error);
     await withTimeout(transport.start(), CONNECT_MS, "连接超时");
-    const result = await this.request(
-      "initialize",
-      { protocolVersion: PROTOCOL, capabilities: {}, clientInfo: { name: "yan", title: "言", version: this.version } },
-      CONNECT_MS
-    );
+    const result =
+      (await this.request(
+        "initialize",
+        { protocolVersion: PROTOCOL, capabilities: {}, clientInfo: { name: "yan", title: "言", version: this.version } },
+        CONNECT_MS
+      )) || {};
     if (transport.protocol !== undefined) transport.protocol = result.protocolVersion;
     this.instructions = result.instructions || "";
     this.server = result.serverInfo || {};
@@ -70,8 +71,9 @@ class McpClient {
       if (cursors.size >= TOOL_PAGES_MAX) throw Error("MCP 工具清单分页超过上限");
       const page = await this.request("tools/list", cursor ? { cursor } : {}, CONNECT_MS);
       if (!Array.isArray(page?.tools)) throw Error("MCP 工具清单缺少 tools 数组");
-      if (tools.length + page.tools.length > TOOLS_MAX) throw Error("MCP 工具数量超过上限");
-      tools.push(...page.tools);
+      const valid = page.tools.filter(item => item && typeof item === "object");
+      if (tools.length + valid.length > TOOLS_MAX) throw Error("MCP 工具数量超过上限");
+      tools.push(...valid);
       cursor = page.nextCursor;
       if (cursor && typeof cursor !== "string") throw Error("MCP 工具清单游标不是字符串");
       // 上游若反复返回同一游标，不应无限拉取并堆积工具。

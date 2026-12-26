@@ -102,7 +102,8 @@ function jsonRoute(handle, describe = errorText, limit = undefined) {
       // 出错时除了那句话，还可捎带一段结构化说明（error.detail）：如 private —— 撞的是「本机或内网地址」那道门，
       // 页面据此决定要不要交审查、准了再带上 allowPrivate 重发（见 server/web.js 的 privateRefusal）
       const detail = error && typeof error.detail === "object" && error.detail ? error.detail : {};
-      if (!res.headersSent) sendJson(res, 400, { error: describe(error), ...detail });
+      const status = Number.isInteger(error?.status) && error.status >= 400 && error.status < 600 ? error.status : 400;
+      if (!res.headersSent) sendJson(res, status, { error: describe(error), ...detail });
       else res.end();
     }
   };
@@ -114,7 +115,8 @@ function jsonRoute(handle, describe = errorText, limit = undefined) {
 async function receiveUpload(req, limit, place) {
   const headLength = Number(new URL(req.url || "", "http://127.0.0.1").searchParams.get("head"));
   if (!Number.isInteger(headLength) || headLength <= 0 || headLength > 16 * 1024 * 1024) throw Error("上传缺少说明");
-  let head = Buffer.alloc(0),
+  let head = Buffer.allocUnsafe(headLength),
+    headOffset = 0,
     size = 0,
     temp = "",
     /** @type {import("node:fs/promises").FileHandle | null} */
@@ -124,10 +126,12 @@ async function receiveUpload(req, limit, place) {
     for await (const chunk of req) {
       let rest = chunk;
       if (!temp) {
-        const need = headLength - head.length;
-        head = Buffer.concat([head, rest.subarray(0, need)]);
-        rest = rest.subarray(need);
-        if (head.length < headLength) continue;
+        const need = headLength - headOffset;
+        const take = Math.min(need, rest.length);
+        rest.copy(head, headOffset, 0, take);
+        headOffset += take;
+        rest = rest.subarray(take);
+        if (headOffset < headLength) continue;
         try {
           meta = JSON.parse(head.toString("utf8"));
         } catch {
@@ -334,7 +338,33 @@ const RUNNABLE = new Set([
   "appref-ms",
   "diagcab",
   "scf",
-  "terminal"
+  "terminal",
+  "sh",
+  "command",
+  "tool",
+  "psm1",
+  "psd1",
+  "ps1xml",
+  "cdxml",
+  "msix",
+  "appx",
+  "msixbundle",
+  "appxbundle",
+  "library-ms",
+  "search-ms",
+  "searchconnector-ms",
+  "settingcontent-ms",
+  "website",
+  "jnlp",
+  "pkg",
+  "mpkg",
+  "dmg",
+  "scpt",
+  "applescript",
+  "workflow",
+  "webloc",
+  "inetloc",
+  "mobileconfig"
 ]);
 function isRunnablePath(file) {
   // Windows 会忽略文件名末尾的点与空格（如 foo.bat. / foo.cmd ），先剥掉再取扩展名

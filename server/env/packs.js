@@ -13,6 +13,7 @@
 "use strict";
 const fs = require("node:fs");
 const path = require("node:path");
+const { managedEnv } = require("./variables.js");
 
 const ZIG = "py/Lib/site-packages/ziglang/zig.exe";
 const rustVars = (home, mirror) => ({
@@ -151,7 +152,7 @@ module.exports = [
       await run(
         init,
         ["-y", "--no-modify-path", "--profile", "minimal", "--default-host", "x86_64-pc-windows-gnu", "--default-toolchain", "stable"],
-        { ...process.env, ...rustVars(home, mirror) }
+        managedEnv(process.env, rustVars(home, mirror))
       );
       fs.rmSync(init, { force: true });
       if (mirror.crates) {

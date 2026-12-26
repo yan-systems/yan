@@ -227,6 +227,13 @@ module.exports = function createArchive({
     if (stat) {
       // 草稿根不得借链接指向别处（即使仍在卷宗内，也不能当作草稿递归删）。
       if (stat.isSymbolicLink()) throw Error("草稿目录不能是链接");
+      if (id) {
+        const targetStat = await fs.promises.lstat(target).catch(error => {
+          if (error.code === "ENOENT") return null;
+          throw error;
+        });
+        if (targetStat?.isSymbolicLink()) throw Error("草稿目录不能是链接");
+      }
       await assertNoEscapingLink(root, target);
     }
     if (!id) {
@@ -443,6 +450,7 @@ module.exports = function createArchive({
   // 以本机程序打开（或在文件管理器中显出）：预览认不得的、或只看得到结构的，交给系统的默认程序看原样
   const handleArchiveOpen = jsonRoute(async body => {
     const file = resolveFile(body.file);
+    await assertNotStorePath(file);
     if (!(await fs.promises.stat(file).catch(() => null))) throw Error(`没有这一件：${file}`);
     if (body.reveal) reveal(file);
     else openWithSystem(file);

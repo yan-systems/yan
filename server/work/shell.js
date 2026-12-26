@@ -169,6 +169,7 @@ module.exports = function createShell({ toolEnv }) {
   const runningShells = new Set();
   armExitHooks();
   function runShell(command, cwd, timeoutMs, signal = null, { boxed = false, env = {}, seatbelt = false } = {}) {
+    if (signal?.aborted) return Promise.resolve({ exitCode: -1, stdout: "", stderr: "", timedOut: false, aborted: true });
     return new Promise(resolve => {
       const child = spawnShell(command, cwd, { boxed, env, seatbelt });
       let stdout = "",
@@ -320,18 +321,21 @@ module.exports = function createShell({ toolEnv }) {
   async function runForeground(command, workdir, boxed, waitMs, signal, ticket, seatbelt = false) {
     const job = spawnJob(command, workdir, boxed, seatbelt);
     let timer, onAbort;
+    const releaseFn = () => resolveRef("released");
+    let resolveRef = _ => {};
     const why = await Promise.race([
       job.ended.then(() => "ended"),
       new Promise(resolve => {
+        resolveRef = resolve;
         timer = setTimeout(resolve, waitMs, "waited");
-        releases.set(ticket, () => resolve("released"));
+        releases.set(ticket, releaseFn);
         onAbort = () => resolve("aborted");
         if (signal?.aborted) onAbort();
         else signal?.addEventListener("abort", onAbort, { once: true });
       })
     ]);
     clearTimeout(timer);
-    releases.delete(ticket);
+    if (releases.get(ticket) === releaseFn) releases.delete(ticket);
     signal?.removeEventListener("abort", onAbort);
     if (why === "aborted") {
       killTree(job.child);

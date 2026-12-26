@@ -260,7 +260,7 @@ function officeEditorModel(parts, extension) {
                   node.textContent,
                   value => {
                     node.textContent = requireNumber(value);
-                    cell.setAttributeNS(officeNS, "office:value", value);
+                    cell.setAttributeNS(officeNS, `${cell.lookupPrefix(officeNS) || "office"}:value`, value);
                   },
                   [],
                   ids.get(cell)

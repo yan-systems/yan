@@ -569,8 +569,12 @@ function docxMarkdown(documentXml, stylesXml, relsXml, numberingXml, sourceMark 
 }
 // xlsx：一张表一节「## 表名」；单元格按引用（C5）落到它自己的列上，空格子不挤掉后面的列
 function xlsxColumn(ref) {
+  const letters = String(ref || "")
+    .toUpperCase()
+    .replace(/[^A-Z]/g, "");
+  if (!letters) return -1;
   let n = 0;
-  for (const ch of String(ref || "").replace(/\d+/g, "")) n = n * 26 + ch.charCodeAt(0) - 64;
+  for (const ch of letters) n = n * 26 + ch.charCodeAt(0) - 64;
   return n - 1;
 }
 // 反过来：零起的列、行 → C5

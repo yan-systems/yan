@@ -141,7 +141,15 @@ module.exports = function createBus({ dispatch, onPages = () => {} }) {
     pages.set(page, entry);
     onPages(pages.size);
     // 本机连接一般不会断；隔一阵写一行注释，中途有东西把连接掐了也能尽快发现
-    const beat = setInterval(() => res.write(": beat\n\n"), 30000);
+    const beat = setInterval(() => {
+      if (res.writableEnded || res.destroyed) return clearInterval(beat);
+      try {
+        res.write(": beat\n\n");
+      } catch {
+        clearInterval(beat);
+      }
+    }, 30000);
+    entry.beat = beat;
     res.on("close", () => {
       clearInterval(beat);
       if (pages.get(page) === entry) closePage(page);
@@ -151,6 +159,7 @@ module.exports = function createBus({ dispatch, onPages = () => {} }) {
     const entry = pages.get(page);
     if (!entry) return;
     pages.delete(page);
+    if (entry.beat) clearInterval(entry.beat);
     onPages(pages.size);
     for (const job of entry.jobs.values()) job.destroy();
     entry.jobs.clear();
@@ -159,7 +168,9 @@ module.exports = function createBus({ dispatch, onPages = () => {} }) {
 
   async function send(req, res) {
     // 大请求由客户端直连原接口，免掉嵌套 JSON 的多份副本；总线只接小的交代。
-    const { page, id, path, body } = await readJson(req, LARGE_REQUEST_LIMIT),
+    const payload = await readJson(req, LARGE_REQUEST_LIMIT);
+    if (!payload || typeof payload !== "object") return sendJson(res, 400, { error: "请求无效" });
+    const { page, id, path, body } = payload,
       entry = pages.get(page);
     if (!entry) return sendJson(res, 409, { error: "总线未接通" });
     let normalized = "";
@@ -183,10 +194,17 @@ module.exports = function createBus({ dispatch, onPages = () => {} }) {
     const headers = { ...req.headers, "content-type": "application/json" };
     delete headers["content-length"];
     const inner = Object.assign(Readable.from([Buffer.from(String(body ?? ""), "utf8")]), { method: "POST", url: path, headers });
-    await dispatch(inner, job);
+    try {
+      await dispatch(inner, job);
+    } catch {
+      if (entry.jobs.get(id) === job) entry.jobs.delete(id);
+      if (!job.destroyed) job.destroy();
+    }
   }
   async function cancel(req, res) {
-    const { page, id } = await readJson(req);
+    const payload = await readJson(req);
+    if (!payload || typeof payload !== "object") return sendJson(res, 400, { error: "请求无效" });
+    const { page, id } = payload;
     const entry = pages.get(page);
     // 已登记的作业照旧销毁（长度不限，与没有这张表时一样）；没登记的才记下来等那条迟到的 send。
     // 长度与条数只为给这张表封口，不挡销毁。

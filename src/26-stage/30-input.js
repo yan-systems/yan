@@ -246,6 +246,7 @@ async function stageShowDoc(url) {
       const { url: page } = await bridge("/api/stage/docpage", { name, url, body });
       if (!mine()) return;
       stageDocSources.set(page, url);
+      while (stageDocSources.size > 100) stageDocSources.delete(stageDocSources.keys().next().value);
       return void stageNavigate(page, from);
     }
   } catch {}
