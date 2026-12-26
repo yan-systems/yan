@@ -6,6 +6,7 @@ const path = require("node:path");
 const crypto = require("node:crypto");
 const { openPath } = require("./platform.js");
 const { stripTrailingWin } = require("./fs-names.js");
+const { atomicTempPath, replaceFileSync } = require("./atomic.js");
 
 function sendJson(res, status, data) {
   const body = JSON.stringify(data);
@@ -160,19 +161,8 @@ async function receiveUpload(req, limit, place) {
     throw error;
   }
 }
-// 临时文件换成正本。Windows 上目标文件被索引器或杀毒程序短暂打开时，替换遇 EPERM / EACCES / EBUSY 时：
-// 等几个很短的间隔再试同一份临时文件；永久错误仍原样交给调用方
-function replaceFile(temp, file) {
-  const wait = new Int32Array(new SharedArrayBuffer(4));
-  for (let attempt = 0; ; attempt++)
-    try {
-      fs.renameSync(temp, file);
-      return;
-    } catch (error) {
-      if (attempt >= 3 || !["EPERM", "EACCES", "EBUSY"].includes(error.code)) throw error;
-      Atomics.wait(wait, 0, 0, 15 * 2 ** attempt);
-    }
-}
+// 临时文件换成正本（重试策略见 server/atomic.js）
+const replaceFile = replaceFileSync;
 // 临时文件名里那一小串：进程号、时刻加几位随机，同一刻几处同写也不撞；不作机密
 function uniqueStamp() {
   return `${process.pid}.${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
@@ -182,7 +172,7 @@ function uniqueStamp() {
 // mode 只给 POSIX 用：带秘密的落盘（配置、配置备份、登录凭证）传 0o600，别照 umask 给同机其他用户留一份；
 // Windows 没有这套权限位，传了也不生效
 function writeAtomic(file, data, durable = false, mode = 0) {
-  const temp = `${file}.${uniqueStamp()}.tmp`;
+  const temp = atomicTempPath(file, uniqueStamp());
   try {
     fs.writeFileSync(temp, data, {
       encoding: typeof data === "string" ? "utf8" : undefined,

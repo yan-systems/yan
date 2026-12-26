@@ -11,7 +11,7 @@
 const { Readable } = require("node:stream");
 const { finished } = require("node:stream/promises");
 const { sendJson, readJson, jsonRoute, requestSignal, stamp, LARGE_REQUEST_LIMIT } = require("../http.js");
-const { readLimitedBytes, ERROR_BODY_LIMIT } = require("../web.js");
+const { readLimitedBytes, readLimitedJson, ERROR_BODY_LIMIT } = require("../web.js");
 const fetchUpstream = require("./upstream.js");
 const { chatTransport, endpointCapabilities, catalogModelIds } = require("./chat-transport.js");
 const openai = require("./openai.js");
@@ -195,14 +195,9 @@ module.exports = function createModel({ home, route = jsonRoute }) {
     });
     if (!response.ok) throw Error(await upstreamError(response));
     // 模型列表按上限读：接口回一份超大（或源源不断）的 JSON，整份进内存一样能撑死桥接
-    const { buffer, truncated } = await readLimitedBytes(response, LIST_LIMIT);
+    const { data, truncated, parseError } = await readLimitedJson(response, { limit: LIST_LIMIT });
     if (truncated) throw Error(`模型列表过大（超过 ${LIST_LIMIT / 1024 / 1024} MB），不再往下读`);
-    let data;
-    try {
-      data = /** @type {any} */ (JSON.parse(new TextDecoder().decode(buffer)));
-    } catch {
-      throw Error("模型列表返回的不是有效 JSON");
-    }
+    if (parseError) throw Error("模型列表返回的不是有效 JSON");
     const list = Array.isArray(data.data) ? data.data : Array.isArray(data.models) ? data.models : null;
     return catalogModelIds(list, cap, kind);
   }

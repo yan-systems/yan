@@ -190,19 +190,24 @@ test("列模型：正常那份照旧列出来", async t => {
 test("HTTP：服务端请求的回复及通知均有独立发送时限", async () => {
   const module = { exports: {} },
     timers = [],
-    requireTransport = createRequire(new URL("../../server/mcp/transports.js", import.meta.url));
+    requireTransport = createRequire(new URL("../../server/mcp/transports.js", import.meta.url)),
+    // 出站经 ../model/upstream.js 走 fetchUpstream（加出站标记、默认不跟重定向），在 vm 里一并换掉才拦得住
+    fakeFetch = async (_url, { signal }) => {
+      throw signal.reason || Error("unexpected fetch");
+    };
   vm.runInNewContext(readFileSync(new URL("../../server/mcp/transports.js", import.meta.url), "utf8"), {
     module,
-    require: requireTransport,
+    require(name) {
+      if (name === "../model/upstream.js") return (url, options) => fakeFetch(url, options);
+      return requireTransport(name);
+    },
     AbortController,
     setTimeout: fn => {
       timers.push(fn);
       return {};
     },
     clearTimeout() {},
-    fetch: async (_url, { signal }) => {
-      throw signal.reason || Error("unexpected fetch");
-    }
+    fetch: fakeFetch
   });
   const transport = module.exports.createTransport({ url: "https://example.test/mcp" });
   await assert.rejects(() => transport.send({ jsonrpc: "2.0", id: 1, result: {} }));

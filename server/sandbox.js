@@ -2194,8 +2194,16 @@ function callsBridge(text, scanned = null) {
 function scanCommand(command, { platform = process.platform } = {}) {
   const raw = String(command || ""),
     win = platform === "win32",
-    text = withoutExeDir(raw, win);
-  return { raw, text, win, scanned: shellText(text, win ? "powershell" : "posix") };
+    shell = win ? "powershell" : "posix",
+    text = withoutExeDir(raw, win),
+    scanned = shellText(text, shell);
+  return { raw, text, win, shell, scanned, rawScanned: raw === text ? scanned : null };
+}
+// 复用未剥目录前缀的原始词法扫描；若剥过目录前缀才按需惰性扫一次，避免同一条指令反复重跑 shellText
+function rawScanOf(raw, win, scan) {
+  const shell = win ? "powershell" : "posix";
+  if (scan && scan.raw === raw && scan.shell === shell) return (scan.rawScanned ??= shellText(raw, shell));
+  return shellText(raw, shell);
 }
 const BRIDGE_WHY = "指令不调言的本机桥接（它的接口不经请示与沙箱）；要读写文件、跑指令直接用相应的工具";
 /**
@@ -3644,35 +3652,6 @@ const GIT_READ_ARGS = {
 };
 // 这些开关后面跟一个取值（--contains main；--sort=-committerdate 用 = 就自成一体）
 const GIT_READ_VALUE = new Set(["--contains", "--merged", "--no-merged", "--points-at", "--format", "--sort", "--date", "-n", "get-url"]);
-/** 把一条指令切成段（未加引号的 ; | & 换行 括号处断开），每段再切成词（认单双引号） @param {string} text @returns {string[][]} */
-function commandSegments(text) {
-  const segments = [];
-  let tokens = [],
-    word = "",
-    quote = "";
-  const endWord = () => {
-      if (word) tokens.push(word);
-      word = "";
-    },
-    endSegment = () => {
-      endWord();
-      if (tokens.length) segments.push(tokens);
-      tokens = [];
-    };
-  for (const ch of String(text)) {
-    if (quote) {
-      if (ch === quote) quote = "";
-      else word += ch;
-      continue;
-    }
-    if (ch === '"' || ch === "'") quote = ch;
-    else if (ch === ";" || ch === "|" || ch === "&" || ch === "\n" || ch === "\r" || ch === "(" || ch === ")") endSegment();
-    else if (/\s/.test(ch)) endWord();
-    else word += ch;
-  }
-  endSegment();
-  return segments;
-}
 /**
  * 一段词是不是 git 调用；是就把全局选项与子命令拆开。
  * 只认头一个词是 git 的那种——包在引号里交给别的程序（pwsh -c "git …"）算脚本，本就不在静态筛查之内
@@ -4011,13 +3990,13 @@ function boundaryFileTargets(name, args, ps) {
   return [];
 }
 
-/** @param {string} command @param {{ workdir?: string, platform?: NodeJS.Platform }} options */
-function outsideWorkWriteWhy(command, { workdir, platform = process.platform } = {}) {
+/** @param {string} command @param {{ workdir?: string, platform?: NodeJS.Platform, scan?: ReturnType<typeof scanCommand> | null }} options */
+function outsideWorkWriteWhy(command, { workdir, platform = process.platform, scan = null } = {}) {
   const win = platform === "win32",
     P = win ? path.win32 : path.posix;
   if (!workdir || !P.isAbsolute(workdir) || (win && !/^(?:[a-z]:[\\/]|[\\/]{2})/i.test(workdir))) return null;
   const root = P.normalize(win ? withoutExtendedPrefix(workdir) : workdir),
-    scanned = shellText(String(command || ""), win ? "powershell" : "posix");
+    scanned = rawScanOf(String(command || ""), win, scan);
   // 这里不把未知路径当作越界；即使前一次 cd 看不准，完整的绝对路径仍能单独判定。
   const resolve = (cwd, raw) => {
     if (!raw || raw === "-" || dynamicPath(raw)) return null;
@@ -4842,14 +4821,14 @@ function storeSecretHit(raw, rootPath, workdir) {
 }
 /**
  * 指令文本里点没点到这几样：写了它们的名字，且又写了存储根（或 .yan），或就在存储根里跑（卷宗、工作都在根下，..\配置.json 即到）；
- * 不写字面名字、改用通配盖住根顶层的也算（..\*.json、..\配置*、.yan\*）。 @param {string} command @param {string} root @param {string} workdir
+ * 不写字面名字、改用通配盖住根顶层的也算（..\*.json、..\配置*、.yan\*）。 @param {string} command @param {string} root @param {string} workdir @param {{ scan?: ReturnType<typeof scanCommand> | null }} [options]
  */
-function screenStoreCommand(command, root, workdir) {
+function screenStoreCommand(command, root, workdir, { scan = null } = {}) {
   if (!root) return null;
   const raw = String(command || ""),
     P = pathFor(root),
     win = P === path.win32,
-    scanned = shellText(raw, win ? "powershell" : "posix"),
+    scanned = rawScanOf(raw, win, scan),
     decodedWords = guardWords(scanned),
     decodedText = decodedWords.join(" "),
     rootPath = normalizeLower(P.resolve(withoutExtendedPrefix(root)), P),

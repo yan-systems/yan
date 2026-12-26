@@ -160,8 +160,10 @@ test("macOS：新条子写不进时搬家失败，旧位置条子原样保留", 
     const { post, close } = await serve(store);
     try {
       const restore = patchFs("writeFileSync", real => (file, ...args) => {
-        // writeAtomic 先写 POINTER.<戳>.tmp 再改名，临时文件名以条子路径开头，一并拦下
-        if (String(file).startsWith(p.POINTER)) throw Object.assign(Error("条子写不进"), { code: "EACCES" });
+        // writeAtomic 先在同目录写临时件（.<条子名>.<戳>.tmp）再改名，条子本身连同临时件一并拦下
+        const target = String(file),
+          pointerTemp = path.join(path.dirname(p.POINTER), `.${path.basename(p.POINTER)}.`);
+        if (target === p.POINTER || target.startsWith(pointerTemp)) throw Object.assign(Error("条子写不进"), { code: "EACCES" });
         return real(file, ...args);
       });
       let moved;

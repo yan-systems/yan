@@ -8,18 +8,15 @@
 "use strict";
 const { spawn } = require("node:child_process");
 const { OWN_GROUP, killTree, killTreeSync } = require("../platform.js");
-const { OUTBOUND_MARK, readLimitedBytes, ERROR_BODY_LIMIT } = require("../web.js");
+const { readLimitedBytes, ERROR_BODY_LIMIT } = require("../web.js");
+const fetchUpstream = require("../model/upstream.js");
+const { createSseParser } = require("../sse-parse.js");
 const { sandboxEnv } = require("../sandbox.js");
 const fs = require("node:fs");
 const path = require("node:path");
 
 const STDERR_KEEP = 4000,
   CONTROL_POST_MS = 5000;
-// 出站请求一律带上「这是言自己转出去的」标记，桥接见到它就 403（见 server.js）。
-// MCP 服务是外来的：它能把回应 307 到 127.0.0.1 的受信接口，Node 的 fetch 默认会跟着跳、
-// 保留方法与正文，而这样发过去的请求没有 Origin、没有 Sec-Fetch-Site，桥接自己分不出来——
-// 标记是唯一挡得住的一道（模型上游经 server/model/upstream.js，带的是同一个）。
-const OUTBOUND = { [OUTBOUND_MARK]: "1" };
 class StdioTransport {
   constructor({ command, args = [], cwd, env = {} }, toolEnv = base => base) {
     this.toolEnv = toolEnv;
@@ -182,45 +179,20 @@ function findOnPath(command, env) {
   return command;
 }
 
-// 事件流逐条读出：每条事件交给 onEvent(event, data)。完整事件和未见空行的余段各自限量。
+// 事件流逐条读出：复用 server/sse-parse.js，完整事件和未见空行的余段各自限量。
 async function readEvents(response, onEvent, limit = MESSAGE_LIMIT) {
-  const decoder = new TextDecoder();
-  let buffer = "",
-    carry = "";
-  const checkSize = size => {
-    if (size > limit) throw Error(`事件过大（超过 ${limit / 1024 / 1024} MB），不再往下读`);
-  };
-  const drain = () => {
-    let start = 0,
-      index;
-    while ((index = buffer.indexOf("\n\n", start)) >= 0) {
-      checkSize(index - start);
-      const block = buffer.slice(start, index);
-      start = index + 2;
-      let event = "message",
-        data = [];
-      for (const line of block.split("\n")) {
-        if (line.startsWith("event:")) event = line.slice(6).trim();
-        else if (line.startsWith("data:")) data.push(line.slice(5).replace(/^ /, ""));
+  const decoder = new TextDecoder(),
+    parser = createSseParser({
+      limit,
+      defaultEvent: "message",
+      flushTrailing: false,
+      onEvent,
+      onError() {
+        throw Error(`事件过大（超过 ${limit / 1024 / 1024} MB），不再往下读`);
       }
-      if (data.length) onEvent(event, data.join("\n"));
-    }
-    buffer = buffer.slice(start);
-    // 末尾单个换行可能是分隔空行的开头；若下块没接上换行，下一次会把它算进事件。
-    checkSize(buffer.length - (buffer.endsWith("\n") ? 1 : 0));
-  };
-  for await (const chunk of response.body) {
-    // 块尾的 \r 留到下一块再认：它若与下一块开头的 \n 是同一个换行，分开换就成了两个，事件被拦腰切开
-    const text = carry + decoder.decode(chunk, { stream: true });
-    carry = text.endsWith("\r") ? "\r" : "";
-    buffer += (carry ? text.slice(0, -1) : text).replace(/\r\n?/g, "\n");
-    drain();
-  }
-  const rest = decoder.decode();
-  if (rest || carry) {
-    buffer += rest + (carry ? "\n" : "");
-    drain();
-  }
+    });
+  for await (const chunk of response.body) parser.push(decoder.decode(chunk, { stream: true }));
+  parser.flush(decoder.decode());
 }
 // 非成功的回话：只读开头（ERROR_BODY_LIMIT）就够认一句话，整份读进来没有用处。
 // 读完把正文掐掉，别让连接挂着；截断的不拿去解析（半截 JSON 也解析不出来），只留状态码与一小段预览
@@ -258,8 +230,7 @@ class HttpTransport {
       Accept: "application/json, text/event-stream",
       ...(this.session ? { "Mcp-Session-Id": this.session } : {}),
       ...(this.protocol ? { "MCP-Protocol-Version": this.protocol } : {}),
-      ...this.headers,
-      ...OUTBOUND
+      ...this.headers
     };
   }
   async send(message) {
@@ -280,7 +251,7 @@ class HttpTransport {
     // 回复走事件流时 send 先返回、流还在读：这次请求的掐断开关要留到流读完，close() 才掐得到它
     let streaming = false;
     try {
-      const response = await fetch(this.url, {
+      const response = await fetchUpstream(this.url, {
         method: "POST",
         headers: this.headersFor(),
         body: JSON.stringify(message),
@@ -357,7 +328,7 @@ class HttpTransport {
     // 关闭可能由配置变更、断线清理和进程退出重复触发；同一会话只发一次 DELETE。
     this.session = "";
     // 远端不回音也不能为已废弃的会话永久保留连接；回执的正文不使用，立即取消。
-    void fetch(this.url, { method: "DELETE", headers, redirect: "error", signal: AbortSignal.timeout(CONTROL_POST_MS) })
+    void fetchUpstream(this.url, { method: "DELETE", headers, redirect: "error", signal: AbortSignal.timeout(CONTROL_POST_MS) })
       .then(response => response.body?.cancel())
       .catch(() => {});
   }
@@ -377,8 +348,8 @@ class SseTransport {
     this.reads = new Map();
   }
   async start() {
-    const response = await fetch(this.url, {
-      headers: { Accept: "text/event-stream", ...this.headers, ...OUTBOUND },
+    const response = await fetchUpstream(this.url, {
+      headers: { Accept: "text/event-stream", ...this.headers },
       signal: this.connectionAbort.signal,
       redirect: "error"
     });
@@ -424,9 +395,9 @@ class SseTransport {
     timer?.unref?.();
     if (message.method && message.id !== undefined) this.reads.set(message.id, abort);
     try {
-      const response = await fetch(this.endpoint, {
+      const response = await fetchUpstream(this.endpoint, {
         method: "POST",
-        headers: { "Content-Type": "application/json", ...this.headers, ...OUTBOUND },
+        headers: { "Content-Type": "application/json", ...this.headers },
         body: JSON.stringify(message),
         signal: abort.signal,
         redirect: "error"
