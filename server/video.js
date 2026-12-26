@@ -10,6 +10,7 @@ const { OWN_GROUP, killTree, killTreeSync } = require("./platform.js");
 
 const KEEP = 3,
   CONVERT_TIMEOUT_MS = 20 * 60 * 1000,
+  MAX_OUTPUT_BYTES = 2 * 1024 * 1024 * 1024,
   STALE_PART_MS = 60 * 60 * 1000;
 const converters = new Set();
 process.once("exit", () => {
@@ -22,12 +23,25 @@ function browserReadable(head) {
   if (BOXES.has(head.toString("latin1", 4, 8))) return true;
   return head.readUInt32BE(0) === 0x1a45dfa3;
 }
+function isTextPlaylistHead(head) {
+  const text = head.subarray(0, 64).toString("latin1").trimStart().toLowerCase();
+  return text.startsWith("#extm3u") || text.startsWith("ffconcat");
+}
 
 /** @param {{ cacheHome: () => string, ffmpeg: () => string }} options */
 module.exports = function createVideo({ cacheHome, ffmpeg }) {
   // 同一件正在换的：播放器一连发几个 Range 请求，跟着同一趟等，不另起
   const running = new Map();
   async function convert(file, out, exe) {
+    // 拒掉伪装成视频的 HLS / ffconcat 文本清单，防 ffmpeg 读取任意本机文件
+    const fd = await fs.promises.open(file, "r");
+    try {
+      const head = Buffer.alloc(64);
+      const { bytesRead } = await fd.read(head, 0, head.length, 0);
+      if (isTextPlaylistHead(head.subarray(0, bytesRead))) throw Error("拒绝转封装文本清单文件");
+    } finally {
+      await fd.close();
+    }
     const part = `${out}.part`;
     await new Promise((resolve, reject) => {
       const child = spawn(
@@ -38,6 +52,10 @@ module.exports = function createVideo({ cacheHome, ffmpeg }) {
           "-y",
           "-protocol_whitelist",
           "file",
+          "-enable_drefs",
+          "0",
+          "-use_absolute_path",
+          "0",
           "-i",
           file,
           "-map",
@@ -46,6 +64,8 @@ module.exports = function createVideo({ cacheHome, ffmpeg }) {
           "0:a:0?",
           "-c",
           "copy",
+          "-fs",
+          String(MAX_OUTPUT_BYTES),
           "-f",
           "mp4",
           part

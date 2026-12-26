@@ -110,7 +110,13 @@ function setupMarkdown() {
     // 逐属性那道钩子根本收不到，Windows 绝对路径的图便只剩一个没有 src 的 img。srcset 也一样——浏览器会从它去取，一并收下
     DOMPurify.addHook("beforeSanitizeAttributes", node => {
       if (node.tagName === "SOURCE") {
+        node.removeAttribute("src");
         node.removeAttribute("srcset");
+        return;
+      }
+      if (node.tagName === "VIDEO" || node.tagName === "AUDIO") {
+        node.removeAttribute("src");
+        node.removeAttribute("poster");
         return;
       }
       // 会画出破图的还有 input[type=image]：同样不交给浏览器去取（正文里极少见，但一处守住）。

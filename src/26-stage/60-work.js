@@ -2427,7 +2427,7 @@ async function workDeletePath(targetPath, isDir) {
   if (!work.root || !targetPath || targetPath === work.root) return;
   const scope = work.root,
     rootRev = work.rootRev,
-    matches = path => workPathMatchesPrefix(path, targetPath, isDir),
+    matches = path => workMoveMatches(path, targetPath, isDir),
     name = targetPath.split("/").pop() || targetPath,
     dirtyAffected = [...workDrafts.keys()].some(path => matches(path) && workDirty(path)),
     baseBody = isDir ? t("将一并删除其中的全部文件，且无法恢复。") : t("删除后将从磁盘移除，无法恢复。"),
@@ -2451,9 +2451,9 @@ async function workDeletePath(targetPath, isDir) {
       if (workDrafts.get(path) === draft && draft.text === text && draft.sig === sig) workDrafts.delete(path);
     }
     if (isDir) {
-      for (const path of [...work.expanded]) if (workPathMatchesPrefix(path, targetPath, true)) work.expanded.delete(path);
-      for (const path of [...work.branches.keys()]) if (workPathMatchesPrefix(path, targetPath, true)) work.branches.delete(path);
-      if (work.terminalDir && workPathMatchesPrefix(work.terminalDir, targetPath, true)) work.terminalDir = "";
+      for (const path of [...work.expanded]) if (workMoveMatches(path, targetPath, true)) work.expanded.delete(path);
+      for (const path of [...work.branches.keys()]) if (workMoveMatches(path, targetPath, true)) work.branches.delete(path);
+      if (work.terminalDir && workMoveMatches(work.terminalDir, targetPath, true)) work.terminalDir = "";
     }
     const gone = workTabsAfterRemoval(work.tabs, work.active, tab => tabs.has(tab) && matches(tab.path) && !workDrafts.has(tab.path)),
       activeRemoved = gone.removed;

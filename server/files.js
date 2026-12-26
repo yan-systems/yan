@@ -69,6 +69,22 @@ module.exports = function createFiles({ filesHome, playable, route = jsonRoute, 
       return "";
     }
   }
+  const idLocks = new Map();
+  async function withIdLock(id, task) {
+    const prev = idLocks.get(id) || Promise.resolve();
+    let release = () => {};
+    const next = new Promise(resolve => (release = () => resolve(undefined)));
+    const tail = prev.then(() => next);
+    idLocks.set(id, tail);
+    await prev;
+    try {
+      return await task();
+    } finally {
+      release();
+      if (idLocks.get(id) === tail) idLocks.delete(id);
+    }
+  }
+  const INLINE_GET_LIMIT = 64 * 1024 * 1024;
   // 原件直传（见 http.js 的 receiveUpload）：说明是 { record }——附件的元数据与抽出的正文，不带 data；其后是原件的字节（文本附件读回时识别编码）
   async function handlePut(req, res) {
     try {
@@ -92,48 +108,50 @@ module.exports = function createFiles({ filesHome, playable, route = jsonRoute, 
         file = `${id}${extension === ".json" ? ".raw" : ""}${extension}`;
         return path.join(dir, `${file}.${uniqueStamp()}.tmp`);
       });
-      if (path.relative(dir, filesHome())) {
-        fs.rmSync(temp, { force: true });
-        throw Error("存储位置已变化，请刷新页面后重试");
-      }
-      // 原件先就位、元数据最后提交。已有原件时用新名字，不先覆盖仍被旧元数据引用的字节。
-      const previous = rawFileOf(dir, id, readMeta(dir, id)),
-        { data: _data, rawData: _rawData, ...rest } = record;
-      // 导入只补缺：查重时读不出来、这边其实有的，原样留着——同一 id 的两份内容不同的话，换掉就是丢原件。
-      // 原件在、元数据却缺了（上一回没提交完）：把元数据补上指向已在那儿的原件，字节一字不动——
-      // 不补的话这一件在存储根里再查不到
-      if (onlyIfMissing && previous) {
-        fs.rmSync(temp, { force: true });
-        if (!readMeta(dir, id)) {
-          const size = fs.statSync(path.join(dir, previous), { throwIfNoEntry: false })?.size;
-          writeAtomic(
-            path.join(dir, id + ".json"),
-            JSON.stringify({ 言: "附件", ...rest, id, kind, file: previous, ...(Number.isFinite(size) ? { bytes: size } : {}) }, null, 1)
-          );
+      await withIdLock(id, async () => {
+        if (path.relative(dir, filesHome())) {
+          fs.rmSync(temp, { force: true });
+          throw Error("存储位置已变化，请刷新页面后重试");
         }
-        sendJson(res, 200, { id, bytes, skipped: true });
-        return;
-      }
-      if (previous === file) file = id + ".v-" + uniqueStamp().replace(".", "-") + extensionOf(record.name);
-      const target = path.join(dir, file);
-      let installed = false;
-      try {
-        replaceFile(temp, target);
-        installed = true;
-        writeAtomic(path.join(dir, id + ".json"), JSON.stringify({ 言: "附件", ...rest, id, kind, file, bytes }, null, 1));
-      } catch (error) {
+        // 原件先就位、元数据最后提交。已有原件时用新名字，不先覆盖仍被旧元数据引用的字节。
+        const previous = rawFileOf(dir, id, readMeta(dir, id)),
+          { data: _data, rawData: _rawData, ...rest } = record;
+        // 导入只补缺：查重时读不出来、这边其实有的，原样留着——同一 id 的两份内容不同的话，换掉就是丢原件。
+        // 原件在、元数据却缺了（上一回没提交完）：把元数据补上指向已在那儿的原件，字节一字不动——
+        // 不补的话这一件在存储根里再查不到
+        if (onlyIfMissing && previous) {
+          fs.rmSync(temp, { force: true });
+          if (!readMeta(dir, id)) {
+            const size = fs.statSync(path.join(dir, previous), { throwIfNoEntry: false })?.size;
+            writeAtomic(
+              path.join(dir, id + ".json"),
+              JSON.stringify({ 言: "附件", ...rest, id, kind, file: previous, ...(Number.isFinite(size) ? { bytes: size } : {}) }, null, 1)
+            );
+          }
+          sendJson(res, 200, { id, bytes, skipped: true });
+          return;
+        }
+        if (previous === file) file = id + ".v-" + uniqueStamp().replace(".", "-") + extensionOf(record.name);
+        const target = path.join(dir, file);
+        let installed = false;
         try {
-          fs.rmSync(installed ? target : temp, { force: true });
-        } catch {}
-        throw error;
-      }
-      // 提交已成功：旧原件占用时留给稍后的清理，不把成功提交报成失败。
-      if (previous && previous !== file) {
-        try {
-          fs.rmSync(path.join(dir, previous), { force: true });
-        } catch {}
-      }
-      sendJson(res, 200, { id, bytes });
+          replaceFile(temp, target);
+          installed = true;
+          writeAtomic(path.join(dir, id + ".json"), JSON.stringify({ 言: "附件", ...rest, id, kind, file, bytes }, null, 1));
+        } catch (error) {
+          try {
+            fs.rmSync(installed ? target : temp, { force: true });
+          } catch {}
+          throw error;
+        }
+        // 提交已成功：旧原件占用时留给稍后的清理，不把成功提交报成失败。
+        if (previous && previous !== file) {
+          try {
+            fs.rmSync(path.join(dir, previous), { force: true });
+          } catch {}
+        }
+        sendJson(res, 200, { id, bytes });
+      });
     } catch (error) {
       if (!res.headersSent) sendJson(res, 400, { error: `附件未能落盘：${errorText(error, 200)}` });
     }
@@ -160,7 +178,11 @@ module.exports = function createFiles({ filesHome, playable, route = jsonRoute, 
       if (body.meta && meta.kind !== "text") return { record };
       const raw = rawFileOf(dir, id, meta);
       if (!raw) return sendJson(res, 404, { error: "附件原件不在存储目录里" });
-      const bytes = await fs.promises.readFile(path.join(dir, raw));
+      const rawPath = path.join(dir, raw),
+        stat = await fs.promises.stat(rawPath).catch(() => null);
+      if (!stat?.isFile()) return sendJson(res, 404, { error: "附件原件不在存储目录里" });
+      if (stat.size > INLINE_GET_LIMIT) return sendJson(res, 413, { error: "附件过大，请经 /api/files/raw 流式读取" });
+      const bytes = await fs.promises.readFile(rawPath);
       if (meta.kind === "text") {
         record.data = decodeText(bytes)?.text ?? bytes.toString("utf8");
         if (history) return historyExcerpt(record, "data", record.data);
@@ -252,16 +274,20 @@ module.exports = function createFiles({ filesHome, playable, route = jsonRoute, 
       for (const value of Array.isArray(body.ids) ? body.ids : [body.id]) {
         if (!ID.test(String(value || ""))) continue;
         const id = String(value);
-        if (keep.has(id)) {
-          kept.push(id);
-          continue;
-        }
-        const raw = rawFileOf(dir, id, readMeta(dir, id), listNames);
-        if (raw) fs.rmSync(path.join(dir, raw), { force: true });
-        if (fs.existsSync(path.join(dir, `${id}.json`))) {
-          fs.rmSync(path.join(dir, `${id}.json`), { force: true });
-          removed += 1;
-        }
+        await withIdLock(id, async () => {
+          if (keep.has(id)) {
+            kept.push(id);
+            return;
+          }
+          // 锁内可能已有并发写入落了新原件，清掉旧缓存列表重列
+          names = undefined;
+          const raw = rawFileOf(dir, id, readMeta(dir, id), listNames);
+          if (raw) fs.rmSync(path.join(dir, raw), { force: true });
+          if (fs.existsSync(path.join(dir, `${id}.json`))) {
+            fs.rmSync(path.join(dir, `${id}.json`), { force: true });
+            removed += 1;
+          }
+        });
       }
       return { removed, ...(kept.length ? { kept } : {}) };
     },

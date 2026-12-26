@@ -548,9 +548,9 @@ defineTool({
       writes = !!patch || remove.length > 0,
       touched = [...new Set([...remove, ...Object.keys(patch || {})])];
     step.title = writes ? t`改 ${touched.join("、")}` : reconnect.length ? t`重连 ${reconnect.join("、")}` : t`MCP 服务`;
-    // 问而后行：写这一栏要起本机进程，照 run_command 的尺子先问一声（守的关口刚批过这一步的不再问）
-    if (writes && !step.granted && commandPolicyOf(ctx.conversation) === "ask") {
-      step.code = mcpChangePreview(patch, remove);
+    // 问而后行：写这一栏要起本机进程，读明文密钥（reveal: true）会暴露全部 MCP 凭据，均照 run_command 的尺子先问一声
+    if ((writes || reveal) && !step.granted && commandPolicyOf(ctx.conversation) === "ask") {
+      step.code = writes ? mcpChangePreview(patch, remove) : "reveal: true";
       if (!(await askApproval(step, ctx))) {
         step.skipped = true;
         return { ok: false, content: prompt("assistant.declined"), display: "" };

@@ -194,24 +194,27 @@ async function unzipSelected(bytes, wanted, { raw = false, optional = false } = 
   let cursor = centralOffset,
     extractedBytes = 0;
   for (let index = 0; index < count; index++) {
-    if (view.getUint32(cursor, true) !== 0x02014b50) break;
+    if (cursor + 46 > bytes.length || view.getUint32(cursor, true) !== 0x02014b50) break;
     const method = view.getUint16(cursor + 10, true),
       compressedSize = view.getUint32(cursor + 20, true),
       uncompressedSize = view.getUint32(cursor + 24, true),
       nameLength = view.getUint16(cursor + 28, true),
       extraLength = view.getUint16(cursor + 30, true),
       commentLength = view.getUint16(cursor + 32, true),
-      localOffset = view.getUint32(cursor + 42, true),
-      name = decoder.decode(bytes.subarray(cursor + 46, cursor + 46 + nameLength));
+      localOffset = view.getUint32(cursor + 42, true);
+    if (cursor + 46 + nameLength + extraLength + commentLength > bytes.length) break;
+    const name = decoder.decode(bytes.subarray(cursor + 46, cursor + 46 + nameLength));
     if (wanted(name)) {
       const budget = Math.min(entryLimit, totalLimit - extractedBytes);
       if (uncompressedSize > budget) tooLarge.push(name);
       else
         try {
+          if (localOffset + 30 > bytes.length || view.getUint32(localOffset, true) !== 0x04034b50) throw Error(t("文档压缩结构无效"));
           const localNameLength = view.getUint16(localOffset + 26, true),
             localExtraLength = view.getUint16(localOffset + 28, true),
-            start = localOffset + 30 + localNameLength + localExtraLength,
-            compressed = bytes.slice(start, start + compressedSize);
+            start = localOffset + 30 + localNameLength + localExtraLength;
+          if (start + compressedSize > bytes.length) throw Error(t("文档压缩结构无效"));
+          const compressed = bytes.slice(start, start + compressedSize);
           let output;
           if (method === 0) output = compressed;
           else if (method === 8) {
@@ -363,14 +366,17 @@ async function withZipImages(html, bytes) {
   const imgs = [...box.content.querySelectorAll("img[data-path]")],
     pathOf = img => archiveRelative("", img.getAttribute("data-path") || ""),
     wanted = new Set(imgs.map(pathOf)),
-    media = await unzipSelected(bytes, name => wanted.has(name), { raw: true }).catch(() => new Map());
+    media = await unzipSelected(bytes, name => wanted.has(name), { raw: true }).catch(() => new Map()),
+    encoded = new Map();
   for (const img of imgs) {
     const path = pathOf(img),
       type = ZIP_IMAGE_TYPES[fileExtension(path)];
     img.removeAttribute("data-path");
     img.removeAttribute("data-file");
-    if (media.has(path) && type) img.setAttribute("src", await readFile(new Blob([media.get(path)], { type }), "data"));
-    else img.replaceWith(t`[图片 ${path.split("/").pop()} 预览不了]`);
+    if (media.has(path) && type) {
+      if (!encoded.has(path)) encoded.set(path, await readFile(new Blob([media.get(path)], { type }), "data"));
+      img.setAttribute("src", encoded.get(path));
+    } else img.replaceWith(t`[图片 ${path.split("/").pop()} 预览不了]`);
   }
   return box.innerHTML;
 }

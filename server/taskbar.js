@@ -32,6 +32,7 @@ public static class YanTaskbar {
     foreach (int af in new int[] { 2, 23 }) {
       int size = 0;
       GetExtendedTcpTable(IntPtr.Zero, ref size, false, af, 3, 0);
+      if (size < 4) continue;
       IntPtr buf = Marshal.AllocHGlobal(size);
       try {
         if (GetExtendedTcpTable(buf, ref size, false, af, 3, 0) != 0) continue;
@@ -74,15 +75,20 @@ public static class YanTaskbar {
     DpiAware();
     ITaskbarList bar = (ITaskbarList)new TaskbarList();
     bar.HrInit();
-    while (Alive(bridge)) {
+    int idle = 0;
+    while (Alive(bridge) && idle < 15) {
       uint browser = Listener(port);
-      if (Browser(browser))
+      if (Browser(browser)) {
+        idle = 0;
         EnumWindows(delegate (IntPtr h, IntPtr l) {
           uint owner;
           GetWindowThreadProcessId(h, out owner);
           if (owner == browser && Offscreen(h)) bar.DeleteTab(h);
           return true;
         }, IntPtr.Zero);
+      } else {
+        idle++;
+      }
       Thread.Sleep(1000);
     }
   }
@@ -105,6 +111,7 @@ function hideFromTaskbar(port) {
   );
   child.on("error", () => watched.delete(port));
   child.on("exit", () => watched.delete(port));
+  child.unref();
 }
 
 module.exports = { hideFromTaskbar };

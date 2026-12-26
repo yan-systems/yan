@@ -91,14 +91,14 @@ class StdioTransport {
       killTree(this.child, "SIGTERM");
     };
     this.child.stdin.on("error", inputLost);
-    this.child.stdin.once("close", () => inputLost(Error("MCP 标准输入已关闭")));
     return new Promise((resolve, reject) => {
       this.child.once("spawn", resolve);
       this.child.once("error", error => {
         reject(Error(`启动失败：${error.message}`));
         this.onclose(error);
       });
-      this.child.once("exit", code => this.onclose(Error(`进程已退出（退出码 ${code}）${this.tail()}`)));
+      // 等 stdout/stderr 排空后的 close 再通知关闭，避免丢掉退出前的尾包回复
+      this.child.once("close", code => this.onclose(Error(`进程已退出（退出码 ${code}）${this.tail()}`)));
     });
   }
   note(text) {
@@ -216,8 +216,9 @@ async function readEvents(response, onEvent, limit = MESSAGE_LIMIT) {
     buffer += (carry ? text.slice(0, -1) : text).replace(/\r\n?/g, "\n");
     drain();
   }
-  if (carry) {
-    buffer += "\n";
+  const rest = decoder.decode();
+  if (rest || carry) {
+    buffer += rest + (carry ? "\n" : "");
     drain();
   }
 }
@@ -265,10 +266,7 @@ class HttpTransport {
     const abort = new AbortController();
     this.aborts.add(abort);
     // 通知与服务端请求的回复不在客户端 pending 里：传输自己限时（初始化已有握手时限）。
-    const timer =
-      !message.method || (message.id === undefined && message.method !== "notifications/initialized")
-        ? setTimeout(() => abort.abort(), CONTROL_POST_MS)
-        : null;
+    const timer = !message.method || message.id === undefined ? setTimeout(() => abort.abort(), CONTROL_POST_MS) : null;
     timer?.unref?.();
     const release = () => {
       if (timer) clearTimeout(timer);
@@ -286,14 +284,14 @@ class HttpTransport {
         signal: abort.signal,
         redirect: "error"
       });
-      const session = response.headers.get("mcp-session-id");
-      if (session) this.session = session;
-      // 会话过期：交给上层重连。这份正文不采用，当场取消，别让连接挂着
+      // 先用旧会话判断 404 是否为会话过期，避免 initialize 回 404 + mcp-session-id 时误判成已建会话而阻塞 SSE 回退
       if (response.status === 404 && this.session) {
         await response.body?.cancel().catch(() => {});
         this.onclose(Error("会话已过期"));
         return;
       }
+      const session = response.headers.get("mcp-session-id");
+      if (session && response.ok) this.session = session;
       if (!response.ok) throw Object.assign(await httpError(response), { status: response.status });
       // 202 就是「收下了」：有正文也不用
       if (response.status === 202 || message.method === "notifications/cancelled") {
@@ -349,6 +347,7 @@ class HttpTransport {
   }
   close() {
     for (const abort of this.aborts) abort.abort();
+    this.aborts.clear();
     this.reads.clear();
     if (!this.session) return;
     const headers = this.headersFor();

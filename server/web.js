@@ -218,25 +218,36 @@ function requestResponse(url, options, addresses) {
       url,
       addresses ? { ...options, lookup: pinnedLookup(addresses), agent: false } : options,
       incoming => {
-        const headers = new Headers();
-        for (let i = 0; i < incoming.rawHeaders.length; i += 2) headers.append(incoming.rawHeaders[i], incoming.rawHeaders[i + 1]);
-        const decode = { gzip: zlib.createGunzip, deflate: zlib.createInflate, br: zlib.createBrotliDecompress }[
-          String(headers.get("content-encoding") || "").toLowerCase()
-        ];
-        const empty = options.method === "HEAD" || [204, 205, 304].includes(incoming.statusCode);
-        /** @type {import("node:stream").Readable} */
-        let body = incoming;
-        if (decode && !empty) {
-          const inflate = decode();
-          incoming.on("error", error => inflate.destroy(error));
-          inflate.on("close", () => incoming.destroy());
-          incoming.pipe(inflate);
-          body = inflate;
-          headers.delete("content-encoding");
-          headers.delete("content-length");
+        try {
+          const status = Number(incoming.statusCode || 0);
+          if (status < 200 || status > 599) {
+            incoming.resume();
+            reject(Error(`对方返回了无法处理的状态码（${status}）`));
+            return;
+          }
+          const headers = new Headers();
+          for (let i = 0; i < incoming.rawHeaders.length; i += 2) headers.append(incoming.rawHeaders[i], incoming.rawHeaders[i + 1]);
+          const decode = { gzip: zlib.createGunzip, deflate: zlib.createInflate, br: zlib.createBrotliDecompress }[
+            String(headers.get("content-encoding") || "").toLowerCase()
+          ];
+          const empty = options.method === "HEAD" || [204, 205, 304].includes(status);
+          /** @type {import("node:stream").Readable} */
+          let body = incoming;
+          if (decode && !empty) {
+            const inflate = decode();
+            incoming.on("error", error => inflate.destroy(error));
+            inflate.on("close", () => incoming.destroy());
+            incoming.pipe(inflate);
+            body = inflate;
+            headers.delete("content-encoding");
+            headers.delete("content-length");
+          }
+          if (empty) incoming.resume();
+          resolve(new Response(empty ? null : Readable.toWeb(body), { status, headers }));
+        } catch (error) {
+          incoming.resume();
+          reject(error);
         }
-        if (empty) incoming.resume();
-        resolve(new Response(empty ? null : Readable.toWeb(body), { status: incoming.statusCode, headers }));
       }
     );
     request.on("error", reject);

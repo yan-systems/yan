@@ -210,7 +210,9 @@ async function launch() {
   browser.ws.addEventListener("close", () => proxy.close());
   return Object.assign(browser, { child, proxy });
 }
+let closing = null;
 async function ensure() {
+  if (closing) await closing;
   if (current) return current;
   starting ||= launch()
     .then(async browser => {
@@ -220,6 +222,9 @@ async function ensure() {
         const userAgent = String((await browser.send("Browser.getVersion")).userAgent).replace("HeadlessChrome", "Chrome");
         return (current = Object.assign(browser, { userAgent }));
       } catch (error) {
+        try {
+          browser.ws.close();
+        } catch {}
         browser.proxy.close();
         killTree(browser.child);
         throw error;
@@ -228,18 +233,28 @@ async function ensure() {
     .finally(() => (starting = null));
   return starting;
 }
-// 关之前先 Browser.close：让它把 Cookie 落了盘再走
+// 关之前先 Browser.close：让它把 Cookie 落了盘再走，并等退干净后再允许新实例共用同一 --user-data-dir
 function shutdown() {
   const browser = current;
   current = null;
   if (!browser) return;
   browser.send("Browser.close").catch(() => {});
-  setTimeout(() => {
-    try {
-      browser.ws.close();
-    } catch {}
-    killTree(browser.child);
-  }, 2000).unref?.();
+  closing = new Promise(resolve => {
+    const done = () => {
+      clearTimeout(timer);
+      closing = null;
+      resolve();
+    };
+    browser.child.once("exit", done);
+    const timer = setTimeout(() => {
+      try {
+        browser.ws.close();
+      } catch {}
+      killTree(browser.child);
+      done();
+    }, 2000);
+    timer.unref?.();
+  });
 }
 process.on("exit", () => {
   for (const child of ownedChildren) killTreeSync(child);

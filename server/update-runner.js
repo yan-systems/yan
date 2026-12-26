@@ -118,15 +118,26 @@ function extractZip(zipFile, target, limit = MAX_EXTRACTED) {
       throw error;
     }
     if ((entry.mode & 0xf000) === 0xa000) {
-      // 按父目录的真实路径解析软链目标，防止先建内指软链再借它建外指软链（两跳逃逸）
-      const link = path.resolve(fs.realpathSync(path.dirname(to)), data.toString("utf8"));
+      written += data.length;
+      if (written > limit) throw Error("更新包解开后超过大小上限");
+      // 逐段核验并拒绝经过已有软链的目标，防止两跳相对软链（sub/inner -> ..、sub/escape -> inner/..）逃逸
+      const rawTarget = data.toString("utf8");
+      const baseDir = fs.realpathSync(path.dirname(to));
+      const link = path.resolve(baseDir, rawTarget);
       if (link !== realRoot && !link.startsWith(realRoot + path.sep)) throw Error("ZIP 里有一条指到目录外的链接");
+      let walk = baseDir;
+      for (const seg of rawTarget.split(/[\\/]+/)) {
+        if (!seg || seg === ".") continue;
+        walk = path.resolve(walk, seg);
+        if (walk !== realRoot && !walk.startsWith(realRoot + path.sep)) throw Error("ZIP 里有一条指到目录外的链接");
+        if (isLinked(walk)) throw Error("ZIP 里有一条经过已有链接的链接");
+      }
       if (isWindows) {
         if (isLinked(to)) fs.rmSync(to, { force: true });
         fs.writeFileSync(to, data);
       } else {
         fs.rmSync(to, { force: true });
-        fs.symlinkSync(data.toString("utf8"), to);
+        fs.symlinkSync(rawTarget, to);
       }
     } else {
       written += data.length;

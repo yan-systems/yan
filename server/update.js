@@ -48,7 +48,8 @@ function selectRelease(current, release, platform, arch) {
   const target = targetFor(platform, arch);
   if (!target) return { status: "unavailable", version };
   const name = `yan-${version}-${target}.zip`,
-    url = `${RELEASES}/download/${release.tag_name}/${name}`;
+    url = `${RELEASES}/download/v${version}/${name}`;
+  if (release.tag_name !== `v${version}`) throw Error("无法识别正式发布版本");
   const assets = Array.isArray(release.assets) ? release.assets : [];
   const asset = assets.find(asset => asset?.name === name && asset.state === "uploaded" && asset.browser_download_url === url);
   return asset ? { status: "available", version, name, url } : { status: "unavailable", version };

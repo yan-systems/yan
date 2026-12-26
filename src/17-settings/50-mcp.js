@@ -270,15 +270,20 @@ function mcpValidateServers(servers, previous) {
 // 改一个服务：给到的键盖过去，没给的照旧；env / headers 按键合并，值给 null 即删去那一个。
 // 模型只报一两处改动时，不必把整份配置搬来搬去
 function mcpPatchConfig(previous = {}, patch = {}) {
+  const forbidden = new Set(["__proto__", "constructor", "prototype"]);
   const out = { ...previous };
   for (const [key, value] of Object.entries(patch && typeof patch === "object" ? patch : {})) {
+    if (forbidden.has(key)) throw Error(t`配置键「${key}」不可用`);
     if (value === null) {
       delete out[key];
       continue;
     }
     if ((key === "env" || key === "headers") && value && typeof value === "object" && !Array.isArray(value)) {
       const merged = { ...(previous[key] || {}) };
-      for (const [name, one] of Object.entries(value)) one === null ? delete merged[name] : (merged[name] = one);
+      for (const [name, one] of Object.entries(value)) {
+        if (forbidden.has(name)) throw Error(t`配置键「${name}」不可用`);
+        one === null ? delete merged[name] : (merged[name] = one);
+      }
       if (Object.keys(merged).length) out[key] = merged;
       else delete out[key];
       continue;
