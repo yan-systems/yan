@@ -33,9 +33,14 @@ async function ackTimer(id) {
 }
 const pendingTimers = new Map(),
   ackingTimers = new Map();
-let pendingTimerScope = null;
+onRootReset(() => {
+  pendingTimers.clear();
+  ackingTimers.clear();
+});
+onChatPersisted(flushTimerAcks);
 async function confirmTimerAck(id, item, scope) {
-  const samePending = () => bootstrap.store === scope && pendingTimerScope === scope && pendingTimers.get(id) === item;
+  syncRootScope();
+  const samePending = () => isRootCurrent(scope) && pendingTimers.get(id) === item;
   // 两趟可以拿到同一份快照；等上一件的回话时，这一件可能已经由另一趟确认。
   if (!samePending() || ackingTimers.has(id)) return;
   const ack = {};
@@ -49,29 +54,24 @@ async function confirmTimerAck(id, item, scope) {
 }
 // 回报落盘后立即确认，不必干等下一次长等返回。
 async function flushTimerAcks(targetId = "") {
+  syncRootScope();
   const scope = bootstrap.store;
-  if (pendingTimerScope !== scope) return;
   for (const [id, item] of [...pendingTimers]) {
     if (targetId && item.to !== targetId) continue;
     if (remoteBusy.has(item.to) || !timerReportSaved(item.to, id)) continue;
     try {
       await confirmTimerAck(id, item, scope);
     } catch {}
-    if (bootstrap.store !== scope || pendingTimerScope !== scope) break;
+    if (!isRootCurrent(scope)) break;
   }
 }
 async function listenTimers() {
   /** @type {string[]} */
   let skip = [];
-  pendingTimerScope = bootstrap.store;
   for (;;) {
+    syncRootScope();
     const scope = bootstrap.store;
     try {
-      if (pendingTimerScope !== scope) {
-        pendingTimers.clear();
-        ackingTimers.clear();
-        pendingTimerScope = scope;
-      }
       for (const [id, item] of [...pendingTimers]) {
         if (ackingTimers.has(id)) continue;
         if (remoteBusy.has(item.to)) pendingTimers.delete(id);
