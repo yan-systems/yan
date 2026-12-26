@@ -75,20 +75,15 @@ public static class YanTaskbar {
     DpiAware();
     ITaskbarList bar = (ITaskbarList)new TaskbarList();
     bar.HrInit();
-    int idle = 0;
-    while (Alive(bridge) && idle < 15) {
+    while (Alive(bridge)) {
       uint browser = Listener(port);
-      if (Browser(browser)) {
-        idle = 0;
+      if (Browser(browser))
         EnumWindows(delegate (IntPtr h, IntPtr l) {
           uint owner;
           GetWindowThreadProcessId(h, out owner);
           if (owner == browser && Offscreen(h)) bar.DeleteTab(h);
           return true;
         }, IntPtr.Zero);
-      } else {
-        idle++;
-      }
       Thread.Sleep(1000);
     }
   }

@@ -34,13 +34,13 @@ module.exports = function createVideo({ cacheHome, ffmpeg }) {
   const running = new Map();
   async function convert(file, out, exe) {
     // 拒掉伪装成视频的 HLS / ffconcat 文本清单，防 ffmpeg 读取任意本机文件
-    const fd = await fs.promises.open(file, "r");
+    const fd = fs.openSync(file, "r");
     try {
-      const head = Buffer.alloc(64);
-      const { bytesRead } = await fd.read(head, 0, head.length, 0);
+      const head = Buffer.alloc(64),
+        bytesRead = fs.readSync(fd, head, 0, head.length, 0);
       if (isTextPlaylistHead(head.subarray(0, bytesRead))) throw Error("拒绝转封装文本清单文件");
     } finally {
-      await fd.close();
+      fs.closeSync(fd);
     }
     const part = `${out}.part`;
     await new Promise((resolve, reject) => {
