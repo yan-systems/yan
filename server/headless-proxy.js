@@ -52,8 +52,7 @@ module.exports = async function createPublicProxy(resolve = url => require("./we
     try {
       const url = new URL(`https://${req.url}`);
       const port = Number(url.port) || 443;
-      if (url.username || url.password || url.pathname !== "/" || url.search || url.hash || ![80, 443].includes(port))
-        throw Error("无效的代理地址");
+      if (url.username || url.password || url.pathname !== "/" || url.search || url.hash) throw Error("无效的代理地址");
       const addresses = await resolve(url);
       if (client.destroyed) return;
       const remote = track(

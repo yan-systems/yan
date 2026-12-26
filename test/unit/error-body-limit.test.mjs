@@ -96,11 +96,18 @@ test("MCP 可流式 HTTP 回 500 且正文源源不断：只读开头，错误�
 
 test("MCP 会话过期的 404：正文不采用，当场取消，不挂着连接", async t => {
   const wire = runaway('{"error":"expired"}');
-  t.mock.method(globalThis, "fetch", async () => new Response(wire.body, { status: 404, headers: { "mcp-session-id": "s1" } }));
+  let calls = 0;
+  t.mock.method(globalThis, "fetch", async () =>
+    ++calls === 1
+      ? new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result: {} }), { status: 200, headers: { "mcp-session-id": "s1" } })
+      : new Response(wire.body, { status: 404, headers: { "mcp-session-id": "s1" } })
+  );
   const transport = createTransport({ url: "http://127.0.0.1:1/mcp" });
+  // 404 只在已有会话时才算过期：先走一趟 initialize 拿到会话
+  await transport.send({ jsonrpc: "2.0", id: 1, method: "initialize", params: {} });
   const closed = [];
   transport.onclose = error => closed.push(error.message);
-  await transport.send({ jsonrpc: "2.0", id: 1, method: "tools/call", params: {} });
+  await transport.send({ jsonrpc: "2.0", id: 2, method: "tools/call", params: {} });
   assert.deepEqual(closed, ["会话已过期"]);
   assert.ok(wire.cancelled, "这份正文没人要，要显式取消");
 });

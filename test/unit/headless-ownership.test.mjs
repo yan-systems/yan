@@ -128,7 +128,7 @@ for (const phase of ["调试口尚未出现", "UA 请求等回复"]) {
   });
 }
 
-test("关旧开新时两棵树都归桥接；旧实例退完不影响新实例", async () => {
+test("关旧开新等旧实例退干净再起新实例；旧连接关闭不影响新实例", async () => {
   const f = fixture();
   const first = f.render();
   await tick();
@@ -141,20 +141,20 @@ test("关旧开新时两棵树都归桥接；旧实例退完不影响新实例",
 
   const second = f.render();
   await tick();
+  assert.equal(f.children.length, 1, "旧实例未退干净时不共用同一配置目录起新实例");
+  old.emit("exit", 0);
+  await tick();
   const next = f.children[1];
-  assert.ok(next, "旧实例未退出时已开始启动新实例");
+  assert.ok(next, "旧实例退出后接着起新实例");
   await f.endpoint(next);
   f.version(f.sockets[1]);
   await second;
-  const duringHandoff = f.exitTargets();
   f.sockets[0].close();
   const afterDisconnect = f.exitTargets();
-  old.emit("exit", 0);
 
   await f.render();
   assert.equal(f.children.length, 2, "旧连接关闭不应丢掉仍可用的新连接");
-  assert.deepEqual(duringHandoff, [old.pid, next.pid]);
-  assert.deepEqual(afterDisconnect, [old.pid, next.pid], "断开调试口不等于旧进程退出");
+  assert.deepEqual(afterDisconnect, [next.pid], "断开调试口不等于新进程退出");
   assert.deepEqual(f.exitTargets(), [next.pid]);
 });
 
