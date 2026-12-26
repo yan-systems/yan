@@ -923,7 +923,8 @@ async function fileViewerBody(reader, name, kind, revision = viewerRevision, pre
     // 退回上传时抽下的那一份（附件有，卷宗里的没有）。文中的图照抽出的路再从原件里取（见 withZipImages）。
     // 原件照 Blob 读成字节直接用，不再经 data: URL 转一趟 base64（大文档编一遍解一遍，纯属白耗）。
     // 抽过的正文按原件的「修改时刻 + 大小」留几份：同一份再打开不必重抽，原件改过则照新抽
-    let bytes = prepared?.bytes || null;
+    let bytes = prepared?.bytes || null,
+      archive = prepared?.archive || null;
     const sort = fileKind(name).name,
       stamp = String(reader.stamp || ""),
       // 名字不够：同名的两件（两层的 README.md）大小与时刻恰好一样也少见，但地址各有各的
@@ -936,7 +937,8 @@ async function fileViewerBody(reader, name, kind, revision = viewerRevision, pre
         bytes = await readBytes();
         if (sort === "slides") {
           if (fileExtension(name) === "pptx") {
-            const { pages, ratio, canvases, titles, notes } = await extractPptxSlides(bytes);
+            archive = openZipArchive(bytes);
+            const { pages, ratio, canvases, titles, notes } = await extractPptxSlides(bytes, archive);
             doc = boundSlidePages(pages, ratio);
             // 画布与页一一对：截了字就只留截得住的那几页
             doc.canvases = canvases.slice(0, doc.pages.length);
@@ -990,7 +992,7 @@ async function fileViewerBody(reader, name, kind, revision = viewerRevision, pre
     }
     // 缓存住的正文若带图，仍要从原件里取图（data-path 由 withZipImages 换掉）。
     if (cached && html.includes("data-path")) bytes = await readBytes().catch(() => null);
-    return withZipImages(html, bytes);
+    return withZipImages(html, bytes, archive);
   }
   // 只要开头这一段：几百 MB 的日志不整份取回来再切
   const text = emptyText ? "" : await reader.text(VIEWER_TEXT_CHARS),

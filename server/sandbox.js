@@ -12,6 +12,7 @@
 "use strict";
 const path = require("node:path");
 const { pathIsInside } = require("./work/paths.js");
+const { withoutExtendedPrefix, stripTrailingWin } = require("./fs-names.js");
 
 const SECRET_ENV = /KEY|TOKEN|SECRET|PASSW|CREDENTIAL|AUTH|COOKIE|PRIVATE/i;
 // 「指令位」：一行的开头，或 ; & | ( { 与引号外的 ) 之后（& 调用、脚本块也算），只有站在这个位置上的词才算在执行它——
@@ -4762,12 +4763,7 @@ const SECRET_FILE =
  */
 function screenPath(rel, { write = false } = {}) {
   // Windows NTFS 会忽视各段末尾的点与空格（如 `.env `、`secrets.json.` 仍指向原件），一并剥掉再比
-  const text = withoutDataStream(rel)
-    .split("\\")
-    .join("/")
-    .split("/")
-    .map(part => (process.platform === "win32" && part !== "." && part !== ".." ? part.replace(/[. ]+$/, "") : part))
-    .join("/");
+  const text = stripTrailingWin(withoutDataStream(rel).split("\\").join("/"), { eachSegment: true });
   if (SECRET_FILE.test(text)) return `沙箱拒绝：不读写机密文件（${text}）`;
   // macOS 默认 APFS 大小写不敏感，.GIT/config 与 .git/config 指向同一处
   if (write && /(^|\/)\.git(\/|$)/i.test(text)) return `沙箱拒绝：不改 .git 内部（${text}），用 git 指令`;
@@ -4779,30 +4775,16 @@ function screenPath(rel, { write = false } = {}) {
 // 开发言自己时仓库里的同名字样不受牵连。静态筛查：脚本里拼出来的路径管不到
 const STORE_SECRETS = ["配置.json", "配置备份", "ChatGPT 登录.json"];
 const STORE_WHY = "不碰言的配置与登录文件（内有 API Key 与令牌）；要改设置，请用户在设置里改";
-// Windows 的扩展长度与设备写法：\\?\C:\x、\\.\C:\x 与 \\.\UNC\\srv\sh\x 指的仍是同一个文件。
-// 只做这一层字符串规整——本模块是纯函数、不碰文件系统，路径上的链接另由 work/paths.js 的 assertReachable 拦
-function withoutExtendedPrefix(value) {
-  const text = String(value || ""),
-    lead = /^[\\/]{2}[?.][\\/](?:UNC[\\/])?/i.exec(text);
-  if (!lead) return text;
-  return (/unc/i.test(lead[0]) ? "\\\\" : "") + text.slice(lead[0].length);
-}
 /** 一个绝对路径是不是落在存储根的这几样上（或就是存储根里它们之下）。是则返回原因 @param {string} full @param {string} root */
 function screenStorePath(full, root) {
   if (!root) return null;
   const P = pathFor(root),
     win = P === path.win32,
-    stripTrailing = value =>
-      win
-        ? String(value)
-            .split(/([\\/])/)
-            .map(part =>
-              part === "." || part === ".." || part === "\\" || part === "/" || /^[a-z]:$/i.test(part) ? part : part.replace(/[. ]+$/, "")
-            )
-            .join("")
-        : value,
     base = normalizeLower(P.resolve(withoutExtendedPrefix(root)), P),
-    target = normalizeLower(P.resolve(stripTrailing(withoutExtendedPrefix(withoutDataStream(full, win)))), P);
+    target = normalizeLower(
+      P.resolve(stripTrailingWin(withoutExtendedPrefix(withoutDataStream(full, win)), { win, eachSegment: true })),
+      P
+    );
   return STORE_SECRETS.some(name => insideUnder(P, normalizeLower(P.join(base, name), P), target)) ? `拒绝：${STORE_WHY}` : null;
 }
 // 整棵存储根：删掉或搬走 .yan 本身——乃至它的某一层上级——配置、对话、备份、卷宗就一起没了。

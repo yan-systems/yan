@@ -9,6 +9,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const crypto = require("node:crypto");
 const { expandHome, describeFsError: describe } = require("./work/paths.js");
+const { stripIllegalNameChars, stripTrailingWin } = require("./fs-names.js");
 const { debugWarn } = require("./debug.js");
 
 module.exports = function createChats({ chatsHome, route = jsonRoute, onDelete = (/** @type {string} */ _id) => {} }) {
@@ -111,13 +112,9 @@ module.exports = function createChats({ chatsHome, route = jsonRoute, onDelete =
   // 按码点截、去掉落单的代理项：标题被页面按 UTF-16 截在 emoji 中间时，半个字落到盘上成了 U+FFFD，
   // 读回的文件名与这里算的对不上，「旧名的文件不留」就把刚写的那份删了
   function safeTitle(title) {
-    const text = String(title || "")
-      .replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, "")
-      .replace(/[\\/:*?"<>|\u0000-\u001f]/g, " ")
-      .replace(/\s+/g, " ")
-      .trim()
-      .replace(/[. ]+$/, "");
-    return [...(text || "对话")].slice(0, 40).join("");
+    const text = String(title || "").replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, "");
+    const cleaned = stripTrailingWin(stripIllegalNameChars(text, " ").replace(/\s+/g, " ").trim(), { win: true });
+    return [...(cleaned || "对话")].slice(0, 40).join("");
   }
   function fileNameFor(id, title) {
     return `${safeTitle(title)}·${codeOf(id)}.json`;
@@ -210,7 +207,7 @@ module.exports = function createChats({ chatsHome, route = jsonRoute, onDelete =
           // 重复文件仍逐份比、照旧清；不把没有读过的文件当成已见的版本。
           if (
             known &&
-            !deleted[id] &&
+            !Object.hasOwn(deleted, id) &&
             counts.get(suffix) === 1 &&
             Object.hasOwn(known, id) &&
             matchesKnown(path.join(home, name), id, known[id])
@@ -225,7 +222,7 @@ module.exports = function createChats({ chatsHome, route = jsonRoute, onDelete =
             // 只在没有言起名的那份时才拿来用
             own = name.endsWith(`·${codeOf(item.id)}.json`),
             prior = seen.get(item.id);
-          if (deleted[item.id] && item.savedAt <= Number(deleted[item.id])) {
+          if (Object.hasOwn(deleted, item.id) && deleted[item.id] && item.savedAt <= Number(deleted[item.id])) {
             if (own) removeStale(home, name);
             continue;
           }
@@ -285,14 +282,14 @@ module.exports = function createChats({ chatsHome, route = jsonRoute, onDelete =
       }
       // 删了以后又存：保存时刻晚于墓碑才撤墓碑；不晚于墓碑的是迟到的旧保存，不写
       const tombstones = readTombstones(home);
-      if (tombstones[id]) {
+      if (Object.hasOwn(tombstones, id) && tombstones[id]) {
         if (savedAt <= Number(tombstones[id]))
           return sendJson(res, 410, { error: "这段对话已在别处删除", deleted: true, at: Number(tombstones[id]) });
       }
       // 先让新正文落盘：落盘失败不能提前撤掉删除记录，
       // 否则其他页面可能将迟到的旧保存当成有效版本。
       writeAtomic(path.join(home, name), JSON.stringify({ 言: "对话", version: 1, savedAt, conversation }));
-      if (tombstones[id]) {
+      if (Object.hasOwn(tombstones, id) && tombstones[id]) {
         delete tombstones[id];
         writeTombstones(home, tombstones);
       }
@@ -316,7 +313,8 @@ module.exports = function createChats({ chatsHome, route = jsonRoute, onDelete =
       if (savedAtOf(home, id, at) > at) return { removed: 0, kept: true };
       // 先提交删除记录，才破坏正文与行迹。记录写失败时原件必须原样留着。
       const tombstones = readTombstones(home);
-      writeTombstones(home, { ...tombstones, [id]: Math.max(at, Number(tombstones[id]) || 0) });
+      const prevAt = Object.hasOwn(tombstones, id) ? Number(tombstones[id]) || 0 : 0;
+      writeTombstones(home, { ...tombstones, [id]: Math.max(at, prevAt) });
       let removed = 0;
       for (const name of filesFor(home, id)) {
         fs.rmSync(path.join(home, name), { force: true });

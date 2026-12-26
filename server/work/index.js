@@ -8,6 +8,7 @@ const path = require("node:path");
 const sandbox = require("../sandbox.js");
 const paths = require("./paths.js");
 const { SCRATCH_DIR, WORK_SKIP, describeFsError, clampNumber, pathIsInside, resolveTarget, assertReachable, relPath } = paths;
+const { resolveStoreScope, storePathGuard } = require("./store-guard.js");
 const { pick } = require("./picker.js");
 const createShell = require("./shell.js");
 const createLocks = require("./locks.js");
@@ -63,17 +64,16 @@ module.exports = function createWork({
       target = resolveTarget(workdir, body.path, body.roam === true && !boxed);
     await assertReachable(workdir, target);
     // 存储根里的配置与登录文件：不论档位与沙箱（见 server/sandbox.js 的 screenStorePath）
-    const guarded = sandbox.screenStorePath(target, storeRoot());
+    const storeScope = await resolveStoreScope(storeRoot());
+    const guarded = storePathGuard(target, storeScope);
     if (guarded) throw Error(guarded);
     if (boxed) {
       const why = sandbox.screenPath(relPath(workdir, target), { write });
       if (why) throw Error(why);
     }
     // 字面路径过关不代表链接的实际目标也过关；存储根自身也可能是链接。
-    const real = await paths.canonicalPath(target),
-      storage = storeRoot(),
-      realStorage = storage ? await paths.canonicalPath(storage) : "";
-    const realGuard = sandbox.screenStorePath(real, storage) || sandbox.screenStorePath(real, realStorage);
+    const real = await paths.canonicalPath(target);
+    const realGuard = storePathGuard(real, storeScope);
     if (realGuard) throw Error(realGuard);
     if (boxed) {
       const realRoot = await paths.canonicalPath(workdir),
@@ -166,9 +166,7 @@ module.exports = function createWork({
     const expanded = paths.expandHome(raw),
       dir = resolveWorkdir(path.resolve(from, expanded)),
       real = await fs.promises.realpath(dir),
-      storage = storeRoot();
-    const guarded =
-      sandbox.screenStorePath(dir, storage) || sandbox.screenStorePath(real, storage ? await paths.canonicalPath(storage) : "");
+      guarded = storePathGuard(dir, await resolveStoreScope(storeRoot()), { realTarget: real });
     if (guarded) throw Error(guarded);
     if (!(await fs.promises.stat(real)).isDirectory()) throw Error("目标不是目录");
     return { workdir: dir };

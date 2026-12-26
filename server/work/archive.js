@@ -15,10 +15,10 @@ const {
   resolveInside,
   pathIsInside,
   relPath,
-  canonicalPath,
   assertNoEscapingLink
 } = require("./paths.js");
-const sandbox = require("../sandbox.js");
+const { assertNotStorePath: assertNotStore } = require("./store-guard.js");
+const { stripIllegalNameChars } = require("../fs-names.js");
 
 module.exports = function createArchive({
   archiveHome,
@@ -340,20 +340,7 @@ module.exports = function createArchive({
   // 取出：GET /api/archive/file?file=<绝对路径>，页面用它做缩略图、预览、置于案上与下载；?download=1 时让浏览器另存。
   // 一件文件只认一条绝对路：页面曾传根与根下的路两样，漏了根就悄悄到卷宗里找（见 src/13-files/15-refs.js）
   async function assertNotStorePath(target, { rootToo = false } = {}) {
-    const storage = storeRoot ? storeRoot() : "";
-    if (!storage) return;
-    // 链接解出来的实际路径也可能是存储根（根本身就可能是链接），与 targetOf 一样两道都核
-    const real = await canonicalPath(target).catch(() => target),
-      realStorage = await canonicalPath(storage).catch(() => storage),
-      guarded =
-        sandbox.screenStorePath(target, storage) ||
-        sandbox.screenStorePath(real, storage) ||
-        sandbox.screenStorePath(real, realStorage) ||
-        (rootToo &&
-          (sandbox.screenStoreRoot(target, storage) ||
-            sandbox.screenStoreRoot(real, storage) ||
-            sandbox.screenStoreRoot(real, realStorage)));
-    if (guarded) throw Error(guarded);
+    return assertNotStore(target, storeRoot ? storeRoot() : "", { rootToo });
   }
   async function handleArchiveFile(req, res) {
     try {
@@ -383,8 +370,7 @@ module.exports = function createArchive({
   }
   // 名字只取一段：斜杠与 Windows 不认的字符去掉；卷宗默认去掉首尾的点与空格（点起头的卷宗页不列），工作区改名/建夹许留开头的点（如 .gitignore）
   function cleanName(raw, allowDot = false) {
-    const name = String(raw || "")
-      .replace(/[\\/:*?"<>|\u0000-\u001f]/g, "")
+    const name = stripIllegalNameChars(raw)
       .trim()
       .replace(allowDot ? /^[ ]+|[ ]+$/g : /^[. ]+|[. ]+$/g, "");
     if (!name || name === "." || name === "..") throw Error("名字无效");

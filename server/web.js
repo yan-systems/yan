@@ -565,6 +565,7 @@ module.exports = {
   stripTags,
   fetchText,
   assertPublicUrl,
+  isLoopback,
   pinnedLookup,
   fetchPublicResponse,
   fetchAllowedHostResponse,

@@ -6,7 +6,8 @@ const path = require("node:path");
 const vm = require("node:vm");
 const { jsonRoute, requestSignal } = require("../http.js");
 const sandbox = require("../sandbox.js");
-const { WORK_SKIP, clampNumber, relPath, canonicalPath } = require("./paths.js");
+const { WORK_SKIP, clampNumber, relPath } = require("./paths.js");
+const { resolveStoreScope, storePathGuard } = require("./store-guard.js");
 const { decodeText } = require("./text.js");
 const WORK_LIST_LIMIT = 300;
 
@@ -135,13 +136,7 @@ module.exports = function createFind(work) {
   }
   // 一层一层往下列（先列完浅的一层再往深处去）：条目到上限时丢的是最深处，不会因为头一个子目录很大，根目录下的文件全没列出来。
   // 列完按路径排好，同一目录的挨在一起。进不去的大目录（node_modules、dist……）照列它自己，标上「未展开」
-  async function listTree(
-    base,
-    depth,
-    filter = null,
-    signal = undefined,
-    { workdir = base, boxed = false, rawStore = "", realStore = "" } = {}
-  ) {
+  async function listTree(base, depth, filter = null, signal = undefined, { workdir = base, boxed = false, storeScope = null } = {}) {
     const out = [];
     let level = [base];
     for (let d = 1; d <= depth && level.length && out.length < WORK_LIST_LIMIT; d++) {
@@ -157,7 +152,7 @@ module.exports = function createFind(work) {
             rel = path.relative(base, full).split(path.sep).join("/"),
             workRel = relPath(workdir, full);
           if (boxed && sandbox.screenPath(workRel)) continue;
-          if (sandbox.screenStorePath(full, rawStore) || (realStore && sandbox.screenStorePath(full, realStore))) continue;
+          if (storePathGuard(full, storeScope)) continue;
           if (entry.isSymbolicLink()) {
             if (!filter) out.push({ rel, line: `${rel}@` });
             continue;
@@ -190,13 +185,11 @@ module.exports = function createFind(work) {
     const filter = compileGlob(body.pattern);
     if (body.pattern && !filter) throw Error(`pattern 写得不完整（花括号没配对或展开过多）：${body.pattern}`);
     const signal = requestSignal(res),
-      rawStore = storeRoot(),
-      realStore = rawStore ? await canonicalPath(rawStore).catch(() => rawStore) : "";
+      storeScope = await resolveStoreScope(storeRoot());
     const out = await listTree(dir, Math.floor(clampNumber(body.depth, filter ? 8 : 2, 1, 8)), filter, signal, {
       workdir,
       boxed: strictBox(body),
-      rawStore,
-      realStore
+      storeScope
     }).catch(error => {
       if (!signal.aborted) throw error;
       return [];
@@ -281,13 +274,12 @@ module.exports = function createFind(work) {
       binary = 0,
       unread = 0;
     const filesHit = new Set();
-    const rawStoreRoot = storeRoot(),
-      realStoreRoot = rawStoreRoot ? await canonicalPath(rawStoreRoot).catch(() => rawStoreRoot) : "";
+    const storeScope = await resolveStoreScope(storeRoot());
     // 搜一件：rel 是它相对于搜索起点的路径（glob 与沙箱筛查按它认）；explicit＝模型点名只搜这一件
     const scanFile = async (full, rel, explicit = false) => {
       signal.throwIfAborted();
       if (boxed && sandbox.screenPath(relPath(workdir, full))) return; // 沙箱不借检索带出机密文件
-      if (sandbox.screenStorePath(full, rawStoreRoot) || (realStoreRoot && sandbox.screenStorePath(full, realStoreRoot))) return; // 存储根的配置与登录文件，不论档位
+      if (storePathGuard(full, storeScope)) return; // 存储根的配置与登录文件，不论档位
       if (++scanned > SEARCH_FILE_LIMIT) {
         truncated = limited = true;
         return;

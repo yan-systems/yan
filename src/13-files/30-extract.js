@@ -171,8 +171,8 @@ async function extractPdfDocument(data) {
 async function extractPdfText(data) {
   return (await extractPdfDocument(data)).text;
 }
-// 取包里选中的几份：默认解成文字，raw 给原字节（图）；optional 的条目解不开时留给调用方降级
-async function unzipSelected(bytes, wanted, { raw = false, optional = false } = {}) {
+// 一次打开 ZIP 包：只扫一遍 EOCD 与中央目录，多次 read 共用同一份目录索引与总解压上限（防多遍扫描放大预算）
+function openZipArchive(bytes) {
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength),
     decoder = new TextDecoder(),
     minimum = Math.max(0, bytes.length - 65557);
@@ -185,14 +185,8 @@ async function unzipSelected(bytes, wanted, { raw = false, optional = false } = 
   if (eocd < 0) throw Error(t("文档压缩结构无效"));
   const count = view.getUint16(eocd + 10, true),
     centralOffset = view.getUint32(eocd + 16, true),
-    /** @type {Map<string, string | Uint8Array> & { tooLarge?: string[] }} */
-    entries = new Map(),
-    // 要的那几份里太大、没解开的：抽正文的那条路据此照实说，别悄悄抽出半份
-    tooLarge = [];
-  const entryLimit = 8 * 1024 * 1024,
-    totalLimit = 16 * 1024 * 1024;
-  let cursor = centralOffset,
-    extractedBytes = 0;
+    records = [];
+  let cursor = centralOffset;
   for (let index = 0; index < count; index++) {
     if (cursor + 46 > bytes.length || view.getUint32(cursor, true) !== 0x02014b50) break;
     const method = view.getUint16(cursor + 10, true),
@@ -203,21 +197,46 @@ async function unzipSelected(bytes, wanted, { raw = false, optional = false } = 
       commentLength = view.getUint16(cursor + 32, true),
       localOffset = view.getUint32(cursor + 42, true);
     if (cursor + 46 + nameLength + extraLength + commentLength > bytes.length) break;
-    const name = decoder.decode(bytes.subarray(cursor + 46, cursor + 46 + nameLength));
-    if (wanted(name)) {
+    records.push({
+      name: decoder.decode(bytes.subarray(cursor + 46, cursor + 46 + nameLength)),
+      method,
+      compressedSize,
+      uncompressedSize,
+      localOffset
+    });
+    cursor += 46 + nameLength + extraLength + commentLength;
+  }
+  const entryLimit = 8 * 1024 * 1024,
+    totalLimit = 16 * 1024 * 1024;
+  let extractedBytes = 0;
+  // 已解出的条目按名留一份：同一份条目再读一遍（内联编辑先读快照、抽正文时又读到同一份）不重复扣预算，也不再解一次
+  const unpacked = new Map();
+  async function read(wanted, { raw = false, optional = false } = {}) {
+    /** @type {Map<string, string | Uint8Array> & { tooLarge?: string[] }} */
+    const entries = new Map(),
+      // 要的那几份里太大、没解开的：抽正文的那条路据此照实说，别悄悄抽出半份
+      tooLarge = [];
+    for (const record of records) {
+      if (!wanted(record.name)) continue;
+      if (unpacked.has(record.name)) {
+        const output = unpacked.get(record.name);
+        entries.set(record.name, raw ? output : decoder.decode(output));
+        continue;
+      }
       const budget = Math.min(entryLimit, totalLimit - extractedBytes);
-      if (uncompressedSize > budget) tooLarge.push(name);
+      if (record.uncompressedSize > budget) tooLarge.push(record.name);
       else
         try {
-          if (localOffset + 30 > bytes.length || view.getUint32(localOffset, true) !== 0x04034b50) throw Error(t("文档压缩结构无效"));
-          const localNameLength = view.getUint16(localOffset + 26, true),
-            localExtraLength = view.getUint16(localOffset + 28, true),
-            start = localOffset + 30 + localNameLength + localExtraLength;
-          if (start + compressedSize > bytes.length) throw Error(t("文档压缩结构无效"));
-          const compressed = bytes.slice(start, start + compressedSize);
+          if (record.localOffset + 30 > bytes.length || view.getUint32(record.localOffset, true) !== 0x04034b50)
+            throw Error(t("文档压缩结构无效"));
+          const localNameLength = view.getUint16(record.localOffset + 26, true),
+            localExtraLength = view.getUint16(record.localOffset + 28, true),
+            start = record.localOffset + 30 + localNameLength + localExtraLength;
+          if (start + record.compressedSize > bytes.length) throw Error(t("文档压缩结构无效"));
+          const compressed = bytes.slice(start, start + record.compressedSize);
           let output;
-          if (method === 0) output = compressed;
-          else if (method === 8) {
+          if (record.method === 0) output = compressed;
+          else if (record.method === 8) {
             const stream = new Blob([compressed]).stream().pipeThrough(new DecompressionStream("deflate-raw"));
             const reader = stream.getReader(),
               chunks = [];
@@ -237,8 +256,7 @@ async function unzipSelected(bytes, wanted, { raw = false, optional = false } = 
               reader.releaseLock();
             }
             if (length > budget) {
-              tooLarge.push(name);
-              cursor += 46 + nameLength + extraLength + commentLength;
+              tooLarge.push(record.name);
               continue;
             }
             output = new Uint8Array(length);
@@ -248,19 +266,29 @@ async function unzipSelected(bytes, wanted, { raw = false, optional = false } = 
               offset += chunk.length;
             }
           }
-          if (output && output.length > budget) tooLarge.push(name);
+          if (output && output.length > budget) tooLarge.push(record.name);
           else if (output) {
-            entries.set(name, raw ? output : decoder.decode(output));
+            unpacked.set(record.name, output);
+            entries.set(record.name, raw ? output : decoder.decode(output));
             extractedBytes += output.length;
           }
         } catch (error) {
           if (!optional) throw error;
         }
     }
-    cursor += 46 + nameLength + extraLength + commentLength;
+    if (!raw && tooLarge.length) entries.tooLarge = tooLarge;
+    return entries;
   }
-  if (!raw && tooLarge.length) entries.tooLarge = tooLarge;
-  return entries;
+  async function readDocument(wanted) {
+    const entries = await read(wanted);
+    if (entries.tooLarge?.length) throw Error(t`文档内部有一份太大（${entries.tooLarge[0]}），本机没能抽出正文`);
+    return entries;
+  }
+  return { read, readDocument };
+}
+// 取包里选中的几份：默认解成文字，raw 给原字节（图）；optional 的条目解不开时留给调用方降级
+async function unzipSelected(bytes, wanted, opts = {}) {
+  return openZipArchive(bytes).read(wanted, opts);
 }
 function parseXml(value) {
   const document = new DOMParser().parseFromString(value, "application/xml");
@@ -359,14 +387,15 @@ const ZIP_IMAGE_TYPES = {
 };
 // 画好的预览里，照 img 记下的路从原件包里取图换成 data: 地址；取不到的、浏览器画不了的（EMF、WMF、TIFF）留一行字。
 // bytes 是原件本身（Uint8Array）：抽正文与取图共用同一份，不必编成 data: URL 再解一遍
-async function withZipImages(html, bytes) {
-  if (!bytes || !html.includes("data-path")) return html;
+async function withZipImages(html, bytes, archive = null) {
+  if ((!bytes && !archive) || !html.includes("data-path")) return html;
   const box = document.createElement("template");
   box.innerHTML = html;
   const imgs = [...box.content.querySelectorAll("img[data-path]")],
     pathOf = img => archiveRelative("", img.getAttribute("data-path") || ""),
     wanted = new Set(imgs.map(pathOf)),
-    media = await unzipSelected(bytes, name => wanted.has(name), { raw: true }).catch(() => new Map()),
+    zip = archive || openZipArchive(bytes),
+    media = await zip.read(name => wanted.has(name), { raw: true }).catch(() => new Map()),
     encoded = new Map();
   for (const img of imgs) {
     const path = pathOf(img),
@@ -968,13 +997,12 @@ function ipynbOutputs(outputs) {
 }
 // 抽正文的那条路：要的那几份太大、解不开时照实说，别悄悄抽出半份或空（扫描件、超大表都比空文好说清）
 async function unzipDocument(bytes, wanted) {
-  const entries = await unzipSelected(bytes, wanted);
-  if (entries.tooLarge?.length) throw Error(t`文档内部有一份太大（${entries.tooLarge[0]}），本机没能抽出正文`);
-  return entries;
+  return openZipArchive(bytes).readDocument(wanted);
 }
-async function extractZipDocumentText(extension, bytes, mark = null) {
+async function extractZipDocumentText(extension, bytes, mark = null, archive = null) {
+  const zip = archive || openZipArchive(bytes);
   if (extension === "docx") {
-    const entries = await unzipDocument(bytes, name =>
+    const entries = await zip.readDocument(name =>
         /^word\/(document|styles|numbering|footnotes|endnotes)\.xml$|^word\/_rels\/document\.xml\.rels$/.test(name)
       ),
       notes = ["word/footnotes.xml", "word/endnotes.xml"]
@@ -991,11 +1019,10 @@ async function extractZipDocumentText(extension, bytes, mark = null) {
         .filter(Boolean);
     return `${entries.has("word/document.xml") ? docxMarkdown(entries.get("word/document.xml"), entries.get("word/styles.xml"), entries.get("word/_rels/document.xml.rels"), entries.get("word/numbering.xml"), mark) : ""}${notes.length ? `\n\n---\n\n${notes.join("\n\n")}` : ""}`;
   }
-  if (extension === "pptx") return (await extractPptxSlides(bytes)).pages.join("\n\n");
+  if (extension === "pptx") return (await extractPptxSlides(bytes, zip)).pages.join("\n\n");
   if (extension === "xlsx")
     return xlsxMarkdown(
-      await unzipSelected(
-        bytes,
+      await zip.read(
         name =>
           xlsxSheetPart(name) ||
           /^xl\/(sharedStrings|styles|workbook)\.xml$|^xl\/_rels\/workbook\.xml\.rels$|^xl\/(worksheets\/_rels\/[^/]+\.xml\.rels|drawings\/(_rels\/)?drawing\d+\.xml(\.rels)?)$/.test(
@@ -1004,6 +1031,6 @@ async function extractZipDocumentText(extension, bytes, mark = null) {
       ),
       mark
     );
-  const entries = await unzipDocument(bytes, name => name === "content.xml");
+  const entries = await zip.readDocument(name => name === "content.xml");
   return entries.get("content.xml") ? odfMarkdown(entries.get("content.xml"), mark, extension === "ods") : "";
 }
