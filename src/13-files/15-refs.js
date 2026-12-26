@@ -116,10 +116,16 @@ function refTarget(raw, anchor) {
     text = decodeURIComponent(text);
   } catch {}
   const fromRoot = !!anchor.document && /^\/(?!\/)/.test(text);
-  text = text
-    .replace(/^file:\/+/i, "/")
-    .replace(/\\/g, "/")
-    .replace(/^\/([a-z]:\/)/i, "$1");
+  if (/^file:/i.test(text)) {
+    try {
+      const parsed = new URL(text);
+      if (parsed.hostname && parsed.hostname.toLowerCase() !== "localhost") return null;
+      text = decodeURIComponent(parsed.pathname);
+    } catch {
+      return null;
+    }
+  }
+  text = text.replace(/\\/g, "/").replace(/^\/([a-z]:\/)/i, "$1");
   if (!fromRoot) {
     const win = (bootstrap.work?.platform || "win32") === "win32";
     if (win ? /^[a-z]:\//i.test(text) : /^\/(?!\/)/.test(text)) return { file: absJoin(text, "") };

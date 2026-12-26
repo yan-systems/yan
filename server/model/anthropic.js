@@ -212,6 +212,7 @@ function anthropicToOpenAiStream(model = "") {
       } else if (delta.type === "signature_delta" && block) block.signature += delta.signature || "";
     } else if (name === "content_block_stop") {
       const block = blocks.get(data.index);
+      blocks.delete(data.index);
       if (block?.type === "thinking" && block.signature)
         out.chunk({ thinking_block: { thinking: block.text, signature: block.signature } });
       else if (block?.type === "redacted_thinking" && block.data) out.chunk({ thinking_block: { redacted: block.data } });
@@ -234,8 +235,13 @@ function markOpenAiCache(messages) {
   const mark = message => {
     if (!message?.content) return message;
     const parts =
-      typeof message.content === "string" ? [{ type: "text", text: message.content }] : message.content.map(part => ({ ...part }));
-    if (parts.length) parts[parts.length - 1].cache_control = { type: "ephemeral" };
+      typeof message.content === "string"
+        ? [{ type: "text", text: message.content }]
+        : Array.isArray(message.content)
+          ? message.content.filter(part => part && typeof part === "object").map(part => ({ ...part }))
+          : [];
+    if (!parts.length) return message;
+    parts[parts.length - 1].cache_control = { type: "ephemeral" };
     return { ...message, content: parts };
   };
   const last = messages.length - 1,
@@ -245,7 +251,10 @@ function markOpenAiCache(messages) {
 function stripCacheMarks(messages) {
   return messages.map(message =>
     Array.isArray(message.content) && message.content.some(part => part?.cache_control)
-      ? { ...message, content: message.content.map(({ cache_control, ...part }) => part) }
+      ? {
+          ...message,
+          content: message.content.map(part => (part && typeof part === "object" ? (({ cache_control, ...rest }) => rest)(part) : part))
+        }
       : message
   );
 }

@@ -60,8 +60,8 @@ function translateSse(model, handle) {
         }
         dataLines = [];
         dataSize = 0;
-        // 不把转换器自身的异常冒充 JSON 残片吞掉。
-        handle(out, data, event || data?.type);
+        // 不把转换器自身的异常冒充 JSON 残片吞掉；忽略 null/数字/字符串等非对象帧防解引用崩溃。
+        if (data && typeof data === "object") handle(out, data, event || data.type);
       } else if (!line) {
         event = "";
         dataLines = [];

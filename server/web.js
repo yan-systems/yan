@@ -369,7 +369,7 @@ const HTTP_METHODS = new Set(["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD"]),
   HTTP_BODY_LIMIT = 1024 * 1024,
   HTTP_TEXT_CHARS = 60000;
 // http_request：调公网或本机接口，回状态码、过滤后的响应头与截取的文本。二进制不交正文；bytes 是实际读到的字节数
-const handleHttp = jsonRoute(async body => {
+const handleHttp = jsonRoute(async (body, _req, res) => {
   let url;
   try {
     url = new URL(String(body.url || "").trim());
@@ -398,6 +398,7 @@ const handleHttp = jsonRoute(async body => {
       headers,
       body: payload,
       timeout: 30000,
+      signal: requestSignal(res),
       allowLoopback: true,
       allowPrivate: body.allowPrivate === true,
       allowPrivateFirstHop: body.allowPrivateFirstHop === true
@@ -425,7 +426,7 @@ const handleHttp = jsonRoute(async body => {
 const IMAGE_LIMIT = 15 * 1024 * 1024;
 // 正文里的外链图：页面不直连外站（见 server.js 的 CSP），人点了才由这里取（见 src/04-markdown 的 renderRemoteShots）。
 // 地址门禁与逐跳再查同翻网页，只收图片、至多 15 MB，交回 data URL
-const handleImage = jsonRoute(async body => {
+const handleImage = jsonRoute(async (body, _req, res) => {
   let url;
   try {
     url = new URL(String(body.url || "").trim());
@@ -435,7 +436,8 @@ const handleImage = jsonRoute(async body => {
   if (!/^https?:$/.test(url.protocol)) throw Error("只取 http / https 的图");
   const { response } = await fetchPublicResponse(url.href, {
     headers: { Accept: "image/avif,image/webp,image/apng,image/svg+xml,image/*;q=0.8" },
-    timeout: 20000
+    timeout: 20000,
+    signal: requestSignal(res)
   });
   const type = (response.headers.get("content-type") || "").split(";")[0].trim().toLowerCase();
   if (!response.ok || !/^image\/[a-z0-9.+-]+$/i.test(type)) {

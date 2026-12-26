@@ -4792,8 +4792,17 @@ function screenStorePath(full, root) {
   if (!root) return null;
   const P = pathFor(root),
     win = P === path.win32,
+    stripTrailing = value =>
+      win
+        ? String(value)
+            .split(/([\\/])/)
+            .map(part =>
+              part === "." || part === ".." || part === "\\" || part === "/" || /^[a-z]:$/i.test(part) ? part : part.replace(/[. ]+$/, "")
+            )
+            .join("")
+        : value,
     base = normalizeLower(P.resolve(withoutExtendedPrefix(root)), P),
-    target = normalizeLower(P.resolve(withoutExtendedPrefix(withoutDataStream(full, win))), P);
+    target = normalizeLower(P.resolve(stripTrailing(withoutExtendedPrefix(withoutDataStream(full, win)))), P);
   return STORE_SECRETS.some(name => insideUnder(P, normalizeLower(P.join(base, name), P), target)) ? `拒绝：${STORE_WHY}` : null;
 }
 // 整棵存储根：删掉或搬走 .yan 本身——乃至它的某一层上级——配置、对话、备份、卷宗就一起没了。

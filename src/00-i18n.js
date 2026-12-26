@@ -111,7 +111,7 @@ function translateStatic(root = document.body) {
     const raw = node.nodeValue || "",
       text = raw.trim();
     // 印章保留原字，不随界面语言变化
-    if (text && I18N[text] && !node.parentElement?.closest(".seal")) node.nodeValue = raw.replace(text, I18N[text]);
+    if (text && I18N[text] && !node.parentElement?.closest(".seal")) node.nodeValue = raw.replace(text, () => I18N[text]);
   }
   for (const el of root.querySelectorAll("[title],[placeholder],[aria-label],[data-tip]"))
     for (const name of ["title", "placeholder", "aria-label", "data-tip"]) {

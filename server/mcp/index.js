@@ -160,7 +160,8 @@ module.exports = function createMcp({ version, toolEnv, prepare = config => conf
         )
           throw changed();
       }
-      for (const name of [...clients.keys()]) if (!servers[name] || restart.includes(name)) drop(name);
+      const restartList = Array.isArray(restart) ? restart : [];
+      for (const name of [...clients.keys()]) if (!Object.hasOwn(servers, name) || restartList.includes(name)) drop(name);
       const names = Object.keys(servers);
       const states = await Promise.all(
         names.map(async name => {

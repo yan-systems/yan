@@ -163,6 +163,7 @@ function stageDisconnect(ws) {
   stage.tabs.clear();
   stage.current = stage.front = stage.attached = stage.session = "";
   stage.framed = stage.listing = false;
+  stage.helperCtx = "";
   stage.markTree = null;
   stage.markTreeAt = 0;
   stage.marks = false;
@@ -189,7 +190,14 @@ function stageConnect(url, front, key) {
       resolve();
     }, 10000);
     ws.onmessage = event => {
-      if (stage.ws === ws) stageMessage(JSON.parse(event.data));
+      if (stage.ws !== ws) return;
+      let msg;
+      try {
+        msg = JSON.parse(event.data);
+      } catch {
+        return;
+      }
+      stageMessage(msg);
     };
     ws.onclose = () => {
       clearTimeout(timer);
@@ -327,6 +335,8 @@ function stagePageEvent(method, params) {
     if (method === "Page.frameNavigated") {
       stageInkClear();
       stagePickClose();
+      stage.dialog = null;
+      stageRenderDialog();
     }
     void stageReadHistory();
   } else if (method.startsWith("Runtime.executionContext")) {

@@ -18,7 +18,23 @@ function speedOf(url) {
   return new Promise(resolve =>
     execFile(
       command,
-      ["-sL", "-o", output, "-r", "0-2097151", "-m", "6", "-w", "%{http_code} %{speed_download}", url],
+      [
+        "-sL",
+        "--proto",
+        "=https",
+        "--proto-redir",
+        "=https",
+        "-o",
+        output,
+        "-r",
+        "0-2097151",
+        "-m",
+        "6",
+        "-w",
+        "%{http_code} %{speed_download}",
+        "--",
+        url
+      ],
       { windowsHide: true, timeout: 15000 },
       // 到了时限 curl 退出码不为 0，量出的速度照样写在输出里
       (_error, stdout) => resolve(probeSpeed(stdout))

@@ -137,6 +137,8 @@ module.exports = function createChatgpt({ home, route = jsonRoute }) {
           client_id: auth.clientId,
           refresh_token: auth.tokens.refresh_token
         });
+        if (typeof fresh?.access_token !== "string" || !fresh.access_token)
+          throw Object.assign(Error("授权响应缺少访问令牌"), { status: 502 });
         check();
         save({ ...auth, tokens: tokensOf(fresh, auth.tokens) });
         return fresh.access_token;
@@ -179,6 +181,7 @@ module.exports = function createChatgpt({ home, route = jsonRoute }) {
     if (!pending) return;
     clearTimeout(pending.timer);
     pending.server.close();
+    pending.server.closeAllConnections?.();
     pending = null;
   }
   function resetAccountScope() {
@@ -210,7 +213,12 @@ module.exports = function createChatgpt({ home, route = jsonRoute }) {
     const redirect = `http://127.0.0.1:${/** @type {any} */ (server.address()).port}/callback`;
     const login = (pending = { server, file: target, error: "", timer: setTimeout(stopPending, 10 * 60 * 1000) });
     server.on("request", async (req, res) => {
-      const url = new URL(req.url || "/", redirect);
+      let url;
+      try {
+        url = new URL(req.url || "/", redirect);
+      } catch {
+        return res.writeHead(400).end();
+      }
       if (url.pathname !== "/callback") return res.writeHead(404).end();
       const page = (status, title, line) => {
         res
@@ -235,7 +243,7 @@ module.exports = function createChatgpt({ home, route = jsonRoute }) {
       try {
         const current = load(),
           before = JSON.stringify(current),
-          clientId = url.searchParams.get("client_id") || current.clientId || "";
+          clientId = current.clientId || url.searchParams.get("client_id") || "";
         const fresh = await tokenRequest({
           grant_type: "authorization_code",
           code,

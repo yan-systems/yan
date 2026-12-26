@@ -204,7 +204,10 @@ module.exports = function createSkills({ skillsHome, bundled = "", route = jsonR
       const query = new URL(req.url, "http://127.0.0.1").searchParams,
         { real, stat } = await skillItem(query.get("dir"), query.get("path"));
       if (!stat.isFile()) throw Error(`不是文件：${query.get("path")}`);
-      await sendFile(req, res, real, { name: path.basename(real), download: !!query.get("download") });
+      await sendFile(req, res, real, {
+        name: path.basename(real),
+        download: query.get("download") === "1" || query.get("download") === "true"
+      });
     } catch (error) {
       sendJson(res, 404, { error: failed(error) });
     }
@@ -242,8 +245,13 @@ module.exports = function createSkills({ skillsHome, bundled = "", route = jsonR
         .trim(),
       text = String(body.body || "").replace(/\r\n?/g, "\n");
     if (!name) throw Error("技能要有名字");
-    if (name.length > 64 || /[<>:"/\\|?*\x00-\x1f]/.test(name) || /^\.|[. ]$/.test(name))
-      throw Error('名字里不能有 < > : " / \\ | ? *，不以点开头，不以点或空格结尾，至多 64 字');
+    if (
+      name.length > 64 ||
+      /[<>:"/\\|?*\x00-\x1f]/.test(name) ||
+      /^\.|[. ]$/.test(name) ||
+      /^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\..*)?$/i.test(name)
+    )
+      throw Error('名字里不能有 < > : " / \\ | ? *，不以点开头，不以点或空格结尾，不能用系统保留名，至多 64 字');
     if (description.length > DESCRIPTION_LIMIT) throw Error(`何时用至多 ${DESCRIPTION_LIMIT} 字`);
     const root = skillsHome();
     await fs.promises.mkdir(root, { recursive: true });

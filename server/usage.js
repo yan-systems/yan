@@ -114,8 +114,12 @@ module.exports = function createUsage({ file, route = jsonRoute }) {
     flush(target);
     return { days: read(target).days };
   });
+  const flushAll = () => {
+    for (const target of [...pending.keys()]) flush(target);
+  };
+  process.once("exit", flushAll);
   return {
-    flush: () => flush(file()),
+    flush: flushAll,
     routes: {
       "POST /api/usage/add": handleAdd,
       "POST /api/usage/read": handleRead

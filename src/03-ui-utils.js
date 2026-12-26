@@ -303,7 +303,7 @@ function openMenu(anchor, items, { align = "right", kind = "", key = "", classNa
     .map((item, i) => {
       if (typeof item === "string") return item;
       const classes = [item.danger && "danger", item.active && "active"].filter(Boolean).join(" ");
-      return `<button type="button" data-menu="${escapeHtml(item.id)}" data-menu-index="${i}"${classes ? ` class="${classes}"` : ""}${item.disabled ? " disabled" : ""}><span>${escapeHtml(item.label)}</span>${item.note ? `<small${item.noteClass ? ` class="${item.noteClass}"` : ""}>${escapeHtml(item.note)}</small>` : ""}</button>`;
+      return `<button type="button" data-menu="${escapeHtml(item.id)}" data-menu-index="${i}"${classes ? ` class="${classes}"` : ""}${item.disabled ? " disabled" : ""}><span>${escapeHtml(item.label)}</span>${item.note ? `<small${item.noteClass ? ` class="${escapeHtml(item.noteClass)}"` : ""}>${escapeHtml(item.note)}</small>` : ""}</button>`;
     })
     .join("");
   const pop = openFloatingPop(anchor, html, { align });

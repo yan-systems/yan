@@ -19,7 +19,12 @@ const CHAT_TRANSPORT_PRESETS = [
   }
 ];
 function endpointCapabilities(endpoint) {
-  const u = new URL(endpoint);
+  let u;
+  try {
+    u = new URL(endpoint);
+  } catch {
+    return null;
+  }
   return CHAT_TRANSPORT_PRESETS.find(p => u.origin === p.origin && u.pathname.startsWith(p.pathPrefix)) || null;
 }
 function sessionValue(raw) {

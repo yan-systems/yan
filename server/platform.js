@@ -20,8 +20,15 @@ function launch(file, args) {
 }
 // 网页交给默认浏览器。Windows 交给 url.dll：不经 cmd（网址里的 & 会被当成命令分隔）；explorer.exe 认不全长网址，会打开「文档」
 function openUrl(url) {
-  if (WIN) launch("rundll32.exe", ["url.dll,FileProtocolHandler", url]);
-  else launch(MAC ? "open" : "xdg-open", [url]);
+  let parsed;
+  try {
+    parsed = new URL(String(url || ""));
+  } catch {
+    return;
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return;
+  if (WIN) launch("rundll32.exe", ["url.dll,FileProtocolHandler", parsed.href]);
+  else launch(MAC ? "open" : "xdg-open", [parsed.href]);
 }
 // 文件或目录交给默认程序打开
 function openPath(target) {
@@ -55,8 +62,12 @@ function killTree(child, signal = "SIGKILL") {
   const killer = spawn("taskkill", ["/T", "/F", "/PID", String(child.pid)], { windowsHide: true, stdio: "ignore" }),
     fallback = setTimeout(() => killShell(child), 750);
   // 不攥着桥接：退出时收 MCP 服务也走这里，不能让它等 taskkill
+  fallback.unref?.();
   killer.unref?.();
-  killer.once("error", () => killShell(child));
+  killer.once("error", () => {
+    clearTimeout(fallback);
+    killShell(child);
+  });
   killer.once("close", code => {
     clearTimeout(fallback);
     if (code) killShell(child);

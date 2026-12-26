@@ -313,8 +313,8 @@ async function runSteps(
       else if (key && outcome.ok) toolCache.set(key, { outcome: structuredClone(outcome), presentation: toolPresentation(step) });
     }
     // 不可中止的工具（http_request、长指令）在按了「止」之后才回来：结果不再记、状态不再改回——
-    // 停那一头的收束（10-send.js 的 haltJob、90-delegate.js 收工那段）会把没跑完的收成「已止」；
-    // 这一批由 runRounds 在 runSteps 返回后一并停住
+    // 工具已返回即结清「在途未知」，避免补时等待里点停止被误标成结果未知
+    unsettledEffects.delete(step);
     if (signal.aborted) return;
     const remaining = MIN_TOOL_STATUS_MS - (performance.now() - started);
     if (remaining > 0) await new Promise(resolve => setTimeout(resolve, remaining));
@@ -324,7 +324,6 @@ async function runSteps(
     // 帮手快，上面凑够显示时长的那一会儿里就已交差：它收尾时记的结果不能被这句盖掉
     if (!outcome.background) step.status = step.skipped ? "skipped" : outcome.ok ? "done" : "error";
     if (!outcome.background || step.status === "running") step.result = outcome.display;
-    unsettledEffects.delete(step);
     outcomes.set(step.id, clipForModel(outcome.content, TOOL_RESULT_CHARS, { hint: t("要看后面的请缩小范围分次取") }));
     if (outcome.images) images.push(...outcome.images);
     refreshSteps(assistant);

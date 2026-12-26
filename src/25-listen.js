@@ -73,6 +73,7 @@ function listenTrackFrom(source, name, reader) {
       where: source?.file ? `${pathTail(parentDir(source.file))} · ${ext}` : skill ? t`Skill · ${ext}` : t`附件 · ${ext}`,
       source,
       bytes: async () => (await reader.blob()).arrayBuffer(),
+      mime: async () => (await reader.blob()).type,
       list: []
     };
   track.list = [track];
@@ -191,7 +192,8 @@ async function listenLoad(track, play = false) {
     if (url.startsWith("blob:")) {
       const bytes = await track.bytes();
       if (revision !== listenRevision) return;
-      url = listenOwnUrl = URL.createObjectURL(new Blob([bytes]));
+      const mime = track.mime ? await track.mime().catch(() => "") : "";
+      url = listenOwnUrl = URL.createObjectURL(new Blob([bytes], mime ? { type: mime } : undefined));
     }
   } catch {
     if (revision === listenRevision) {
@@ -364,8 +366,10 @@ function bindListenPage(stage) {
     // 点在笔上（圆心一带是钮，不算）：按角度跳；点进缺口，就近归到头或尾
     const ring = e.target.closest("[data-listen-ring]");
     if (ring) {
+      const ctm = ring.getScreenCTM();
+      if (!ctm) return;
       const { c, r, from, span } = LISTEN_RING,
-        point = new DOMPoint(e.clientX, e.clientY).matrixTransform(ring.getScreenCTM().inverse()),
+        point = new DOMPoint(e.clientX, e.clientY).matrixTransform(ctm.inverse()),
         dx = point.x - c,
         dy = point.y - c;
       if (Math.abs(Math.hypot(dx, dy) - r) > 30) return;
