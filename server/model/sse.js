@@ -1,4 +1,5 @@
 "use strict";
+const { createSseParser } = require("../sse-parse.js");
 // 言 · 别家的事件流换回 chat.completions 分块（data: {...}\n\n，末尾 [DONE]）的共用骨架：切行、拼分块、报错、收尾都在这里，
 // 各家只写「一个事件换成什么」——handle(out, data, event)，event 是 event: 行报的名字（没有即 data.type）：
 //   out.chunk(delta, extra?, finish?)  发一块；out.model 可改（上游在开头报了实际型号）
@@ -10,13 +11,26 @@ function translateSse(model, handle) {
   const decoder = new TextDecoder(),
     encoder = new TextEncoder(),
     id = `chatcmpl-${Date.now().toString(36)}`;
-  let buffer = "",
-    event = "",
-    dataLines = [],
-    dataSize = 0,
-    stopped = false,
+  let stopped = false,
     /** @type {TransformStreamDefaultController} */ controller;
   const send = text => controller.enqueue(encoder.encode(text));
+  const parser = createSseParser({
+    limit: 32 * 1024 * 1024,
+    onEvent(event, payload) {
+      if (stopped || !payload || payload === "[DONE]") return;
+      let data;
+      try {
+        data = JSON.parse(payload);
+      } catch {
+        return;
+      }
+      // 不把转换器自身的异常冒充 JSON 残片吞掉；忽略 null/数字/字符串等非对象帧防解引用崩溃。
+      if (data && typeof data === "object") handle(out, data, event || data.type);
+    },
+    onError() {
+      if (!stopped) out.fail("单个模型事件超过大小限制");
+    }
+  });
   const out = {
     model,
     chunk(delta, extra = {}, finish = null) {
@@ -26,62 +40,25 @@ function translateSse(model, handle) {
     },
     done() {
       stopped = true;
+      parser.stop();
       send("data: [DONE]\n\n");
     },
     fail(message, error = null) {
       stopped = true;
+      parser.stop();
       send(
         `data: ${JSON.stringify({ error: { message: `接口在作答途中出错：${message || "未知错误"}`, ...(typeof error?.code === "string" && error.code ? { code: error.code } : {}), ...(typeof error?.type === "string" && error.type ? { type: error.type } : {}) } })}\n\n`
       );
     }
   };
-  const feed = text => {
-    buffer += text;
-    const lines = buffer.split(/\r?\n/);
-    buffer = lines.pop() || "";
-    const limit = 32 * 1024 * 1024;
-    for (const line of lines) {
-      if (stopped) return;
-      if (line.length > limit) return out.fail("单个模型事件超过大小限制");
-      if (line.startsWith("event:")) {
-        event = line.slice(6).trim();
-        dataLines = [];
-        dataSize = 0;
-      } else if (line.startsWith("data:")) {
-        dataSize += line.length + 1;
-        if (dataSize > limit) return out.fail("单个模型事件超过大小限制");
-        dataLines.push(line.slice(5).replace(/^ /, ""));
-        let data;
-        try {
-          data = JSON.parse(dataLines.join("\n"));
-        } catch {
-          // JSON 还没拼全；兼容把一个事件分成多行 data: 的服务。
-          continue;
-        }
-        dataLines = [];
-        dataSize = 0;
-        // 不把转换器自身的异常冒充 JSON 残片吞掉；忽略 null/数字/字符串等非对象帧防解引用崩溃。
-        if (data && typeof data === "object") handle(out, data, event || data.type);
-      } else if (!line) {
-        event = "";
-        dataLines = [];
-        dataSize = 0;
-      }
-    }
-    if (!stopped && buffer.length + dataSize > limit) out.fail("单个模型事件超过大小限制");
-    if (stopped) {
-      buffer = "";
-      dataLines = [];
-    }
-  };
   return new TransformStream({
     transform(bytes, c) {
       controller = c;
-      if (!stopped) feed(decoder.decode(bytes, { stream: true }));
+      if (!stopped) parser.push(decoder.decode(bytes, { stream: true }));
     },
     flush(c) {
       controller = c;
-      if (!stopped) feed(`${decoder.decode()}\n`);
+      if (!stopped) parser.flush(decoder.decode());
     }
   });
 }

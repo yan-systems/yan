@@ -176,14 +176,14 @@ module.exports = function createWork({
       command = String(body.command || "").trim();
     if (!command) throw Error("指令不能为空");
     if (!fs.existsSync(workdir)) throw Error("工作目录已不存在，请重新发送以重建，或另起对话");
-    const guarded = sandbox.screenStoreCommand(command, storeRoot(), workdir);
-    if (guarded) throw Error(guarded);
     const boxed = body.sandbox === true,
       // 审而后行里规则拦下、审查模型照用户的原话准了的这一条：不再过宽的沙箱与审查规则（存储根那一道、调桥接与藏字仍守）
       reviewed = body.permission === "review" && body.reviewed === true,
       // macOS 上严档沙箱再加一道 seatbelt：静态筛查管不住脚本里现拼的写盘路径（见 server/work/shell.js）
       seatbelt = strictBox(body);
     const scan = reviewed || boxed || body.permission === "review" ? sandbox.scanCommand(command) : null;
+    const guarded = sandbox.screenStoreCommand(command, storeRoot(), workdir, scan ? { scan } : undefined);
+    if (guarded) throw Error(guarded);
     const unreviewable = reviewed && sandbox.screenUnreviewable(command, { scan });
     if (unreviewable) throw Error(`审查拒绝：${unreviewable}`);
     if (boxed && !reviewed) {
@@ -259,14 +259,14 @@ module.exports = function createWork({
         ruled = sandbox.screenAutoReview(command, { workdir, scan }),
         // 两条规则都命中时都写上：审查看到的是完整的一把尺
         why = [system, egress?.why, ruled].filter(Boolean).join("；");
-      const hard = !!sandbox.screenUnreviewable(command, { scan }) || !!sandbox.screenStoreCommand(command, storeRoot(), workdir);
+      const hard = !!sandbox.screenUnreviewable(command, { scan }) || !!sandbox.screenStoreCommand(command, storeRoot(), workdir, { scan });
       return {
         why,
         kind: egress ? egress.kind : "",
         label: egress ? egress.label : "",
         hard,
         // 单纯越界只标疑，不把宽档本来准许的操作变成规则回绝；执行端照常筛查。
-        outside: body.sandbox === true && !hard && !system && !ruled ? sandbox.outsideWorkWriteWhy(command, { workdir }) : null
+        outside: body.sandbox === true && !hard && !system && !ruled ? sandbox.outsideWorkWriteWhy(command, { workdir, scan }) : null
       };
     }
     return { why: sandbox.screenCommand(command, workdir) };

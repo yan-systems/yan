@@ -7,7 +7,7 @@ const http = require("node:http");
 const path = require("node:path");
 const { createHash, randomBytes, randomUUID } = require("node:crypto");
 const { jsonRoute, writeAtomic, readJsonFile } = require("../http.js");
-const { readLimitedBytes, ERROR_BODY_LIMIT } = require("../web.js");
+const { readLimitedJson, ERROR_BODY_LIMIT } = require("../web.js");
 const { translateSse } = require("./sse.js");
 const fetchUpstream = require("./upstream.js");
 const { openUrl } = require("../platform.js");
@@ -81,13 +81,9 @@ module.exports = function createChatgpt({ home, route = jsonRoute }) {
     expires_at: Date.now() + (Number(fresh.expires_in) || 3600) * 1000
   });
   async function readOAuthJson(response) {
-    const { buffer, truncated } = await readLimitedBytes(response, response.ok ? MODELS_LIMIT : ERROR_BODY_LIMIT);
+    const { data, truncated } = await readLimitedJson(response, { limit: MODELS_LIMIT, errorLimit: ERROR_BODY_LIMIT });
     if (truncated) throw Object.assign(Error(`OpenAI 授权回话过大（${response.status}）`), { status: 502 });
-    try {
-      return JSON.parse(buffer.toString("utf8"));
-    } catch {
-      return {};
-    }
+    return data ?? {};
   }
   async function tokenRequest(form) {
     const response = await fetchUpstream(`${AUTH}/api/accounts/oauth/token`, {
@@ -332,13 +328,8 @@ module.exports = function createChatgpt({ home, route = jsonRoute }) {
     });
     // 表按上限读（与 server/model/index.js 的 LIST_LIMIT 同一个理由与量级）：超大或源源不断的 JSON 不能整份进内存；
     // 非成功的回话只要开头那句，另用小预算，读完即掐
-    const { buffer, truncated } = await readLimitedBytes(response, response.ok ? MODELS_LIMIT : ERROR_BODY_LIMIT),
-      raw = new TextDecoder().decode(buffer);
-    let data = /** @type {any} */ ({});
-    if (!truncated)
-      try {
-        data = JSON.parse(raw);
-      } catch {}
+    const { data: parsed, raw, truncated } = await readLimitedJson(response, { limit: MODELS_LIMIT, errorLimit: ERROR_BODY_LIMIT });
+    const data = /** @type {any} */ (parsed ?? {});
     if (!response.ok) {
       const preview = truncated ? raw.trim().slice(0, 200) : "";
       throw Error(hinted(data.error?.code, data.error?.message || `列模型失败（${response.status}）${preview ? `：${preview}` : ""}`));

@@ -556,6 +556,18 @@ const handleFetch = jsonRoute(async (body, _req, res) => {
   };
 });
 
+// 模型上游与 MCP 传输共用的有界 JSON 读取：成功与非成功响应可按不同上限读取，截断时不拿半截正文去解析
+async function readLimitedJson(response, { limit, errorLimit = ERROR_BODY_LIMIT }) {
+  const { buffer, truncated } = await readLimitedBytes(response, response.ok ? limit : errorLimit);
+  const raw = new TextDecoder().decode(buffer);
+  if (truncated) return { ok: response.ok, status: response.status, data: null, raw, truncated: true, parseError: null };
+  try {
+    return { ok: response.ok, status: response.status, data: JSON.parse(raw), raw, truncated: false, parseError: null };
+  } catch (error) {
+    return { ok: response.ok, status: response.status, data: null, raw, truncated: false, parseError: error };
+  }
+}
+
 module.exports = {
   // 翻网页、调接口、取外链图都列为受信路由：地址由调用方给，开放给别的本机页面就等于替它往本机与内网发请求。
   // 翻网页原先开放，能连本机与内网之后一并收进受信的一半（只受理本站页面，见 server.js 的 dispatch）
@@ -570,5 +582,6 @@ module.exports = {
   fetchPublicResponse,
   fetchAllowedHostResponse,
   readLimitedBytes,
+  readLimitedJson,
   ERROR_BODY_LIMIT
 };

@@ -2,7 +2,7 @@
 // 言 · 生图（设置 → 专司）：只接 OpenAI 兼容的 /images/generations。硅基流动的参数名不同（image_size、batch_size），交回 images[].url；
 // OpenAI 系交回 data[].url 或 data[].b64_json。不论网址（硅基流动的一小时就失效）还是 base64，一律在这里取成 data: 地址交给页面，页面收进卷宗
 const { sendJson, readJson, requestSignal, stamp } = require("../http.js");
-const { readLimitedBytes, fetchPublicResponse, isLoopback } = require("../web.js");
+const { readLimitedBytes, readLimitedJson, fetchPublicResponse, isLoopback } = require("../web.js");
 const fetchUpstream = require("./upstream.js");
 const openai = require("./openai.js");
 
@@ -97,14 +97,9 @@ module.exports = function createImage({ resolveProfile, upstreamError }) {
         throw Object.assign(Error(`连不上生图接口：${error.cause?.code || error.cause?.message || error.message}`), { status: 502 });
       });
       if (!response.ok) throw Object.assign(Error(await upstreamError(response)), { status: response.status });
-      const { buffer, truncated } = await readLimitedBytes(response, RESULT_LIMIT);
+      const { data, truncated, parseError } = await readLimitedJson(response, { limit: RESULT_LIMIT });
       if (truncated) throw Object.assign(Error(`生图接口的回话过大（超过 ${RESULT_LIMIT / 1024 / 1024} MB），不再往下读`), { status: 502 });
-      let data;
-      try {
-        data = /** @type {any} */ (JSON.parse(new TextDecoder().decode(buffer)));
-      } catch {
-        throw Object.assign(Error("生图接口返回的不是有效 JSON"), { status: 502 });
-      }
+      if (parseError) throw Object.assign(Error("生图接口返回的不是有效 JSON"), { status: 502 });
       const rawItems = Array.isArray(data?.images) ? data.images : Array.isArray(data?.data) ? data.data : [],
         items = rawItems.slice(0, MAX_IMAGES_PER_RESPONSE);
       const images = await Promise.all(
