@@ -1,10 +1,18 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import test from "node:test";
 import vm from "node:vm";
 
 const source = file => readFileSync(new URL(`../../src/${file}`, import.meta.url), "utf8");
-const workspace = source("13-files/15-refs.js") + "\n" + source("26-stage/60-work.js");
+const workDir = new URL("../../src/26-stage/60-work/", import.meta.url);
+const workspace =
+  source("13-files/15-refs.js") +
+  "\n" +
+  readdirSync(workDir)
+    .filter(name => name.endsWith(".js"))
+    .sort()
+    .map(name => readFileSync(new URL(name, workDir), "utf8"))
+    .join("\n");
 const nextTurn = () => new Promise(resolve => setImmediate(resolve));
 
 // 执行工作区的入口和借看按键监听；只有 DOM、预览取件和桥接在边界替换。不访问真实 UNC 共享。
