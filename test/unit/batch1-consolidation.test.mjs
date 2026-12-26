@@ -172,3 +172,25 @@ test("openZipArchive shares total extraction budget across multiple reads", asyn
   assert.equal(third.has("c.xml"), false);
   assert.deepEqual(third.tooLarge, ["c.xml"]);
 });
+
+test("openZipArchive charges an entry read twice only once", async () => {
+  const app = load(["openZipArchive"]);
+  const big = Buffer.alloc(6 * 1024 * 1024, 66);
+  const bytes = makeStoreZip([
+    { name: "a.xml", data: big },
+    { name: "b.xml", data: big },
+    { name: "c.xml", data: big }
+  ]);
+  const archive = app.openZipArchive(bytes);
+  const first = await archive.read(name => name === "a.xml");
+  // 内联编辑先读快照、抽正文又读到同一份：第二遍不再扣预算（旧版此处会扣满 12 MB，b.xml 就取不出了）
+  const again = await archive.read(name => name === "a.xml");
+  assert.equal(again.get("a.xml"), first.get("a.xml"));
+  const raw = await archive.read(name => name === "a.xml", { raw: true });
+  assert.equal(raw.get("a.xml").length, big.length);
+  const second = await archive.read(name => name === "b.xml");
+  assert.equal(second.has("b.xml"), true);
+  const third = await archive.read(name => name === "c.xml");
+  assert.equal(third.has("c.xml"), false);
+  assert.deepEqual(third.tooLarge, ["c.xml"]);
+});

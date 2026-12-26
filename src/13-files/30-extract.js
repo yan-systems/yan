@@ -209,6 +209,8 @@ function openZipArchive(bytes) {
   const entryLimit = 8 * 1024 * 1024,
     totalLimit = 16 * 1024 * 1024;
   let extractedBytes = 0;
+  // 已解出的条目按名留一份：同一份条目再读一遍（内联编辑先读快照、抽正文时又读到同一份）不重复扣预算，也不再解一次
+  const unpacked = new Map();
   async function read(wanted, { raw = false, optional = false } = {}) {
     /** @type {Map<string, string | Uint8Array> & { tooLarge?: string[] }} */
     const entries = new Map(),
@@ -216,6 +218,11 @@ function openZipArchive(bytes) {
       tooLarge = [];
     for (const record of records) {
       if (!wanted(record.name)) continue;
+      if (unpacked.has(record.name)) {
+        const output = unpacked.get(record.name);
+        entries.set(record.name, raw ? output : decoder.decode(output));
+        continue;
+      }
       const budget = Math.min(entryLimit, totalLimit - extractedBytes);
       if (record.uncompressedSize > budget) tooLarge.push(record.name);
       else
@@ -261,6 +268,7 @@ function openZipArchive(bytes) {
           }
           if (output && output.length > budget) tooLarge.push(record.name);
           else if (output) {
+            unpacked.set(record.name, output);
             entries.set(record.name, raw ? output : decoder.decode(output));
             extractedBytes += output.length;
           }
