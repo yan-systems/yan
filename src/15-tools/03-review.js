@@ -74,11 +74,11 @@ async function reviewFlag(step, args, ctx, ready = true) {
       args: maskedEgressArgs(args)
     };
   }
-  if (ready && ["write_file", "edit_file", "download_file"].includes(step.name)) {
+  if ((ready || (sandboxed() && roamAllowed())) && ["write_file", "edit_file", "download_file"].includes(step.name)) {
     const download = step.name === "download_file",
       payload = { ...workScope(conversation), path: args.path, ...(download ? { download, url: args.url } : {}) },
       screened = await bridge("/api/work/file-screen", payload, signal).catch(() => null);
-    if (screened?.skills || insideSkills(String(args.path || ""), conversation))
+    if (ready && (screened?.skills || insideSkills(String(args.path || ""), conversation)))
       return { why: "往技能目录里写，往后的对话都会照着做", kind: "", label: "" };
     if (sandboxed() && roamAllowed() && screened?.outside)
       return {

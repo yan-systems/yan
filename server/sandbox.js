@@ -2110,7 +2110,9 @@ const BRIDGE_RE = new RegExp(String.raw`(?:localhost|127(?:\.\d{1,3}){3}|0\.0\.0
 // 仅用 Node 内置 URL 解析候选 host:port：把十进制/十六进制/缩写 IPv4（2130706433、0x7f000001、127.1、0）、
 // 展开或映射的 IPv6（[::]、[::ffff:127.0.0.1]、[::ffff:7f00:1]、[0:0:0:0:0:0:0:1]）和尾点 localhost. 一并归回回环判定
 function isLoopbackAuthorityHost(host) {
-  const clean = String(host || "").toLowerCase().replace(/\.+$/, "");
+  const clean = String(host || "")
+    .toLowerCase()
+    .replace(/\.+$/, "");
   if (clean === "localhost" || clean === "0.0.0.0" || clean === "::1" || clean === "::") return true;
   if (/^127(?:\.\d{1,3}){3}$/.test(clean)) return true;
   const bare = clean.startsWith("[") && clean.endsWith("]") ? clean.slice(1, -1) : clean;
@@ -2119,7 +2121,7 @@ function isLoopbackAuthorityHost(host) {
     const tail = bare.slice(7);
     if (/^127(?:\.\d{1,3}){3}$/.test(tail)) return true;
     const hex = /^([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(tail);
-    if (hex && (parseInt(hex[1], 16) >> 8) === 127) return true;
+    if (hex && parseInt(hex[1], 16) >> 8 === 127) return true;
   }
   return false;
 }
@@ -2128,7 +2130,10 @@ function callsBridgeText(text) {
   if (BRIDGE_RE.test(text)) return true;
   for (const match of String(text || "").matchAll(BRIDGE_CANDIDATE_RE)) {
     if (Number(match[1]) !== BRIDGE_PORT) continue;
-    const rawHost = match[0].slice(0, match[0].lastIndexOf(":")).trim().replace(/^[a-z]+:\/\//i, "");
+    const rawHost = match[0]
+      .slice(0, match[0].lastIndexOf(":"))
+      .trim()
+      .replace(/^[a-z]+:\/\//i, "");
     if (!rawHost) continue;
     try {
       const parsed = new URL(`http://${rawHost}:${BRIDGE_PORT}`);
@@ -2277,8 +2282,7 @@ function systemWriteWhy(writes, prefix, win = process.platform === "win32") {
   if (REVIEW_SYSTEM_PATH.test(writes.text) || (writes.paths ?? []).some(p => isSystemWriteToken(p, win)))
     return `${prefix}：不往 Windows、Program Files、/usr、/System 这类系统目录里写`;
   const decoded = guardWords(shellText(writes.text, win ? "powershell" : "posix"));
-  if (decoded.some(tok => isSystemWriteToken(tok, win)))
-    return `${prefix}：不往 Windows、Program Files、/usr、/System 这类系统目录里写`;
+  if (decoded.some(tok => isSystemWriteToken(tok, win))) return `${prefix}：不往 Windows、Program Files、/usr、/System 这类系统目录里写`;
   return null;
 }
 const BROAD_DELETE =
@@ -4805,10 +4809,12 @@ function screenStoreCommand(command, root, workdir) {
       if (/^(?:popd|pop-location)$/.test(name)) {
         if (saved.length) cwd = saved.pop();
       } else {
-        const dest = win ? (() => {
-          const loc = boundaryPsOperands(args);
-          return loc ? (loc.paths[0] ?? loc.positional[0]) : "";
-        })() : boundaryOperands(args)[0];
+        const dest = win
+          ? (() => {
+              const loc = boundaryPsOperands(args);
+              return loc ? (loc.paths[0] ?? loc.positional[0]) : "";
+            })()
+          : boundaryOperands(args)[0];
         if (dest && !dynamicPath(dest)) cwd = P.resolve(cwd || ".", withoutExtendedPrefix(dest));
         else cwd = "";
       }

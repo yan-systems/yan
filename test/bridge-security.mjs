@@ -860,7 +860,8 @@ check("screen: a harmless command passes", r.status === 200 && r.data.why === nu
       profile: { baseUrl: `http://127.0.0.1:${relay.address().port}/v1`, model: "image-probe" },
       prompt: "山水"
     });
-    check("生图上游重定向不能触发桥接受信操作", r.status === 403 && existsSync(marker), JSON.stringify(r.data));
+    // fetchUpstream 默认不跟随重定向，在 307 处直接拦截而不触及桥接受信接口
+    check("生图上游重定向不能触发桥接受信操作", r.status === 307 && existsSync(marker), JSON.stringify(r.data));
   } finally {
     relay.closeAllConnections();
     await new Promise(resolve => relay.close(resolve));

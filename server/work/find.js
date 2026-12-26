@@ -125,7 +125,9 @@ module.exports = function createFind(work) {
     }));
     return {
       test(rel) {
-        const lower = String(rel || "").replace(/\\/g, "/").toLowerCase(),
+        const lower = String(rel || "")
+            .replace(/\\/g, "/")
+            .toLowerCase(),
           base = lower.includes("/") ? lower.slice(lower.lastIndexOf("/") + 1) : lower;
         return matchers.some(matcher => matchGlobTokens(matcher.tokens, matcher.fullPath ? lower : base));
       }

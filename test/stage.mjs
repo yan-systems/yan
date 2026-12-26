@@ -2,6 +2,7 @@
 // 调试口从服务的 --config 文件里读、找到浏览器挂出入口、标签照抄、画面送到、点按与打字（含输入法那一路）递进网页、
 // 模型换页跟过去、网页的提示框画在画面上、前后按历史走、旁注开着时让位且停收画面、收起后入口回来、拖宽窄有界
 import { mkdirSync, writeFileSync } from "node:fs";
+import http from "node:http";
 import path from "node:path";
 import { connect, check, sleep, PAGE, TMP, MODEL_DEBUG, ARCHIVE } from "./lib.mjs";
 const { send, evalJs, waitFor, shot, close } = await connect();
@@ -10,7 +11,14 @@ const drawnImage = `(el => {
   const src = (el && el.getAttribute("src")) || "";
   return !!el && (src.startsWith("data:image") || src.startsWith("/api/files/raw?id="));
 })`;
+const markServer = http.createServer((_req, res) => {
+  res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+  res.end("<title>收藏页</title>");
+});
+await new Promise(resolve => markServer.listen(0, "127.0.0.1", resolve));
+const markPort = /** @type {import("node:net").AddressInfo} */ (markServer.address()).port;
 const bail = () => {
+  markServer.close();
   close();
   try {
     browser.close();
@@ -19,7 +27,7 @@ const bail = () => {
 };
 // 浏览器的配置目录与收藏：配置里一个启用的测试服务只为带出 --user-data-dir（不启动真的 playwright）
 const PROFILE = `${TMP}/stage-profile`;
-const markPage = "data:text/html;charset=utf-8," + encodeURIComponent("<title>收藏页</title>");
+const markPage = `http://127.0.0.1:${markPort}/mark`;
 mkdirSync(`${PROFILE}/Default`, { recursive: true });
 writeFileSync(
   `${PROFILE}/Default/Bookmarks`,
@@ -1163,5 +1171,6 @@ await waitFor(`document.querySelector("#stagePin").dataset.state === "off"`, 800
 check("closing the browser rolls the scroll up even if that answer is still running", (await pinState()) === "off");
 await evalJs(`Map.prototype.delete.call(__yanStage.jobs, "pin-probe"); true`);
 
+markServer.close();
 browser.close();
 close();
