@@ -2,7 +2,7 @@
 // 言 · 生图（设置 → 专司）：只接 OpenAI 兼容的 /images/generations。硅基流动的参数名不同（image_size、batch_size），交回 images[].url；
 // OpenAI 系交回 data[].url 或 data[].b64_json。不论网址（硅基流动的一小时就失效）还是 base64，一律在这里取成 data: 地址交给页面，页面收进卷宗
 const { sendJson, readJson, requestSignal, stamp } = require("../http.js");
-const { readLimitedBytes, fetchPublicResponse } = require("../web.js");
+const { readLimitedBytes, fetchPublicResponse, isLoopback } = require("../web.js");
 const fetchUpstream = require("./upstream.js");
 const openai = require("./openai.js");
 
@@ -64,8 +64,8 @@ async function fetchImage(raw, signal, allowLoopback = false) {
 
 function isLocalUpstream(baseUrl) {
   try {
-    const host = new URL(String(baseUrl || "").trim()).hostname.toLowerCase();
-    return host === "localhost" || /^127(?:\.\d{1,3}){3}$/.test(host) || host === "[::1]" || host === "0.0.0.0";
+    const host = new URL(String(baseUrl || "").trim()).hostname;
+    return isLoopback(host) || host === "0.0.0.0";
   } catch {
     return false;
   }

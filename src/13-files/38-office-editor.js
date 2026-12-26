@@ -305,7 +305,8 @@ function officeEditorChanges(parts, extension, values) {
 // 标识来自同一份 XML 快照，不根据显示文字或表头猜测写回位置。
 async function officeInlinePreview(reader, name, parts, extension, fields) {
   const bytes = new Uint8Array(await (await reader.blob()).arrayBuffer()),
-    snapshot = await unzipDocument(bytes, path => Object.hasOwn(parts, path));
+    archive = openZipArchive(bytes),
+    snapshot = await archive.readDocument(path => Object.hasOwn(parts, path));
   for (const [path, xml] of Object.entries(parts)) {
     if (snapshot.get(path) !== String(xml).replace(/^\uFEFF/, "")) throw Error(t("原文件已被修改，未覆盖；请保留编辑稿，确认原件后再改"));
   }
@@ -319,9 +320,9 @@ async function officeInlinePreview(reader, name, parts, extension, fields) {
     marks.set(index, { shown: String(shown), format });
     return prefix + index + "Z";
   };
-  const text = await extractZipDocumentText(extension, bytes, mark);
+  const text = await extractZipDocumentText(extension, bytes, mark, archive);
   if (text.length > MAX_EXTRACTED_CHARS) throw Error(t("可编辑项目过多，请使用本机程序"));
-  const html = await fileViewerBody(reader, name, "doc", viewerRevision, { text: trimExtractedText(text), bytes }),
+  const html = await fileViewerBody(reader, name, "doc", viewerRevision, { text: trimExtractedText(text), bytes, archive }),
     template = document.createElement("template"),
     pattern = new RegExp(prefix + "(\\d+)Z", "g");
   template.innerHTML = html;

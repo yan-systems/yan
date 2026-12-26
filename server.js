@@ -26,6 +26,7 @@ function currentBundler() {
   return bundler;
 }
 const { sendJson, stamp, hostMatchesPort, pipeToResponse } = require("./server/http.js");
+const { stripTrailingWin } = require("./server/fs-names.js");
 const { bridgeStale: checkStale } = require("./server/stale.js");
 const createIdleTracker = require("./server/lifecycle.js");
 const { openUrl, systemProxy } = require("./server/platform.js");
@@ -82,7 +83,7 @@ function requestPath(req) {
 function securityHeaders(req, res) {
   // 安全头按解码后的路径判定，且不分大小写、剥掉 Windows 尾点/空格，兼顾大小写不敏感文件系统上的预览页写法
   const rawPath = (requestPath(req) || "").toLowerCase();
-  const isPreview = (process.platform === "win32" ? rawPath.replace(/[. ]+$/, "") : rawPath) === "/preview.html";
+  const isPreview = stripTrailingWin(rawPath) === "/preview.html";
   res.setHeader("X-Content-Type-Options", "nosniff");
   res.setHeader("Referrer-Policy", "no-referrer");
   // 主页面另许连本机的 ws：看台直连模型所用浏览器的调试口（见 server/stage.js）。

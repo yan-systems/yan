@@ -8,6 +8,7 @@ const path = require("node:path");
 const { jsonRoute, errorText, sendJson, sendFile, openWithSystem } = require("./http.js");
 const { openPath, reveal } = require("./platform.js");
 const { WORK_SKIP, resolveInside, pathIsInside, relPath, describeFsError } = require("./work/paths.js");
+const { hasIllegalNameChars, isReservedWinName } = require("./fs-names.js");
 // 取仓库内随包发布的纯解析器；不加载用户存储根里的技能脚本。
 const { parseSkill } = require("../skills/skill-creator/scripts/frontmatter.cjs");
 const createLocks = require("./work/locks.js");
@@ -245,12 +246,7 @@ module.exports = function createSkills({ skillsHome, bundled = "", route = jsonR
         .trim(),
       text = String(body.body || "").replace(/\r\n?/g, "\n");
     if (!name) throw Error("技能要有名字");
-    if (
-      name.length > 64 ||
-      /[<>:"/\\|?*\x00-\x1f]/.test(name) ||
-      /^\.|[. ]$/.test(name) ||
-      /^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\..*)?$/i.test(name)
-    )
+    if (name.length > 64 || hasIllegalNameChars(name) || /^\.|[. ]$/.test(name) || isReservedWinName(name))
       throw Error('名字里不能有 < > : " / \\ | ? *，不以点开头，不以点或空格结尾，不能用系统保留名，至多 64 字');
     if (description.length > DESCRIPTION_LIMIT) throw Error(`何时用至多 ${DESCRIPTION_LIMIT} 字`);
     const root = skillsHome();

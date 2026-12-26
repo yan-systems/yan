@@ -10,8 +10,10 @@ const http = require("node:http");
 const path = require("node:path");
 const { randomBytes } = require("node:crypto");
 const { fileMime, sendFile, jsonRoute, onResponseSettled } = require("../http.js");
-const { screenPath, screenStorePath, withoutExtendedPrefix } = require("../sandbox.js");
+const { screenPath } = require("../sandbox.js");
+const { withoutExtendedPrefix, isReservedWinName } = require("../fs-names.js");
 const { resolveFile, pathIsInside, relPath } = require("./paths.js");
+const { resolveStoreScope, storePathGuard } = require("./store-guard.js");
 
 const ID = /^[a-f0-9]{32}$/,
   MAX_PREVIEWS = 64,
@@ -70,7 +72,7 @@ const visiblePart = name =>
   name &&
   !name.startsWith(".") &&
   !/[/:\\\u0000-\u001f\u007f]/.test(name) &&
-  (process.platform !== "win32" || (!/[<>"|?*]|[ .]$/.test(name) && !/^(?:con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])(?:\.|$)/i.test(name)));
+  (process.platform !== "win32" || (!/[<>"|?*]|[ .]$/.test(name) && !isReservedWinName(name)));
 // 网址里的路径按段解码；「/」结尾（含空路径）按目录处理。
 // @param {string} pathname @returns {{parts:string[], dir:boolean}}
 function urlParts(pathname) {
@@ -130,15 +132,12 @@ module.exports = function createWorkPreview({ resolveWorkdir, storeRoot, bridgeP
     }
     const real = stat ? await fs.realpath(target) : path.join(await fs.realpath(path.dirname(target)), name),
       relative = relPath(root, real),
-      storage = storeRoot(),
-      realStorage = storage && (await fs.realpath(storage).catch(() => storage));
+      storeScope = await resolveStoreScope(storeRoot());
     if (
       !pathIsInside(root, real) ||
       !relative.split("/").every(visiblePart) ||
       screenPath(relative) ||
-      screenStorePath(target, storage) ||
-      screenStorePath(real, storage) ||
-      screenStorePath(real, realStorage)
+      storePathGuard(target, storeScope, { realTarget: real })
     )
       return null;
     return { real, stat };

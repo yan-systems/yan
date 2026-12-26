@@ -5,6 +5,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const crypto = require("node:crypto");
 const { openPath } = require("./platform.js");
+const { stripTrailingWin } = require("./fs-names.js");
 
 function sendJson(res, status, data) {
   const body = JSON.stringify(data);
@@ -368,10 +369,7 @@ const RUNNABLE = new Set([
 ]);
 function isRunnablePath(file) {
   // Windows 会忽略文件名末尾的点与空格（如 foo.bat. / foo.cmd ），先剥掉再取扩展名
-  const ext = path
-    .extname(process.platform === "win32" ? String(file).replace(/[. ]+$/, "") : String(file))
-    .slice(1)
-    .toLowerCase();
+  const ext = path.extname(stripTrailingWin(file)).slice(1).toLowerCase();
   return RUNNABLE.has(ext);
 }
 function openWithSystem(file) {

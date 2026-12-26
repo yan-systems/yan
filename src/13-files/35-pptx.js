@@ -264,9 +264,10 @@ function pptxPage(tree, rels, notes, index, height) {
       .join("\n\n")
   };
 }
-/** @param {Uint8Array} bytes */
-async function extractPptxSlides(bytes) {
-  const index = await unzipDocument(bytes, name => name === "ppt/presentation.xml" || name === "ppt/_rels/presentation.xml.rels"),
+/** @param {Uint8Array} bytes @param {ReturnType<typeof openZipArchive>|null} [archive] */
+async function extractPptxSlides(bytes, archive = null) {
+  const zip = archive || openZipArchive(bytes),
+    index = await zip.readDocument(name => name === "ppt/presentation.xml" || name === "ppt/_rels/presentation.xml.rels"),
     manifest = index.get("ppt/presentation.xml"),
     targets = zipRels(index.get("ppt/_rels/presentation.xml.rels"), "ppt", "slide"),
     // 包内文件名不是页序。按 presentation.xml 的关系走，没清单的残缺件才沿用编号顺序。
@@ -287,9 +288,7 @@ async function extractPptxSlides(bytes) {
           .filter(Boolean)
       : null,
     wanted = order ? new Set(order.flatMap(name => [name, relsOf(name)])) : null,
-    entries = await unzipDocument(bytes, name =>
-      wanted ? wanted.has(name) : /^ppt\/slides\/(_rels\/)?slide\d+\.xml(\.rels)?$/.test(name)
-    ),
+    entries = await zip.readDocument(name => (wanted ? wanted.has(name) : /^ppt\/slides\/(_rels\/)?slide\d+\.xml(\.rels)?$/.test(name))),
     slides =
       order ||
       [...entries.keys()]
@@ -304,15 +303,13 @@ async function extractPptxSlides(bytes) {
         return { xml: entries.get(name), rels, note };
       }),
     notes = new Set(parts.map(part => part.note).filter(Boolean)),
-    noteEntries = notes.size ? await unzipSelected(bytes, name => notes.has(name), { optional: true }) : new Map(),
+    noteEntries = notes.size ? await zip.read(name => notes.has(name), { optional: true }) : new Map(),
     // 画布另要版式、母版与主题：只有占位符的字号、颜色、位置从那里来。没有也能排字，只是继承的取不到
-    support = await unzipSelected(
-      bytes,
-      name => /^ppt\/(?:slideLayouts|slideMasters|theme)\/(?:_rels\/)?[^/]+\.xml(?:\.rels)?$/.test(name),
-      { optional: true }
-    ).catch(() => new Map()),
+    support = await zip
+      .read(name => /^ppt\/(?:slideLayouts|slideMasters|theme)\/(?:_rels\/)?[^/]+\.xml(?:\.rels)?$/.test(name), { optional: true })
+      .catch(() => new Map()),
     // 图表的数与样式都在 ppt/charts/*.xml 里以缓存形式带着：取齐一次，交给画布照着重画
-    chartFiles = await unzipSelected(bytes, name => /^ppt\/charts\/[^/]+\.xml$/.test(name), { optional: true }).catch(() => new Map()),
+    chartFiles = await zip.read(name => /^ppt\/charts\/[^/]+\.xml$/.test(name), { optional: true }).catch(() => new Map()),
     frames = new Map(),
     // 版式/母版那份 XML 的 spTree；解析不了就不画这一层装饰
     treeOf = xml => {
