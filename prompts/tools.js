@@ -126,13 +126,13 @@
           items: {
             type: "object",
             properties: {
-              id: { type: "string", description: "短名，八字以内" },
+              id: { type: "string", description: "短名，至多 24 汉字 / 48 ASCII" },
               rename: { type: "string", description: "改名，同步更新前提与所属" },
               claim: { type: "string", description: "要成立的结论" },
               check: { type: "string", description: "判定成立的标准" },
               when: { type: "string", description: "生效前提说明（非表达式）；空串撤去" },
               needs: { type: "array", items: { type: "string" }, description: "前提 id，可跨模块" },
-              any: { type: "boolean", description: "true：前提择一立住即可" },
+              any: { type: "boolean", description: "true：仅显式 needs 择一立住即可（模块收口项仍须全立）" },
               in: { type: "string", description: "所属模块 id；不写即全局" },
               anchors: { type: "array", items: { type: "string" }, description: "凭据，变化后转待复核" },
               state: {
@@ -144,12 +144,12 @@
               keep: {
                 type: "boolean",
                 description:
-                  "守：长期须守的条件或界限。对上某动作的写 on 作钩子；其余能验的挂 test: 或 cmd:（收尾重查，不过拦下）。写 in 随该事了结失效"
+                  "守：长期须守的条件或界限（进度态归为 done，弃守用 removed）。对上某动作的写 on 作钩子；其余能验的挂 test: 或 cmd:（收尾重查，不过拦下）。写 in 随该事了结失效"
               },
               on: {
                 type: "string",
                 description:
-                  "守的钩子正则（不分大小写、命中即把关，如 git\\b[^;|&]*\\spush\\b）：挂 test: 则先跑（传 YAN_TOOL、YAN_TARGET），不过拦下；未挂直接拦；空串撤去"
+                  "守的钩子正则（不分大小写，匹配目标或工具名，如 git\\b[^;|&]*\\spush\\b）：挂 test: 则先跑（传 YAN_TOOL、YAN_TARGET），不过拦下；未挂且非 ask 直接拦，标 ask 则请用户批；空串撤去"
               },
               ask: { type: "boolean", description: "true：钩子命中时请用户批（如发布前）；纯限制不标" }
             },
@@ -199,7 +199,10 @@
     parameters: {
       type: "object",
       properties: {
-        at: { type: "string", description: "本地时刻，如 2026-10-31 09:00；只写 09:00 即下一个这个钟点" },
+        at: {
+          type: "string",
+          description: "本地时刻（如 2026-10-31 09:00、2026-10-31 或仅 09:00）或带时区 ISO 时间戳（如 2026-10-31T09:00+08:00）"
+        },
         after: { type: "number", description: "多少秒后" },
         every: { type: "number", description: "此后每隔多少秒再叫" },
         note: { type: "string", description: "到时给自己的话：要做什么、看什么" }
@@ -276,7 +279,7 @@
 
   delegate: {
     description:
-      "差遣一名帮手独立完成一件自成一段的子任务，做完回报。宜于量大、独立、或会读进大量与主线无关内容的活（通读归纳、多路检索、排查不熟的模块、按已定方案实现、改后复查）；一两步的事直接做。帮手的目录与工具同你（请示用户、定时、记忆、计划与图除外），看不到这段对话，task 须写全。互不相干的几块可同一轮差遣多名并行（所改文件互不重叠）。",
+      "差遣一名帮手独立完成一件自成一段的子任务，做完回报。宜于量大、独立、或会读进大量与主线无关内容的活（通读归纳、多路检索、排查不熟的模块、按已定方案实现、改后复查）；一两步的事直接做。帮手的目录与工具同你（请示用户、定时、remember/recall、计划、图、generate_image、mcp_config 及 delegate/helper 除外），看不到这段对话，task 须写全。互不相干的几块可同一轮差遣多名并行（所改文件互不重叠）。",
     brief:
       "把一件自成一段的大活（通读一批资料并归纳、多路检索比对、生成一份复杂文件）交给帮手独立做完后回报；一两步的事直接做。帮手看不到这段对话，task 须写全。",
     parameters: {

@@ -11,6 +11,10 @@ const intentGlances = new Map();
 const sameIntentGlance = (shown, intent, version) => (version || shown.version ? shown.version === version : shown.intent === intent);
 /** @type {Set<string>} 正在现读的目录 */
 const intentGlancing = new Set();
+onRootReset(() => {
+  intentGlances.clear();
+  intentGlancing.clear();
+});
 /** @param {Conversation|null|undefined} conversation */
 const glanceKey = conversation =>
   isWork(conversation)
@@ -29,18 +33,20 @@ function noteIntentGlance(conversation, intent, now, version = "") {
 /** @param {Conversation} conversation */
 async function glanceIntent(conversation) {
   const workdir = conversation.workdir,
-    key = glanceKey(conversation);
+    key = glanceKey(conversation),
+    scope = bootstrap.store;
   if (!key || intentGlancing.has(key)) return;
   intentGlancing.add(key);
   try {
     const { intent, version } = await readIntent(conversation);
-    if (conversation.workdir !== workdir) return;
+    if (!isRootCurrent(scope) || conversation.workdir !== workdir) return;
     const now = await intentPrints(conversation, intentSealedAnchors(intent), undefined, "round");
-    if (conversation.workdir === workdir && !intentGlances.has(key)) noteIntentGlance(conversation, intent, now, version);
+    if (isRootCurrent(scope) && conversation.workdir === workdir && !intentGlances.has(key))
+      noteIntentGlance(conversation, intent, now, version);
   } catch {
     // 桥接不在、目录读不了：这回不显，下次画题下时再试
   } finally {
-    intentGlancing.delete(key);
+    if (isRootCurrent(scope)) intentGlancing.delete(key);
   }
 }
 /** 那一枚；还没见过这目录的图就去读，读回来再画 @param {Conversation|null|undefined} conversation @param {boolean} [short] 书眉里只写「2/10」 */

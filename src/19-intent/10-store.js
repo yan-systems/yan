@@ -4,6 +4,7 @@
 const INTENT_FILE = ".yan/图.json";
 /** @type {Map<string, { intent: Intent, now: IntentPrints, closed?: Set<string>, version?: string }>} 按对话：这一答开工时读到的图与指纹、那时已了结的、图文件的版本 */
 const intents = new Map();
+onRootReset(() => intents.clear());
 /** 这一答眼里了结的：开工时已了结、此刻也还了结的。这一答才立住的留到它收尾：标完成立还要拿原问对照、进度也不至于一下归零 @param {Conversation} conversation @param {Intent} intent */
 const answerClosed = (conversation, intent) => intentClosed(intent, intents.get(conversation.id)?.closed);
 /** @param {Conversation} conversation @param {AbortSignal} [signal] */

@@ -109,8 +109,16 @@ async function rewindAnswer(c, message) {
     ];
     markDirty(c.id);
     saveStore();
-    if (currentId === c.id && view === "chat") renderConversation(false);
-    void refreshArchive();
+    if (scope === bootstrap.store) {
+      for (const key of [...intentGlances.keys()]) if (dirsOverlap(key, point.root)) intentGlances.delete(key);
+      intents.delete(c.id);
+      if (typeof workQueueRefresh === "function") workQueueRefresh(c);
+      if (currentId === c.id && view === "chat") {
+        renderConversation(false);
+        renderChatMeta(c);
+      }
+      void refreshArchive();
+    }
     toast(
       done.failed.length
         ? t`退回了 ${done.restored + done.removed} 件，${done.failed.length} 件没能动：${done.failed[0]}`

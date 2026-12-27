@@ -95,6 +95,7 @@ function renderReleaseFooter() {
       settle();
     };
     const check = async () => {
+      const op = beginReleaseOp();
       phase = "checking";
       button.disabled = true;
       button.classList.add("checking");
@@ -102,16 +103,21 @@ function renderReleaseFooter() {
       show("");
       try {
         const result = await bridge("/api/update/check", {}, AbortSignal.timeout(35000));
+        if (!releaseOpCurrent(op)) return;
         if (result.status === "available") {
           waiting = result;
           show(t`发现新版本 v${result.version}`, true);
         } else if (result.status === "current") show(t("已是最新版本"));
         else show(t("当前平台暂无发布包"));
       } catch {
+        if (!releaseOpCurrent(op)) return;
         show(t("检查更新失败"));
+      } finally {
+        if (op.seq === releaseOpSeq) {
+          phase = "idle";
+          settle();
+        }
       }
-      phase = "idle";
-      settle();
     };
     const download = async () => {
       const op = beginReleaseOp();

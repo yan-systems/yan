@@ -255,10 +255,14 @@ function skillFilesHtml(skill) {
 }
 // 存下摊开的那一份，回到看着它：没改就只回到看；新建的什么都没写就作罢
 let skillSaving = false;
+onRootReset(() => {
+  skillSaving = false;
+});
 async function settleSkillEditor() {
   const draft = skillEditing;
   if (!draft || skillSaving) return;
-  const name = draft.name.trim(),
+  const scope = bootstrap.store,
+    name = draft.name.trim(),
     description = draft.description.trim(),
     body = draft.body.trim(),
     sent = JSON.stringify([name, description, body]);
@@ -278,16 +282,20 @@ async function settleSkillEditor() {
   skillSaving = true;
   try {
     const saved = await storeBridge("/api/skills/save", { dir: draft.dir, name, description, body }, AbortSignal.timeout(15000));
+    if (!isRootCurrent(scope)) return;
     // 新建与改名后的目录由桥接定：等待期间继续改的仍属这一份，下一次写须用新目录。
     draft.dir = saved.dir || draft.dir;
     draft.from = sent;
     await refreshSkills();
+    if (!isRootCurrent(scope)) return;
   } catch (error) {
+    if (!isRootCurrent(scope) || error?.name === "AbortError") return;
     toast(tr(String(error.message || error)));
     return;
   } finally {
-    skillSaving = false;
+    if (isRootCurrent(scope)) skillSaving = false;
   }
+  if (!isRootCurrent(scope)) return;
   if (skillEditing === draft) {
     // 保存与重翻目录期间编辑框还在：有新字就接着存，不能拿先前那份的回音收掉它。
     if (sent !== JSON.stringify([draft.name.trim(), draft.description.trim(), draft.body.trim()])) return settleSkillEditor();
