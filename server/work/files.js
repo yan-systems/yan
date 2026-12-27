@@ -27,7 +27,7 @@ function editorText(buffer, decoded) {
 const fingerprint = buffer => crypto.createHash("sha1").update(buffer).digest("hex").slice(0, 16);
 
 module.exports = function createFiles(work) {
-  const { failed, resolveWorkdir, targetOf, missingHint, shownPath, strictBox, lockFile, storeRoot } = work;
+  const { failed, resolveWorkdir, targetOf, missingHint, shownPath, strictBox, lockFile, storeRoot = () => "" } = work;
   // 锁按实际目标认。排队期间链接或父目录改了，旧的门禁与锁不再代表当前目标。
   async function lockTarget(workdir, body, file, signal) {
     const original = await canonicalPath(file);
