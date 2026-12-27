@@ -2400,23 +2400,28 @@ function recursiveDeleteWhy(scanned, workdir, win) {
         .pop()
         .replace(/\.exe$/i, "");
     if (!DELETE_PROGRAM.test(name) || !recursiveDeleteCall(call, scanned)) continue;
-    const decodedArgs = call.args.map(arg => guardWord(wordScan, arg.start, arg.end));
+    const pairs = call.args.map(arg => ({ raw: guardWord(wordScan, arg.start, arg.end), orig: arg.value }));
     let candidates;
     if (call.shell === "powershell") {
-      const operands = boundaryPsOperands(decodedArgs);
+      const operands = boundaryPsOperands(pairs.map(item => item.raw));
       if (!operands) continue;
       // -Path / -LiteralPath / -lp / -PSPath / -FilePath 与位置参数一并核验
-      candidates = [...operands.paths, ...operands.positional].map(value => value.replace(/^(["'])(.*)\1$/s, "$2")).filter(Boolean);
+      candidates = [...operands.paths, ...operands.positional]
+        .map(value => value.replace(/^(["'])(.*)\1$/s, "$2"))
+        .filter(Boolean)
+        .map(raw => ({ raw, orig: raw }));
     } else {
-      candidates = decodedArgs.filter(arg => arg && !arg.startsWith("-") && !(win && /^\/[a-z]{1,3}$/i.test(arg)));
+      // POSIX 下 guardWord 会去掉 $env:TEMP\build 里的反斜杠，保留 keepHomeWords 的原值一并查 HOME_SYSTEM_PATH
+      candidates = pairs.filter(({ raw }) => raw && !raw.startsWith("-") && !(win && /^\/[a-z]{1,3}$/i.test(raw)));
     }
     let targets = 0;
-    for (const raw of candidates) {
+    for (const { raw, orig } of candidates) {
       targets++;
       // ~ 与 $HOME / $env:USERPROFILE / %USERPROFILE% 这类是 shell 展开的：字面 resolve 会把它当成工作目录下的一个名字，
       // 看着像「之内」，实际删的是整个家目录或系统目录（rm -rf ~ 删的就是 ~）。与严档的写路径用同一份名单，一律按出去了算——
       // 名单以外的 $dir 仍是静态看不出来，照旧不猜
-      if (HOME_SYSTEM_PATH.test(raw)) return `审查拒绝：不代为删除工作目录之外的整个目录（${raw}）`;
+      const home = HOME_SYSTEM_PATH.test(raw) ? raw : HOME_SYSTEM_PATH.test(orig) ? orig : "";
+      if (home) return `审查拒绝：不代为删除工作目录之外的整个目录（${home}）`;
       const candidate = win ? normalizeLower(P.resolve(workdir, raw), P) : trim(P.resolve(workdir, raw));
       if (!insideUnder(P, root, candidate)) return `审查拒绝：不代为删除工作目录之外的整个目录（${raw}）`;
     }

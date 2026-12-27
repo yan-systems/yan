@@ -72,6 +72,7 @@ test("M4：gitEscapeWhy 与 recursiveDeleteWhy 跨平台使用对应 path 实现
   assert.match(gitWhy, /\/tmp/);
   assert.doesNotMatch(gitWhy, /[A-Za-z]:\\tmp/);
   assert.match(screenAutoReview("rm -rf /tmp/out", { platform: "linux", workdir: "/tmp/w" }) || "", /拒绝/);
+  assert.match(screenAutoReview("Remove-Item $env:TEMP\\build -Recurse", { platform: "darwin", workdir: "/Users/a/proj" }) || "", /拒绝/);
   assert.match(screenAutoReview("Remove-Item -Recurse C:\\out", { platform: "win32", workdir: "C:\\work" }) || "", /拒绝/);
   assert.equal(screenAutoReview("rm -rf ./sub", { platform: "linux", workdir: "/tmp/w" }), null);
   assert.equal(screenAutoReview("Remove-Item -Recurse .\\sub", { platform: "win32", workdir: "C:\\work" }), null);
