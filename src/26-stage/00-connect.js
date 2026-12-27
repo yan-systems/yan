@@ -102,6 +102,11 @@ const stage = {
   // 人切签或主动激活的代数：切签即递增，stageLocate 拿回旧前台时不覆写已发生的新切签
   frontRevision: 0
 };
+onRootReset(() => {
+  stage.markTree = null;
+  stage.markTreeAt = 0;
+  stage.usedBy.clear();
+});
 
 // 摊开的文档页：落进 游目/工作/view-<ISO>.html 的那一份（server/stage.js 的 docpage 写的，名字同过程文件的规矩）。
 // 从这样一页里点原件链接，是「要以本机程序打开」，不是要再摊一回——认的是此刻这一页，不是那份文件

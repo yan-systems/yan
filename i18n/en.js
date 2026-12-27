@@ -2347,6 +2347,7 @@ var YAN_EN = {
   用户: "User",
   助手: "Assistant",
   "{0} 个 MCP 服务未导入（{1}），请手动补配": "{0} MCP {0|server was|servers were} skipped ({1}); please add them manually",
+  "专司配置（{0}）未随备份恢复，请手动补配": "Role settings ({0}) were not restored from the backup; please configure them manually",
   授权页已在浏览器中打开: "The sign-in page has been opened in your browser"
 };
 if (typeof module === "object") module.exports = YAN_EN;

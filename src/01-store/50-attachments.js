@@ -5,13 +5,26 @@ const FILE_STORE_NAME = "attachments";
 let fileDbPromise = null;
 function openFileDb() {
   if (fileDbPromise) return fileDbPromise;
-  fileDbPromise = new Promise((resolve, reject) => {
-    const request = indexedDB.open(FILE_DB_NAME, 1);
-    request.onupgradeneeded = () => request.result.createObjectStore(FILE_STORE_NAME, { keyPath: "id" });
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error || Error(t("附件存储不可用")));
-  });
-  return fileDbPromise;
+  let current = null,
+    failed = false;
+  const reset = () => {
+    failed = true;
+    if (fileDbPromise === current) fileDbPromise = null;
+  };
+  current = openIndexedDb(
+    FILE_DB_NAME,
+    1,
+    db => {
+      if (!db.objectStoreNames.contains(FILE_STORE_NAME)) db.createObjectStore(FILE_STORE_NAME, { keyPath: "id" });
+    },
+    {
+      errorText: t("附件存储不可用"),
+      onClose: reset,
+      onFail: reset
+    }
+  );
+  if (!failed) fileDbPromise = current;
+  return current;
 }
 async function fileStoreRequest(mode, action) {
   return dbRequest(await openFileDb(), FILE_STORE_NAME, mode, action);

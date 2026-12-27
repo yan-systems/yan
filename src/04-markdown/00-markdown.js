@@ -451,7 +451,7 @@ async function fetchRemoteShot(url) {
     while (remoteShots.size > 32) remoteShots.delete(remoteShots.keys().next().value);
     remoteShotTrouble.delete(url);
   } catch (error) {
-    remoteShotTrouble.set(url, tr(String(/** @type {any} */ (error).message || error).slice(0, 28)) || t("未知缘由"));
+    remoteShotTrouble.set(url, tr(String(/** @type {any} */ (error).message || error)).slice(0, 28) || t("未知缘由"));
   }
   refreshRemoteShots(url);
 }

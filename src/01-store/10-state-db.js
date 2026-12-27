@@ -15,38 +15,81 @@ let metaRevision = 0,
 // 落盘不成或离页时，最新状态暂存进 IndexedDB 的 conversations 表；接上后和磁盘正本对齐，不凭暂存时间覆盖磁盘。
 // 保存只写改过的那几段（当前这段、正在生成的、明确标过脏的，且内容的哈希与上次写的不同）；另有一趟低频的全量巡检兜底，
 // 谁改了哪段没标到也逃不过。旧版把整份记录（含所有对话）塞在 localStorage / IndexedDB 的一条记录里，启动时拆开迁走。
+/**
+ * 打开 IndexedDB 并兜住超时、失败清空缓存与 onversionchange 自动让开连接
+ * @param {string} name
+ * @param {number} version
+ * @param {(db: IDBDatabase) => void} onUpgrade
+ * @param {{ errorText?: string, timeoutText?: string, onOpen?: (db: IDBDatabase) => void, onClose?: () => void, onFail?: () => void }} [options]
+ */
+function openIndexedDb(name, version, onUpgrade, { errorText, timeoutText, onOpen, onClose, onFail } = {}) {
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    const fail = error => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      onFail?.();
+      reject(error);
+    };
+    // 另一处窗口还开着旧版页面时，升级表结构会被它挡住，open 永远不回来：等几秒就当没有 IndexedDB，页面照常开（对话从目录来）
+    const timer = setTimeout(() => fail(Error(timeoutText || t("对话存储被另一处窗口占着"))), 5000);
+    let request;
+    try {
+      request = indexedDB.open(name, version);
+    } catch (error) {
+      return fail(error);
+    }
+    request.onupgradeneeded = () => onUpgrade(request.result);
+    request.onsuccess = () => {
+      const db = request.result;
+      if (settled) {
+        db.close();
+        return;
+      }
+      settled = true;
+      clearTimeout(timer);
+      // 别的窗口要升级或删库：把自己的连接让开，下次用到再重开，不然它那头会一直等
+      db.onversionchange = () => {
+        db.close();
+        onClose?.();
+      };
+      onOpen?.(db);
+      resolve(db);
+    };
+    request.onerror = () => fail(request.error || Error(errorText || t("对话存储不可用")));
+  });
+}
 function openStateDb() {
   if (stateDbPromise) return stateDbPromise;
-  stateDbPromise = new Promise((resolve, reject) => {
-    const request = indexedDB.open(STATE_DB_NAME, 2);
-    // 另一处窗口还开着旧版页面时，升级表结构会被它挡住，open 永远不回来：等几秒就当没有 IndexedDB，页面照常开（对话从目录来）
-    const timer = setTimeout(() => {
+  let current = null,
+    failed = false;
+  const reset = () => {
+    failed = true;
+    if (stateDbPromise === current) {
+      stateDb = null;
       stateDbPromise = null;
-      reject(Error(t("对话存储被另一处窗口占着")));
-    }, 5000);
-    request.onupgradeneeded = () => {
-      const db = request.result;
+    }
+  };
+  current = openIndexedDb(
+    STATE_DB_NAME,
+    2,
+    db => {
       if (!db.objectStoreNames.contains(STATE_STORE_NAME)) db.createObjectStore(STATE_STORE_NAME, { keyPath: "id" });
       if (!db.objectStoreNames.contains(CHATS_STORE_NAME)) db.createObjectStore(CHATS_STORE_NAME, { keyPath: "id" });
-    };
-    request.onsuccess = () => {
-      clearTimeout(timer);
-      stateDb = request.result;
-      // 别的窗口要升级或删库：把自己的连接让开，下次用到再重开，不然它那头会一直等
-      stateDb.onversionchange = () => {
-        stateDb.close();
-        stateDb = null;
-        stateDbPromise = null;
-      };
-      resolve(stateDb);
-    };
-    request.onerror = () => {
-      clearTimeout(timer);
-      stateDbPromise = null;
-      reject(request.error || Error(t("对话存储不可用")));
-    };
-  });
-  return stateDbPromise;
+    },
+    {
+      errorText: t("对话存储不可用"),
+      timeoutText: t("对话存储被另一处窗口占着"),
+      onOpen: db => {
+        if (stateDbPromise === current) stateDb = db;
+      },
+      onClose: reset,
+      onFail: reset
+    }
+  );
+  if (!failed) stateDbPromise = current;
+  return current;
 }
 function dbRequest(db, storeName, mode, action) {
   return new Promise((resolve, reject) => {

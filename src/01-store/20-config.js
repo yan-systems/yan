@@ -370,6 +370,7 @@ function preserveDraftConflicts(drafts, base, mine, theirs) {
   }
   return drafts;
 }
+const FORBIDDEN_PROTO_KEYS = new Set(["__proto__", "constructor", "prototype"]);
 // 三方合并：base 是上次对齐时的那份。同一样东西，自己没动过的取对方的，自己动过的取自己的；
 // 模型、卷宗按 id 逐件比，记忆按类名比，设置与草稿按键逐项比；用量取对方的、加上这边还没确认写下的（unsettled，缺省按基准相减），不互相抹掉
 function mergeConfig3(base, mine, theirs, unsettled = null, keepMemory = null) {
@@ -378,10 +379,9 @@ function mergeConfig3(base, mine, theirs, unsettled = null, keepMemory = null) {
     b ||= {};
     m ||= {};
     t ||= {};
-    const forbidden = new Set(["__proto__", "constructor", "prototype"]);
     const out = {};
     for (const key of new Set([...Object.keys(t), ...Object.keys(m), ...Object.keys(b)])) {
-      if (forbidden.has(key)) continue;
+      if (FORBIDDEN_PROTO_KEYS.has(key)) continue;
       const inB = Object.hasOwn(b, key),
         inM = Object.hasOwn(m, key),
         inT = Object.hasOwn(t, key);
