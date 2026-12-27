@@ -2328,7 +2328,7 @@ const DELETE_WORD = /\b(?:Remove-Item|ri|rm|del|erase|rmdir|rd)\b/i;
 const DELETE_PROGRAM = /^(?:remove-item|ri|rm|del|erase|rmdir|rd)$/i;
 // 搬走与删掉一样会让一样东西从原处消失：改名的目标、移动的来源都算「动」了它。
 // 落点不算——把一份文件挪进存储根，根还在，不该按「搬走根」拦。
-const MOVE_PROGRAM = /^(?:move-item|mi|move|mv|ren|rename|rni)$/i;
+const MOVE_PROGRAM = /^(?:move-item|mi|move|mv|ren|rename|rename-item|rni)$/i;
 const MOVE_WORD = /\b(?:Move-Item|mi|move|mv|ren|rename|rni)\b/i;
 /**
  * 一条删除或搬运调用里「会被删掉或搬走的来源」：删的看全部操作数，搬的只看来源
@@ -3174,17 +3174,18 @@ function cmdArgumentScript(items) {
 //   powershell / pwsh -c "脚本" → 取 -c / -Command 后的脚本
 //   Start-Process cmd|powershell -ArgumentList … → 目标壳与参数按数组项拼成脚本
 //   脚本位置是个 $var → 用这一层先赋的字符串字面量
-function innerShellScripts(scanned, calls) {
+function innerShellScripts(scanned, calls, { withStart = false } = {}) {
   const scripts = [],
     seen = new Set(),
     varCache = new WeakMap();
+  let currentStart = -1;
   const add = (script, shell) => {
     const text = String(script || "").trim();
     if (!text) return;
-    const key = `${shell}\u0000${text}`;
+    const key = withStart ? `${currentStart}\u0000${shell}\u0000${text}` : `${shell}\u0000${text}`;
     if (seen.has(key)) return;
     seen.add(key);
-    scripts.push({ script: text, shell });
+    scripts.push(withStart ? { script: text, shell, start: currentStart } : { script: text, shell });
   };
   // 交给内层壳执行的脚本文本静态看不出（变量插值、数组变量、@h splat）：不按原样扫完就放行，
   // 另记一条，由严档拦下转请示；宽档与审档只看系统级写，不看这一条。
@@ -3216,6 +3217,7 @@ function innerShellScripts(scanned, calls) {
     return found && Array.isArray(found.value) ? found.value : null;
   };
   for (const call of calls) {
+    currentStart = call.scan ? -1 : call.nameStart;
     if (!/^(?:cmd|powershell|pwsh|start-process|saps|start)$/i.test(call.name || "")) continue;
     const scan = invocationWordScan(scanned, call),
       name = shellWord(scan, call.nameStart, call.nameEnd)
@@ -4872,15 +4874,108 @@ function screenStoreRoot(full, root, workdir = "") {
   return insideUnder(P, target, base) ? `拒绝：${STORE_TREE_WHY}` : null;
 }
 /**
- * 通配写法能不能盖住这个名字（大小写不敏感）：配置*、*.json、配置?json 都能盖住配置.json。
- * 通配不跨分隔符——* 只盖同一层里的一截。 @param {string} pattern @param {string} name
+ * 线性时间通配匹配（无正则回溯）：支持 `*`、`?`、`[...]` 字符类（含 `[!a]` / `[^a]` 取反、`a-z` 区间、`\` 转义；
+ * 未闭合的 `[` 视为字面量 `[`）。`*`、`?` 与 `[...]` 均不跨越 `\`，大小写不敏感。
+ * @param {string} pattern @param {string} name
  */
 function globCovers(pattern, name) {
-  const source = pattern
-    .replace(/[.+^${}()|[\]\\]/g, "\\$&")
-    .replace(/\*/g, "[^\\\\]*")
-    .replace(/\?/g, "[^\\\\]");
-  return new RegExp(`^${source}$`, "i").test(name);
+  const p = String(pattern).toLowerCase(),
+    s = String(name).toLowerCase();
+  /** @type {Array<{ kind: "star" | "any" } | { kind: "lit", ch: string } | { kind: "class", neg: boolean, chars: Set<string>, ranges: Array<[string, string]> }>} */
+  const tokens = [];
+  let noClose = false;
+  for (let i = 0; i < p.length; ) {
+    const ch = p[i];
+    if (ch === "*") {
+      if (tokens.at(-1)?.kind !== "star") tokens.push({ kind: "star" });
+      i++;
+    } else if (ch === "?") {
+      tokens.push({ kind: "any" });
+      i++;
+    } else if (ch === "\\" && i + 1 < p.length) {
+      tokens.push({ kind: "lit", ch: p[i + 1] });
+      i += 2;
+    } else if (ch === "[" && !noClose) {
+      let j = i + 1,
+        neg = false;
+      if (j < p.length && (p[j] === "!" || p[j] === "^")) {
+        neg = true;
+        j++;
+      }
+      const chars = new Set(),
+        /** @type {Array<[string, string]>} */
+        ranges = [];
+      let closed = false,
+        first = true;
+      while (j < p.length) {
+        let c = p[j];
+        if (c === "]" && !first) {
+          closed = true;
+          j++;
+          break;
+        }
+        first = false;
+        if (c === "\\" && j + 1 < p.length) {
+          c = p[j + 1];
+          j += 2;
+        } else j++;
+        if (j + 1 < p.length && p[j] === "-" && p[j + 1] !== "]") {
+          let endCh = p[j + 1];
+          j += 2;
+          if (endCh === "\\" && j < p.length) endCh = p[j++];
+          ranges.push([c, endCh]);
+        } else {
+          chars.add(c);
+        }
+      }
+      if (closed) {
+        tokens.push({ kind: "class", neg, chars, ranges });
+        i = j;
+      } else {
+        noClose = true;
+        tokens.push({ kind: "lit", ch: "[" });
+        i++;
+      }
+    } else {
+      tokens.push({ kind: "lit", ch });
+      i++;
+    }
+  }
+  const matchToken = (tok, ch) => {
+    if (tok.kind === "any") return ch !== "\\";
+    if (tok.kind === "lit") return ch === tok.ch;
+    if (ch === "\\") return false;
+    let hit = tok.chars.has(ch);
+    if (!hit) {
+      for (const [lo, hi] of tok.ranges) {
+        if (ch >= lo && ch <= hi) {
+          hit = true;
+          break;
+        }
+      }
+    }
+    return tok.neg ? !hit : hit;
+  };
+  let ti = 0,
+    si = 0,
+    starTi = -1,
+    starSi = -1;
+  while (si < s.length) {
+    if (ti < tokens.length && tokens[ti].kind === "star") {
+      starTi = ti++;
+      starSi = si;
+    } else if (ti < tokens.length && matchToken(tokens[ti], s[si])) {
+      ti++;
+      si++;
+    } else if (starTi >= 0 && starSi < s.length && s[starSi] !== "\\") {
+      si = ++starSi;
+      ti = starTi + 1;
+    } else {
+      return false;
+    }
+  }
+  while (ti < tokens.length && tokens[ti].kind === "star") ti++;
+  return ti === tokens.length;
 }
 /**
  * 一段路径（可以带通配）按工作目录解析后，是不是冲着存储根顶层那几样去的：
@@ -4904,9 +4999,10 @@ function storeSecretHit(raw, rootPath, workdir) {
   });
 }
 function decodeQuotedScript(scanned, bodyAt, quoteEnd) {
-  const raw = scanned.text.slice(bodyAt + 1, quoteEnd);
-  if (scanned.text[bodyAt] === "'") return raw;
-  if (scanned.shell === "powershell") return raw.replace(/`([`"$])/g, "$1");
+  const quote = scanned.text[bodyAt],
+    raw = scanned.text.slice(bodyAt + 1, quoteEnd);
+  if (quote === "'") return scanned.shell === "powershell" ? raw.replace(/''/g, "'") : raw;
+  if (scanned.shell === "powershell") return raw.replace(/`([`"$])|""/g, (_, ch) => ch ?? '"');
   return raw.replace(/\\\\|\\([$`"])|\\\n/g, m => (m === "\\\\" ? "\\" : m[1] === "\n" ? "" : m[1]));
 }
 const STORE_TREE_FAST_RE =
@@ -4914,11 +5010,40 @@ const STORE_TREE_FAST_RE =
 function storeTreeWhy(scanned, root, workdir, win, depth = 0) {
   const P = pathFor(root),
     visited = new Set(),
-    expanded = [];
+    expanded = [],
+    expandedStarts = new Set(),
+    cwdByStart = new Map();
   const checkCall = (name, args, shell, cwd) => {
     if (!name || (!DELETE_PROGRAM.test(name) && !MOVE_PROGRAM.test(name))) return null;
     const fakeCall = { name, shell, args: args.map(value => ({ value })) };
     return destructiveOperands(fakeCall).some(value => screenStoreRoot(value, root, cwd)) ? `拒绝：${STORE_TREE_WHY}` : null;
+  };
+  const psQuotedEnd = (at, bodyEnd) => {
+    let quoteEnd = Math.min(scanned.quotes.get(at), bodyEnd - 1);
+    if (scanned.shell === "powershell") {
+      const quote = scanned.text[at];
+      while (quoteEnd + 1 < bodyEnd && scanned.text[quoteEnd + 1] === quote && scanned.quotes.has(quoteEnd + 1))
+        quoteEnd = Math.min(scanned.quotes.get(quoteEnd + 1), bodyEnd - 1);
+    }
+    return quoteEnd;
+  };
+  const expandScript = (bodyShell, bodyAt, bodyEnd, cwd, callStart, decodedBody = null) => {
+    let body = decodedBody;
+    if (body === null) {
+      if (scanned.quotes.has(bodyAt)) {
+        const quoteEnd = psQuotedEnd(bodyAt, bodyEnd);
+        if (bodyAt + 1 > quoteEnd) return null;
+        expanded.push([bodyAt + 1, quoteEnd]);
+        body = decodeQuotedScript(scanned, bodyAt, quoteEnd);
+      } else if (bodyAt < bodyEnd) {
+        expanded.push([bodyAt, bodyEnd]);
+        body = scanned.text.slice(bodyAt, bodyEnd);
+      } else return null;
+    } else if (bodyAt < bodyEnd) {
+      expanded.push([bodyAt, bodyEnd]);
+    }
+    if (!/^\$(?:\{[\w:]+\}|[\w:]+)$/.test(body.trim())) expandedStarts.add(callStart);
+    return storeTreeWhy(shellText(body, bodyShell), root, cwd, win, depth + 1);
   };
   const hitTree = walkStatementsWithCwd(scanned, {
     win,
@@ -4927,33 +5052,82 @@ function storeTreeWhy(scanned, root, workdir, win, depth = 0) {
     resolveCd: (cwd, dest) => (dest && !dynamicPath(dest) ? P.resolve(cwd || ".", withoutExtendedPrefix(dest)) : ""),
     onStatement({ name, args, cwd, start, end }) {
       visited.add(start);
+      cwdByStart.set(start, cwd);
       const direct = checkCall(name, args, scanned.shell, cwd);
       if (direct) return direct;
       if (depth >= 4 || !/^(?:cmd|powershell|pwsh|sh|bash|zsh|dash|ksh)$/i.test(name)) return null;
       const script = SCRIPT_PREFIX.exec(scanned.text.slice(start, end));
-      if (!script) return null;
-      const bodyAt = start + script[0].length,
-        bodyShell = CMD_SCRIPT.test(script[0]) ? "cmd" : POSIX_SCRIPT.test(script[0]) ? "posix" : "powershell";
-      if (scanned.quotes.has(bodyAt)) {
-        const quoteEnd = Math.min(scanned.quotes.get(bodyAt), end - 1);
-        if (bodyAt + 1 <= quoteEnd) {
-          expanded.push([bodyAt + 1, quoteEnd]);
-          const body = decodeQuotedScript(scanned, bodyAt, quoteEnd);
-          return storeTreeWhy(shellText(body, bodyShell), root, cwd, win, depth + 1);
-        }
-      } else if (bodyAt < end) {
-        expanded.push([bodyAt, end]);
-        return storeTreeWhy(shellText(scanned.text.slice(bodyAt, end), bodyShell), root, cwd, win, depth + 1);
+      if (script) {
+        const bodyAt = start + script[0].length,
+          bodyShell = CMD_SCRIPT.test(script[0]) ? "cmd" : POSIX_SCRIPT.test(script[0]) ? "posix" : "powershell";
+        return expandScript(bodyShell, bodyAt, end, cwd, start);
       }
-      return null;
+      // 原始程序名带引号或转义（如 ba"sh"、p"wsh"、c"m"d）时 SCRIPT_PREFIX 对不上原文，按 guardWord 解码后的 args 定位脚本参数
+      let bodyShell = "posix",
+        argIdx = -1;
+      if (name === "cmd") {
+        bodyShell = "cmd";
+        for (let i = 0; i < args.length; i++) {
+          if (CMD_COMMAND_ARG.test(args[i])) {
+            argIdx = i;
+            break;
+          }
+          if (!/^[-/](?:[adsqu]|[efv]:(?:on|off)|t:[0-9a-f]{2})$/i.test(args[i])) break;
+        }
+      } else if (name === "powershell" || name === "pwsh") {
+        bodyShell = "powershell";
+        for (let i = 0; i < args.length; i++) {
+          if (/^[-/](?:file|fil|fi|f)$/i.test(args[i])) break;
+          if (PS_COMMAND_ARG.test(args[i])) {
+            argIdx = i;
+            break;
+          }
+        }
+      } else {
+        for (let i = 0; i < args.length; i++) {
+          if (args[i] === "--") break;
+          if (/^--(?:rcfile|init-file)$/i.test(args[i]) || args[i] === "-o") {
+            i++;
+            continue;
+          }
+          if (/^--[\w-]+$/.test(args[i]) || /^-[a-z]+$/i.test(args[i])) {
+            if (/^-[a-z]*c[a-z]*$/i.test(args[i])) {
+              argIdx = i;
+              break;
+            }
+            continue;
+          }
+          break;
+        }
+        if (argIdx >= 0 && args[argIdx + 1] === "--") argIdx++;
+      }
+      if (argIdx < 0) return null;
+      const tokens = argumentsAt(scanned, start, end, scanned.shell),
+        rest = tokens.slice(argIdx + 2);
+      if (!rest.length) return null;
+      const first = rest[0];
+      if (bodyShell === "posix") {
+        if (scanned.quotes.has(first.start) && Math.min(scanned.quotes.get(first.start), end - 1) === first.end - 1)
+          return expandScript("posix", first.start, end, cwd, start);
+        return expandScript("posix", first.start, first.end, cwd, start, guardWord(scanned, first.start, first.end));
+      }
+      if (rest.length === 1 && scanned.quotes.has(first.start) && psQuotedEnd(first.start, end) === first.end - 1)
+        return expandScript(bodyShell, first.start, end, cwd, start);
+      return expandScript(bodyShell, first.start, end, cwd, start, scanned.text.slice(first.start, end));
     }
   });
   if (hitTree) return hitTree;
   const calls = commandInvocations(scanned, { keepHomeWords: true });
   if (depth < 4) {
-    for (const item of innerShellScripts(scanned, calls)) {
+    const seenScripts = new Set();
+    for (const item of innerShellScripts(scanned, calls, { withStart: true })) {
       if (item.dynamic) continue;
-      const nested = storeTreeWhy(shellText(item.script, item.shell), root, workdir, win, depth + 1);
+      if (item.start >= 0 && expandedStarts.has(item.start)) continue;
+      const callCwd = item.start >= 0 && cwdByStart.has(item.start) ? cwdByStart.get(item.start) : workdir,
+        key = `${callCwd}\u0000${item.shell}\u0000${item.script}`;
+      if (seenScripts.has(key)) continue;
+      seenScripts.add(key);
+      const nested = storeTreeWhy(shellText(item.script, item.shell), root, callCwd, win, depth + 1);
       if (nested) return nested;
     }
   }
@@ -4965,7 +5139,8 @@ function storeTreeWhy(scanned, root, workdir, win, depth = 0) {
         .pop()
         .replace(/\.(?:exe|cmd)$/i, ""),
       args = call.args.map(arg => guardWord(wordScan, arg.start, arg.end)),
-      hit = checkCall(name, args, call.shell, workdir);
+      callCwd = !call.scan && cwdByStart.has(call.nameStart) ? cwdByStart.get(call.nameStart) : workdir,
+      hit = checkCall(name, args, call.shell, callCwd);
     if (hit) return hit;
   }
   return null;
