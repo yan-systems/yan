@@ -1,5 +1,5 @@
 // 言 · 桥接的附件目录：附件原件与对话、卷宗、配置放在同一个存储根里（附件/），不再只存在某一个浏览器的 IndexedDB 里
-// 由 server.js 装配：require("./server/files.js")({ filesHome })
+// 由 server.js 装配：require("./server/files.js")({ filesHome, playable, route, referenced })
 // 一件附件两份文件：原件（通常为「<id>.<扩展名>」）（文本就是文本，图片就是图片，双击能开）与「<id>.json」（名字、类型、大小、抽出的正文）。
 // 页面按 id 存取，交出去的还是它原先在 IndexedDB 里的样子：{ id, kind, name, mime, size, data, extractedText… }，data 是文本或 data: URL
 "use strict";

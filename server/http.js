@@ -1,4 +1,4 @@
-// 言 · 桥接各接口共用的几件：回 JSON、读 JSON、收直传的原件、原子写盘、读盘上的 JSON 与算文件指纹，以及把「读请求体 → 办事 → 出错回 400」收成一处的 jsonRoute
+// 言 · 桥接各接口共用的几件：回 JSON、读 JSON、收直传的原件、原子写盘、读盘上的 JSON 与算文件指纹，以及把「读请求体 → 办事 → 出错回 400–599」收成一处的 jsonRoute
 // 纯工具，不持状态；server.js 与 server/ 下各模块直接 require
 "use strict";
 const fs = require("node:fs");
@@ -53,7 +53,7 @@ function readJson(req, limit = 16 * 1024 * 1024) {
 function errorText(error, limit = 500) {
   return String(error?.message || error).slice(0, limit);
 }
-// 接口的常见形状：读请求体，办完回 200 与结果；中途抛错就回 400，那句话由 describe 定（各模块的前缀、截断长度不同）。
+// 接口的常见形状：读请求体，办完回 200 与结果；中途抛错时沿用 400–599 的 error.status，否则回 400，那句话由 describe 定（各模块的前缀、截断长度不同）。
 // handle(body, req, res) 返回的值即响应；自己写了响应（别的状态码、流）就返回 undefined；limit 是请求体上限，缺省同 readJson（16 MB）
 // 对方在响应写出之前走了（页面点停止、断线；走总线时是 BusResponse 被 destroy）：接口据此放弃还没开始的事，如排队等锁
 function requestSignal(res) {
