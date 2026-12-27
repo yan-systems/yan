@@ -2,6 +2,11 @@
 
 Upstream contributions collected from public GitHub records and maintainer-selected contributions. / 言参与的上游贡献，自动发现与人工补录。
 
+- [duriantaco/skylos #1432](https://github.com/duriantaco/skylos/pull/1432) — fix(cicd): post PR review comment paths relative to the scanned repository
+- [duriantaco/skylos #1437](https://github.com/duriantaco/skylos/pull/1437) — fix(graph): write graph JSON when a value holds a lone surrogate
+- [duriantaco/skylos #1436](https://github.com/duriantaco/skylos/pull/1436) — fix(mcp): keep the stdio server's stdin pipe away from children
+- [duriantaco/skylos #1398](https://github.com/duriantaco/skylos/pull/1398) — fix(typescript): match tsconfig include and exclude patterns on Windows
+- [duriantaco/skylos #1425](https://github.com/duriantaco/skylos/pull/1425) — fix(cloud): skip os.fchmod where the platform does not have it
 - [duriantaco/skylos #1397](https://github.com/duriantaco/skylos/pull/1397) — fix(init): preserve pyproject.toml line endings
 - [tokio-rs/tokio #8891](https://github.com/tokio-rs/tokio/pull/8891) — stream: cancel timeout when the stream ends
 - [umputun/ralphex #515](https://github.com/umputun/ralphex/pull/515) — fix(git): report a staged case-twin of the plan as dirty
