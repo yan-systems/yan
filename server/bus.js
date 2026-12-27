@@ -168,7 +168,13 @@ module.exports = function createBus({ dispatch, onPages = () => {} }) {
 
   async function send(req, res) {
     // 大请求由客户端直连原接口，免掉嵌套 JSON 的多份副本；总线只接小的交代。
-    const payload = await readJson(req, LARGE_REQUEST_LIMIT);
+    let payload;
+    try {
+      payload = await readJson(req, LARGE_REQUEST_LIMIT);
+    } catch (error) {
+      const code = error?.status >= 400 && error?.status < 600 ? error.status : 400;
+      return sendJson(res, code, { error: String(error?.message || error || "请求无效").slice(0, 200) });
+    }
     if (!payload || typeof payload !== "object") return sendJson(res, 400, { error: "请求无效" });
     const { page, id, path, body } = payload,
       entry = pages.get(page);
@@ -202,7 +208,13 @@ module.exports = function createBus({ dispatch, onPages = () => {} }) {
     }
   }
   async function cancel(req, res) {
-    const payload = await readJson(req);
+    let payload;
+    try {
+      payload = await readJson(req);
+    } catch (error) {
+      const code = error?.status >= 400 && error?.status < 600 ? error.status : 400;
+      return sendJson(res, code, { error: String(error?.message || error || "请求无效").slice(0, 200) });
+    }
     if (!payload || typeof payload !== "object") return sendJson(res, 400, { error: "请求无效" });
     const { page, id } = payload;
     const entry = pages.get(page);

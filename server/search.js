@@ -48,14 +48,33 @@ function resolveBingUrl(href) {
     return raw;
   }
 }
+function tagInner(source, openTag, closeTag) {
+  const start = source.indexOf(openTag);
+  if (start < 0) return "";
+  const gt = source.indexOf(">", start + openTag.length);
+  if (gt < 0) return "";
+  const end = source.indexOf(closeTag, gt + 1);
+  return end >= 0 ? source.slice(gt + 1, end) : "";
+}
 function parseBing(html, count) {
   const results = [];
-  for (const match of html.matchAll(
-    /<li class="b_algo\b[^"]*"[\s\S]*?<h2[^>]*>\s*<a[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>\s*<\/h2>([\s\S]*?)<\/li>/g
-  )) {
-    const snippet = (match[3].match(/<p[^>]*>([\s\S]*?)<\/p>/) || [])[1] || "";
-    const url = resolveBingUrl(match[1]);
-    if (/^https?:\/\//.test(url)) results.push({ title: stripTags(match[2]), url, snippet: stripTags(snippet) });
+  for (const raw of String(html || "")
+    .split('<li class="b_algo')
+    .slice(1)) {
+    const closeLi = raw.indexOf("</li>");
+    const chunk = closeLi >= 0 ? raw.slice(0, closeLi) : raw;
+    const h2 = tagInner(chunk, "<h2", "</h2>");
+    const linkStart = h2.indexOf("<a");
+    if (linkStart < 0) continue;
+    const linkGt = h2.indexOf(">", linkStart);
+    const linkEnd = linkGt >= 0 ? h2.indexOf("</a>", linkGt + 1) : -1;
+    if (linkGt < 0 || linkEnd < 0) continue;
+    const hrefMatch = /href="([^"]+)"/i.exec(h2.slice(linkStart, linkGt));
+    if (!hrefMatch) continue;
+    const title = h2.slice(linkGt + 1, linkEnd);
+    const snippet = tagInner(chunk, "<p", "</p>");
+    const url = resolveBingUrl(hrefMatch[1]);
+    if (/^https?:\/\//.test(url)) results.push({ title: stripTags(title), url, snippet: stripTags(snippet) });
     if (results.length >= count) break;
   }
   return results;
@@ -95,10 +114,16 @@ async function searchBingBrowser(query, count, signal) {
 async function searchDuckDuckGo(query, count) {
   const { text } = await fetchText(`https://html.duckduckgo.com/html/?q=${encodeURIComponent(query)}&kl=cn-zh`);
   const results = [];
-  for (const match of text.matchAll(
-    /<a rel="nofollow" class="result__a" href="([^"]+)"[^>]*>([\s\S]*?)<\/a>[\s\S]*?<a class="result__snippet"[^>]*>([\s\S]*?)<\/a>/g
-  )) {
-    let url = decodeEntities(match[1]);
+  const marker = '<a rel="nofollow" class="result__a" href="';
+  for (const part of String(text || "")
+    .split(marker)
+    .slice(1)) {
+    const hrefEnd = part.indexOf('"');
+    const titleGt = hrefEnd >= 0 ? part.indexOf(">", hrefEnd + 1) : -1;
+    const titleEnd = titleGt >= 0 ? part.indexOf("</a>", titleGt + 1) : -1;
+    if (hrefEnd < 0 || titleGt < 0 || titleEnd < 0) continue;
+    const snippet = tagInner(part.slice(titleEnd + 4), '<a class="result__snippet"', "</a>");
+    let url = decodeEntities(part.slice(0, hrefEnd));
     const uddg = url.match(/[?&]uddg=([^&]+)/);
     if (uddg) {
       try {
@@ -109,7 +134,7 @@ async function searchDuckDuckGo(query, count) {
     }
     if (url.startsWith("//")) url = `https:${url}`;
     if (!/^https?:\/\//i.test(url)) continue;
-    results.push({ title: stripTags(match[2]), url, snippet: stripTags(match[3]) });
+    results.push({ title: stripTags(part.slice(titleGt + 1, titleEnd)), url, snippet: stripTags(snippet) });
     if (results.length >= count) break;
   }
   return results;

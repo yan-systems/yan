@@ -274,7 +274,15 @@ module.exports = function createEnv({ envHome, route = jsonRoute, inUse = () => 
     }
     for (const pack of chosen) for (const [name, target] of Object.entries(pack.links || {})) link(name, target, say, pack.exe);
     const version = execFileSync(python, ["--version"], { env, encoding: "utf8", windowsHide: true }).trim();
-    const state = { 言: "环境", python: version, packs: chosen.map(pack => pack.id), pip, npm, mirror, at: new Date().toISOString() };
+    const state = {
+      言: "环境",
+      python: version,
+      packs: chosen.map(pack => pack.id),
+      pip: extraPip,
+      npm: extraNpm,
+      mirror,
+      at: new Date().toISOString()
+    };
     writeAtomic(path.join(d.home, STATE_FILE), JSON.stringify(state, null, 1));
     fs.rmSync(repairFile(), { force: true });
     step("已备好");
@@ -361,7 +369,8 @@ module.exports = function createEnv({ envHome, route = jsonRoute, inUse = () => 
   function toolPath(name) {
     if (process.platform === "win32" && (clearing || job?.running || !readState())) return "";
     try {
-      const found = /^@"([^"]+)"/.exec(fs.readFileSync(path.join(dirs().bin, `${name}.cmd`), "utf8"))?.[1] || "";
+      const raw = /^@"([^"]+)"/.exec(fs.readFileSync(path.join(dirs().bin, `${name}.cmd`), "utf8"))?.[1] || "",
+        found = raw.replace(/%%/g, "%");
       if (found && fs.existsSync(found)) return found;
     } catch {}
     return systemTools()?.[name]?.path || "";

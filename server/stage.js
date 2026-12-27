@@ -13,9 +13,11 @@ const { spawn, execFile } = require("node:child_process");
 const { fasterSide, pickSource } = require("./mirror.js");
 const path = require("node:path");
 const { fileURLToPath, pathToFileURL } = require("node:url");
-const { sendJson, readJson, openWithSystem, sendFile } = require("./http.js");
+const { sendJson, jsonRoute, openWithSystem, sendFile } = require("./http.js");
 const platform = require("./platform.js");
 const { scriptAt, stylesAt } = require("./build.js");
+const { pathIsInside } = require("./work/paths.js");
+const { assertNotStorePath } = require("./work/store-guard.js");
 
 // 参数里哪一项都没写调试口时的默认（见 docs/stage.md：避开常被端口转发占着的 9222 / 9223）
 const DEFAULT_PORT = 9288;
@@ -488,11 +490,18 @@ function stageState(root) {
   };
 }
 
-/** @param {{ root?: () => string }} [options] 存储根（游目自己的浏览器在它底下） */
-module.exports = function createStage({ root = () => "" } = {}) {
-  async function locate(req, res) {
-    const body = await readJson(req),
-      service = serviceOf(body, root()),
+// 从 file:// URL 解析出本机绝对路径；拒远程主机与 UNC，防 Windows 上触发 SMB/NTLM 外联
+function localFileFromUrl(raw) {
+  const parsed = new URL(String(raw || ""));
+  if (parsed.hostname) throw Error("只认本机文件的地址");
+  const local = fileURLToPath(parsed);
+  if (/^[\\/]{2}/.test(local)) throw Error("只认本机文件的地址");
+  return local;
+}
+/** @param {{ root?: () => string, route?: typeof jsonRoute }} [options] 存储根（游目自己的浏览器在它底下） */
+module.exports = function createStage({ root = () => "", route = jsonRoute } = {}) {
+  const locate = route(async (body, _req, res) => {
+    const service = serviceOf(body, root()),
       { port, dir } = browserOf(service.args, service.cwd);
     const marks = !!dir && fs.existsSync(bookmarksFile(dir));
     if (!port) return sendJson(res, 200, { ws: "", port, marks });
@@ -511,10 +520,10 @@ module.exports = function createStage({ root = () => "" } = {}) {
       // 浏览器没开：不算错，页面等下一次
       sendJson(res, 200, { ws: "", port, marks });
     }
-  }
+  });
   // 只回 id、名字、网址与夹的层次（改收藏时按 id 认），读不到就是空的
-  async function bookmarks(req, res) {
-    const service = serviceOf(await readJson(req), root()),
+  const bookmarks = route(async (body, _req, res) => {
+    const service = serviceOf(body, root()),
       { dir } = browserOf(service.args, service.cwd);
     /** @returns {any} */
     const slim = node =>
@@ -532,13 +541,12 @@ module.exports = function createStage({ root = () => "" } = {}) {
     } catch {
       sendJson(res, 200, { bar: [], other: [] });
     }
-  }
+  });
   // 设置 → 游目：家当在哪、依赖装没装、本机有哪几个浏览器
-  async function home(req, res) {
-    await readJson(req);
+  const home = route(async (_body, _req, res) => {
     const going = installing ? installingWhat : "";
     sendJson(res, 200, { ...stageState(root()), installing: going, progress: progress[going] ?? null });
-  }
+  });
   /** 正在装的：deps 与 chromium 共用同一目录，串行互斥，避免两趟同时写坏 node_modules 或卡住目录锁 @type {Promise<unknown> | null} */
   let installing = null;
   /** 正在装的这一趟是什么（deps / chromium） */
@@ -546,35 +554,32 @@ module.exports = function createStage({ root = () => "" } = {}) {
   /** 内核下到几成（页面装着时隔一会儿问一次） @type {Record<string, number>} */
   const progress = {};
   // 装依赖（@playwright/mcp）或自带内核：等安装结束再回
-  async function install(req, res) {
-    const body = await readJson(req),
-      what = body.what === "chromium" ? "chromium" : "deps";
+  const install = route(async (body, _req, res) => {
+    const what = body.what === "chromium" ? "chromium" : "deps",
+      targetRoot = root();
     if (installing && installingWhat !== what) return sendJson(res, 409, { error: "另一个游目安装任务正在进行，请稍候" });
     try {
       if (!installing) {
         installingWhat = what;
-        installing = installStage(what, root(), percent => (progress[what] = percent)).finally(() => {
+        installing = installStage(what, targetRoot, percent => (progress[what] = percent)).finally(() => {
           installing = null;
           installingWhat = "";
           delete progress[what];
         });
       }
       await installing;
-      sendJson(res, 200, stageState(root()));
+      sendJson(res, 200, stageState(targetRoot));
     } catch (error) {
       sendJson(res, 500, { error: `没装上：${String(/** @type {any} */ (error).message || error).slice(0, 300)}` });
     }
-  }
+  });
   // 网页交给系统浏览器；本机文件（游目显示不了、浏览器要当下载的）交给本机程序，可执行的不开。测试里不真去开（YAN_NO_EXTERNAL）
-  async function open(req, res) {
-    const url = String((await readJson(req)).url || "");
+  const open = route(async (body, _req, res) => {
+    const url = String(body.url || "");
     if (/^file:\/\//i.test(url)) {
       try {
-        const parsed = new URL(url);
-        // 与 /api/stage/raw 同一口径：拒远程主机与 UNC，防 Windows 上触发 SMB/NTLM 外联
-        if (parsed.hostname) throw Error("只认本机文件的地址");
-        const local = fileURLToPath(parsed);
-        if (/^[\\/]{2}/.test(local)) throw Error("只认本机文件的地址");
+        const local = localFileFromUrl(url);
+        await assertNotStorePath(local, root());
         if (!process.env.YAN_NO_EXTERNAL) openWithSystem(local);
       } catch (error) {
         return sendJson(res, 400, { error: String(/** @type {any} */ (error).message || error) });
@@ -584,17 +589,13 @@ module.exports = function createStage({ root = () => "" } = {}) {
     if (!/^https?:\/\//i.test(url)) return sendJson(res, 400, { error: "只有网页（http / https）能交给系统浏览器" });
     if (!process.env.YAN_NO_EXTERNAL) platform.openUrl(url);
     sendJson(res, 200, { ok: true });
-  }
+  });
   // 原件直取：GET /api/stage/raw?url=file:///…，页面抽正文用。Office/ODF 六种加 ipynb（#169）与 md、只认盘上的普通文件：
   // 路径从 file: 地址解出来；在碰文件系统前先挡掉远程主机与 UNC。
   async function raw(req, res) {
     let file = "";
     try {
-      const url = new URL(new URL(req.url, "http://127.0.0.1").searchParams.get("url") || "");
-      // WHATWG 已把 file://localhost 归为无主机名；Windows 对其余主机名会解成 UNC，而不是拒绝。
-      if (url.hostname) throw Error("Not local");
-      file = fileURLToPath(url);
-      if (/^[\\/]{2}/.test(file)) throw Error("Not local");
+      file = localFileFromUrl(new URL(req.url, "http://127.0.0.1").searchParams.get("url") || "");
     } catch {
       return sendJson(res, 400, { error: "只认本机文件的地址" });
     }
@@ -613,9 +614,8 @@ module.exports = function createStage({ root = () => "" } = {}) {
   }
   // 把页面抽好的正文包成一份文档页，落进 工作/（名字照过程文件的规矩，一天后由 sweepOutputs 清），回它的 file: 地址。
   // 只收预览器那几层正文容器：这个口只用来摊文档，别的东西不往盘上写
-  async function docpage(req, res) {
-    const body = await readJson(req).catch(() => ({})),
-      inner = String(/** @type {any} */ (body).body || "");
+  const docpage = route(async (body, _req, res) => {
+    const inner = String(/** @type {any} */ (body).body || "");
     if (!/^<div class="file-viewer-(text|slides)/.test(inner)) return sendJson(res, 400, { error: "只收本机抽出来的正文" });
     const work = stageHome(root()).work,
       file = path.join(work, `view-${new Date().toISOString().replace(/[:.]/g, "-")}.html`);
@@ -629,25 +629,21 @@ module.exports = function createStage({ root = () => "" } = {}) {
       return sendJson(res, 500, { error: `写不成文档页：${String(/** @type {any} */ (error)?.message || error).slice(0, 200)}` });
     }
     sendJson(res, 200, { url: pathToFileURL(file).href });
-  }
+  });
   // 只显出、不打开：下载来的可能是程序，开它要人自己在资源管理器里点。
   // 没记着路径的（人点的下载，之后执事没再动手，结果里没报存到哪）按名字在存下载的目录里找；找不着才开整个目录。
   // 传入的路径必须落在存下载的目录之内，防远程 UNC 触发 SMB 或显出任意位置
-  async function reveal(req, res) {
-    const body = await readJson(req),
-      service = serviceOf(body, root()),
+  const reveal = route(async (body, _req, res) => {
+    const service = serviceOf(body, root()),
       { output } = browserOf(service.args, service.cwd),
       name = path.basename(String(body.name || "")),
       insideOutput = file => {
         if (!output || !file || /^[\\/]{2}/.test(file)) return false;
         const resolved = path.resolve(file),
           base = path.resolve(output);
-        if (resolved !== base && !resolved.startsWith(base + path.sep)) return false;
-        if (!fs.existsSync(resolved)) return false;
+        if (!pathIsInside(base, resolved) || !fs.existsSync(resolved)) return false;
         try {
-          const real = fs.realpathSync(resolved),
-            realBase = fs.realpathSync(base);
-          return real === realBase || real.startsWith(realBase + path.sep);
+          return pathIsInside(fs.realpathSync(base), fs.realpathSync(resolved));
         } catch {
           return false;
         }
@@ -663,8 +659,9 @@ module.exports = function createStage({ root = () => "" } = {}) {
     if (body.stage) sweepOutputs(output);
     platform.openPath(output);
     sendJson(res, 200, { ok: true });
-  }
+  });
   return {
+    busy: () => !!installing,
     routes: {
       "POST /api/stage": locate,
       "POST /api/stage/bookmarks": bookmarks,

@@ -65,9 +65,12 @@ module.exports = function createChats({ chatsHome, route = jsonRoute, onDelete =
     const expanded = expandHome(raw);
     let home = chatsHome();
     if (expanded) {
-      if (!path.isAbsolute(expanded)) throw Error("对话目录需填写完整的绝对路径");
+      const absolute = process.platform === "win32" ? /^(?:[a-z]:[\\/]|[\\/]{2})/i.test(expanded) : path.isAbsolute(expanded);
+      if (!absolute) throw Error("对话目录需填写完整的绝对路径");
       home = path.resolve(expanded);
-      if (home.toLowerCase() === path.parse(home).root.toLowerCase()) throw Error("不能把整个磁盘当作对话目录");
+      const isRoot =
+        process.platform === "win32" ? home.toLowerCase() === path.parse(home).root.toLowerCase() : home === path.parse(home).root;
+      if (isRoot) throw Error("不能把整个磁盘当作对话目录");
     }
     fs.mkdirSync(home, { recursive: true });
     if (!fs.statSync(home).isDirectory()) throw Error(`路径已被文件占用，不是目录：${home}`);

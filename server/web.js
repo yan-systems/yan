@@ -50,21 +50,105 @@ function stripTags(value) {
     .replace(/\s+/g, " ")
     .trim();
 }
+const DROP_TAGS = new Set(["script", "style", "noscript", "svg", "iframe", "template", "select", "textarea", "button"]);
+const CHROME_TAGS = new Set(["nav", "header", "footer"]);
+const MAIN_TAGS = new Set(["article", "main"]);
+const PRE_TAGS = new Set(["pre"]);
+function readTagName(source, start) {
+  let end = start;
+  while (end < source.length && /[a-z0-9]/i.test(source[end])) end++;
+  return { name: source.slice(start, end).toLowerCase(), end };
+}
+function findCloseTag(lower, name, from) {
+  const needle = `</${name}`;
+  let at = from;
+  while ((at = lower.indexOf(needle, at)) >= 0) {
+    const after = lower[at + needle.length];
+    if (!after || after === ">" || /\s/.test(after)) {
+      const gt = lower.indexOf(">", at + needle.length);
+      return { start: at, end: gt >= 0 ? gt + 1 : lower.length };
+    }
+    at += needle.length;
+  }
+  return null;
+}
+function stripCommentsLinear(html) {
+  let out = "",
+    at = 0;
+  for (;;) {
+    const open = html.indexOf("<!--", at);
+    if (open < 0) return out + html.slice(at);
+    out += html.slice(at, open) + " ";
+    const close = html.indexOf("-->", open + 4);
+    if (close < 0) return out;
+    at = close + 3;
+  }
+}
+function replaceTagBlocks(html, tagSet, replacer) {
+  const lower = html.toLowerCase();
+  let out = "",
+    at = 0;
+  while (at < html.length) {
+    const lt = html.indexOf("<", at);
+    if (lt < 0) return out + html.slice(at);
+    if (html[lt + 1] === "/" || html[lt + 1] === "!") {
+      out += html.slice(at, lt + 1);
+      at = lt + 1;
+      continue;
+    }
+    const { name, end } = readTagName(lower, lt + 1);
+    const next = html[end];
+    if (!name || !tagSet.has(name) || (next && next !== ">" && next !== "/" && !/\s/.test(next))) {
+      out += html.slice(at, lt + 1);
+      at = lt + 1;
+      continue;
+    }
+    const gt = html.indexOf(">", end);
+    if (gt < 0) return out + html.slice(at, lt);
+    if (html[gt - 1] === "/") {
+      out += html.slice(at, lt) + replacer(name, "");
+      at = gt + 1;
+      continue;
+    }
+    const close = findCloseTag(lower, name, gt + 1);
+    if (!close) return out + html.slice(at, lt) + replacer(name, html.slice(gt + 1));
+    out += html.slice(at, lt) + replacer(name, html.slice(gt + 1, close.start));
+    at = close.end;
+  }
+  return out;
+}
+function firstTagBlock(html, tagSet) {
+  const lower = html.toLowerCase();
+  let at = 0;
+  while (at < html.length) {
+    const lt = html.indexOf("<", at);
+    if (lt < 0) return "";
+    const { name, end } = readTagName(lower, lt + 1);
+    const next = html[end];
+    if (!name || !tagSet.has(name) || (next && next !== ">" && next !== "/" && !/\s/.test(next))) {
+      at = lt + 1;
+      continue;
+    }
+    const gt = html.indexOf(">", end);
+    if (gt < 0) return "";
+    const close = findCloseTag(lower, name, gt + 1);
+    return close ? html.slice(gt + 1, close.start) : html.slice(gt + 1);
+  }
+  return "";
+}
 // 网页转文字：脚本、样式、表单控件去掉（整页包在 <form> 里的站点，form 本身不能删）；有 <article> / <main> 就只取它，
-// 连同它自己的标题与作者（页头页脚、导航是在它之外才删）；<pre> 里的缩进原样留着，代码才用得了
+// 连同它自己的标题与作者（页头页脚、导航是在它之外才删）；<pre> 里的缩进原样留着，代码才用得了。
+// 全程按 indexOf 线性扫描，避免未闭合标签在大页面上触发正则回溯
 function htmlToText(html) {
-  let text = String(html)
-    .replace(/<(script|style|noscript|svg|iframe|template|select|textarea|button)\b[\s\S]*?<\/\1>/gi, " ")
-    .replace(/<!--[\s\S]*?-->/g, " ");
-  const main = text.match(/<(article|main)\b[^>]*>([\s\S]*?)<\/\1>/i);
-  if (main && main[2].length > 500) text = main[2];
-  else text = text.replace(/<(nav|header|footer)\b[\s\S]*?<\/\1>/gi, " ");
+  let text = stripCommentsLinear(replaceTagBlocks(String(html), DROP_TAGS, () => " "));
+  const main = firstTagBlock(text, MAIN_TAGS);
+  if (main.length > 500) text = main;
+  else text = replaceTagBlocks(text, CHROME_TAGS, () => " ");
   const pres = [];
-  text = text
-    .replace(/<pre\b[^>]*>([\s\S]*?)<\/pre>/gi, (_, body) => {
-      pres.push(decodeEntities(body.replace(/<br\s*\/?>/gi, "\n").replace(/<[^>]+>/g, "")).replace(/^\n|\s+$/g, ""));
-      return `\n\u0000${pres.length - 1}\u0000\n`;
-    })
+  text = replaceTagBlocks(text, PRE_TAGS, (_tag, body) => {
+    pres.push(decodeEntities(body.replace(/<br\s*\/?>/gi, "\n").replace(/<[^>]+>/g, "")).replace(/^\n|\s+$/g, ""));
+    return `\n\u0000${pres.length - 1}\u0000\n`;
+  })
     .replace(/<\/(p|div|li|h\d|tr|section|blockquote|dd|dt)>/gi, "\n")
     .replace(/<br\s*\/?>/gi, "\n")
     .replace(/<[^>]+>/g, " ");
@@ -471,12 +555,16 @@ async function readLimitedText(response, limit = FETCH_TEXT_LIMIT) {
 }
 // 取网页的字（翻网页、检索）：地址门禁与逐跳再查都经 fetchPublicResponse，只此一路。没成的报错带 status（翻网页据此认被拒）；
 // pdf：是 PDF 就原样交回字节，不当文字读
-async function fetchText(url, { timeout = 15000, headers = {}, pdf = false, allowPrivate = false, allowPrivateFirstHop = false } = {}) {
+async function fetchText(
+  url,
+  { timeout = 15000, headers = {}, pdf = false, allowPrivate = false, allowPrivateFirstHop = false, signal = undefined } = {}
+) {
   const { response, url: finalUrl } = await fetchPublicResponse(url, {
     headers: { Accept: "text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.5", ...headers },
     timeout,
     allowPrivate,
-    allowPrivateFirstHop
+    allowPrivateFirstHop,
+    signal
   });
   if (!response.ok) {
     await response.body?.cancel().catch(() => {});
@@ -511,7 +599,7 @@ const handleFetch = jsonRoute(async (body, _req, res) => {
   let page = null,
     refused = null;
   try {
-    page = await fetchText(url.href, { timeout: 20000, pdf: true, allowPrivate, allowPrivateFirstHop });
+    page = await fetchText(url.href, { timeout: 20000, pdf: true, allowPrivate, allowPrivateFirstHop, signal });
   } catch (error) {
     if (!REFUSED.has(error.status) || !browser.available()) throw error;
     refused = error;
@@ -575,6 +663,7 @@ module.exports = {
   OUTBOUND_MARK,
   decodeEntities,
   stripTags,
+  htmlToText,
   fetchText,
   assertPublicUrl,
   isLoopback,
