@@ -1618,7 +1618,7 @@ function hasHiddenCommand(scanned, dotComments = false) {
 const LINE_START = String.raw`(?<![${"`"}\\][ \t]*\r?\n)^`,
   // `{` 是语句起点（`{ rm -rf /; }`），但 `${…}` 是变量展开：把它当起点会把 `${HOME:-./x}`
   // 里的 `HOME:-./` 当成程序目录去掉，剩下的 `${x}` 既认不出家目录，也让后面的规则看的是另一段文本
-  CALL_SITE = String.raw`(?:${LINE_START}|[;|(&]|(?<!\$)\{)[ \t]*`,
+  CALL_SITE = String.raw`(?:${LINE_START}|[;|(]|(?<![<>])&|(?<!\$)\{)[ \t]*`,
   UNQUOTED_EXE_DIR_WIN = new RegExp(
     String.raw`((?:${CALL_SITE}(?:\.[ \t]+)?|\$[\w:]+[ \t]*=[ \t]*|\bcmd(?:\.exe)?\b[^\n]*?\s/[ck][ \t]*["']?|\b(?:powershell|pwsh)(?:\.exe)?\b[^\n]*?\s[-/](?:${prefixesOf("command")})[ \t]+["']?)${PREFIX}(?:${SHELL}${PREFIX})?)[^\s"'${"`"};|&<>(){}]*[\\/](?=[^\s"'${"`"};|&<>(){}]+)`,
     "gim"
@@ -1627,7 +1627,7 @@ const LINE_START = String.raw`(?<![${"`"}\\][ \t]*\r?\n)^`,
     String.raw`((?:${CALL_SITE}(?:\.[ \t]+)?|\$[\w:]+[ \t]*=[ \t]*|\bcmd(?:\.exe)?\b[^\n]*?\s/[ck][ \t]*["']?|\b(?:powershell|pwsh)(?:\.exe)?\b[^\n]*?\s[-/](?:${prefixesOf("command")})[ \t]+["']?)${PREFIX}(?:${SHELL}${PREFIX})?)(?:[A-Za-z]:[^\s"'${"`"};|&<>(){}]*[\\/]|[\w.]+\.[\w.]+\\|[^\s"'${"`"};|&<>(){}]*\/)(?=[^\s"'${"`"};|&<>(){}]+)`,
     "gim"
   ),
-  QUOTED_EXE_DIR = new RegExp(String.raw`((?:(?<!&)&|${CALL_SITE}\.)[ \t]*["'])[^"'\n]*[\\/]`, "gim"),
+  QUOTED_EXE_DIR = new RegExp(String.raw`((?:(?<![&<>])&|${CALL_SITE}\.)[ \t]*["'])[^"'\n]*[\\/]`, "gim"),
   POSIX_CMD_ESCAPES = new RegExp(
     String.raw`((?:${CALL_SITE}(?:\.[ \t]+)?|\$[\w:]+[ \t]*=[ \t]*|\bcmd(?:\.exe)?\b[^\n]*?\s/[ck][ \t]*["']?|\b(?:powershell|pwsh)(?:\.exe)?\b[^\n]*?\s[-/](?:${prefixesOf("command")})[ \t]+["']?)${PREFIX}(?:${SHELL}${PREFIX})?)([^\s"'${"`"};|&<>()]+)`,
     "gim"
@@ -1707,7 +1707,7 @@ const redirEnd = (scanned, i, end) => {
     i++;
     const digits = i;
     while (i < end && /[\d-]/.test(syntax[i])) i++;
-    if (i > digits) return i;
+    if (i > digits && (i >= end || /[\s;&|()<>{}]/.test(syntax[i]))) return i;
   }
   while (i < end && /[^\S\r\n]/.test(syntax[i])) i++;
   while (i < end && !/[\s;&|()<>{}]/.test(syntax[i])) {
@@ -2100,6 +2100,8 @@ function startProcessTarget(call) {
   }
   return unsure ? null : target(positional);
 }
+// LOCAL_HOST 故意比 isLoopbackAuthorityHost 更窄（如不放行 127.1、::、::ffff:127.0.0.1、localhost.），
+// 用于 curl / nc 等外联判定时采取保守（fail-closed）口径；callsBridgeText 则要尽量认出所有回环别名以防绕过桥接门禁
 const LOCAL_HOST = /^(localhost|127(\.\d{1,3}){3}|0\.0\.0\.0|\[::1\]|::1)$/i;
 // 桥接自己的端口：本机别的服务随便测，唯独桥接不行——它的执事接口不带请示与沙箱，指令借 curl、脚本调它就整个绕过去了。
 // 严宽两档都拦（径行开着沙箱时也拦：径行放开的是这段对话的指令，不是桥接的门禁）；静态筛查，脚本里拼出来的地址管不到。
@@ -2368,26 +2370,36 @@ function recursiveDeleteCall(call, scanned) {
 }
 /** @param {any} scanned @param {string} workdir @param {boolean} win */
 function recursiveDeleteWhy(scanned, workdir, win) {
-  if (!workdir || !DELETE_WORD.test(scanned.text)) return "";
-  const root = win ? normalizeLower(workdir) : path.normalize(workdir).replace(/(?<=.)[\\/]+$/, "");
+  if (!workdir || (!/["'`\\]/.test(scanned.text) && !DELETE_WORD.test(scanned.text))) return "";
+  const P = win ? path.win32 : path.posix,
+    trim = value => P.normalize(value).replace(/(?<=.)[\\/]+$/, ""),
+    root = win ? normalizeLower(workdir, P) : trim(workdir);
   for (const call of commandInvocations(scanned, { keepHomeWords: true })) {
-    if (!DELETE_PROGRAM.test(call.name) || !recursiveDeleteCall(call, scanned)) continue;
+    const wordScan = invocationWordScan(scanned, call),
+      name = guardWord(wordScan, call.nameStart, call.nameEnd)
+        .split(/[\\/]/)
+        .pop()
+        .replace(/\.exe$/i, "");
+    if (!DELETE_PROGRAM.test(name) || !recursiveDeleteCall(call, scanned)) continue;
+    const decodedArgs = call.args.map(arg => guardWord(wordScan, arg.start, arg.end));
+    let candidates;
+    if (call.shell === "powershell") {
+      const operands = boundaryPsOperands(decodedArgs);
+      if (!operands) continue;
+      // -Path / -LiteralPath / -lp / -PSPath / -FilePath 与位置参数一并核验
+      candidates = [...operands.paths, ...operands.positional].map(value => value.replace(/^(["'])(.*)\1$/s, "$2")).filter(Boolean);
+    } else {
+      candidates = decodedArgs.filter(arg => arg && !arg.startsWith("-") && !(win && /^\/[a-z]{1,3}$/i.test(arg)));
+    }
     let targets = 0;
-    for (const arg of call.args) {
-      // 选项跳过；-Path X / -LiteralPath:X 的值仍是删除目标。
-      const bound = call.shell === "powershell" && /^-(?:Path|LiteralPath):(.+)$/is.exec(arg.value);
-      if (!bound && (arg.value.startsWith("-") || (win && /^\/[a-z]{1,3}$/i.test(arg.value)))) continue;
-      const raw = bound ? bound[1].replace(/^(["'])(.*)\1$/s, "$2") : arg.value;
-      if (!raw) continue;
+    for (const raw of candidates) {
       targets++;
       // ~ 与 $HOME / $env:USERPROFILE / %USERPROFILE% 这类是 shell 展开的：字面 resolve 会把它当成工作目录下的一个名字，
       // 看着像「之内」，实际删的是整个家目录或系统目录（rm -rf ~ 删的就是 ~）。与严档的写路径用同一份名单，一律按出去了算——
       // 名单以外的 $dir 仍是静态看不出来，照旧不猜
       if (HOME_SYSTEM_PATH.test(raw)) return `审查拒绝：不代为删除工作目录之外的整个目录（${raw}）`;
-      const candidate = win
-        ? normalizeLower(path.resolve(workdir, raw))
-        : path.normalize(path.resolve(workdir, raw)).replace(/(?<=.)[\\/]+$/, "");
-      if (!pathIsInside(root, candidate)) return `审查拒绝：不代为删除工作目录之外的整个目录（${raw}）`;
+      const candidate = win ? normalizeLower(P.resolve(workdir, raw), P) : trim(P.resolve(workdir, raw));
+      if (!insideUnder(P, root, candidate)) return `审查拒绝：不代为删除工作目录之外的整个目录（${raw}）`;
     }
     // 删除目标不在参数表里（管道左侧、括号、命令替换）：静态判不出落在哪，按出去了算——
     // 原先一个操作数都没有就整条放行，`Get-ChildItem .. | Remove-Item -Recurse` 删掉的是工作目录外的一整片
@@ -3444,7 +3456,7 @@ function scanWrites(scanned, strictWin = false, depth = 0) {
     for (const arg of args) if (!target.has(arg) && !call.scan) toolReads.push(arg);
   }
   let redirect = false;
-  for (const match of scanned.syntax.matchAll(/(?<!<)>{1,2}(?=\s*[^&\x01])/g))
+  for (const match of scanned.syntax.matchAll(/(?<!<)>{1,2}(?=\s*(?:[^&\x01]|&(?!(?:\d+|-)(?=$|[\s;&|()<>{}]))))/g))
     if (scanned.unquoted[match.index] === ">") {
       redirect = true;
       break;
@@ -3740,8 +3752,8 @@ const CD_COMMAND = /^(?:cd|chdir|sl|set-location|pushd|push-location)$/i;
  * @param {string} text @param {string} workdir @param {boolean} win @returns {string | null}
  */
 function gitEscapeWhy(text, workdir, win, scanned = null) {
-  // 按 win 选 path 的那一套：测试会在 macOS 上跑 Windows 路径，不能拿 POSIX 的 resolve 去解析盘符
-  const api = win ? path.win32 : path,
+  // 按 win 选 path 的那一套：跨平台校验（Windows 上测 Linux、macOS 上测 Windows）都不能拿宿主的 path 去解析
+  const api = win ? path.win32 : path.posix,
     root = win ? api.normalize(workdir).toLowerCase() : api.normalize(workdir).replace(/(?<=.)[\\/]+$/, ""),
     inside = target => {
       const relative = api.relative(root, target);
@@ -3863,8 +3875,10 @@ function* boundaryStatements(scanned) {
       const both = posix && syntax[opAt] === "<" && syntax[opAt + 1] === ">";
       let target = opAt + 1;
       if (both || syntax[target] === ">" || (posix && syntax[target] === "|")) target++;
-      // > / >> / >|，以及 POSIX 的 &> / <>；>&1 只复制描述符，< 只读。
-      if ((syntax[opAt] === ">" || both) && syntax[target] !== "&") {
+      const fdDup = syntax[target] === "&" && /^(?:\d+|-)(?:$|[\s;&|()<>{}])/.test(syntax.slice(target + 1, next));
+      if (syntax[target] === "&" && !fdDup) target++;
+      // > / >> / >| / >&file，以及 POSIX 的 &> / <>；>&1 / >&- 只复制或关闭描述符，< 只读。
+      if ((syntax[opAt] === ">" || both) && !fdDup) {
         while (target < next && /[^\S\r\n]/.test(syntax[target])) target++;
         if (target < next) redirects.push(shellWord(scanned, target, next));
       }
@@ -3993,7 +4007,7 @@ function boundaryFileTargets(name, args, ps) {
 // 沿外层简单语句跟踪 cd / pushd / popd（管道、后台与 || 右侧不改变外层目录），供越界写审查与存储根删搬守卫共用。
 /**
  * @param {ReturnType<typeof shellText>} scanned
- * @param {{ win: boolean, initialCwd: string, decode: (scanned: ReturnType<typeof shellText>, start: number, end: number) => string, resolveCd: (cwd: string, dest: string) => string, onStatement: (info: { name: string, args: string[], cwd: string, redirects: string[] }) => string | null }} options
+ * @param {{ win: boolean, initialCwd: string, decode: (scanned: ReturnType<typeof shellText>, start: number, end: number) => string, resolveCd: (cwd: string, dest: string) => string, onStatement: (info: { name: string, args: string[], cwd: string, redirects: string[], start: number, end: number }) => string | null }} options
  */
 function walkStatementsWithCwd(scanned, { win, initialCwd, decode, resolveCd, onStatement }) {
   const saved = [];
@@ -4011,7 +4025,7 @@ function walkStatementsWithCwd(scanned, { win, initialCwd, decode, resolveCd, on
     if (name && (CD_COMMAND.test(name) || /^(?:popd|pop-location)$/.test(name))) {
       // 重定向先按旧 cwd 判定，再更新后续语句的当前目录。
       if (redirects.length) {
-        const hit = onStatement({ name: "", args: [], cwd, redirects });
+        const hit = onStatement({ name: "", args: [], cwd, redirects, start: at, end });
         if (hit) return hit;
       }
       // 管道、后台任务不会可靠地改变外层目录；|| 右侧也不能用左侧成功后的目录。
@@ -4030,7 +4044,7 @@ function walkStatementsWithCwd(scanned, { win, initialCwd, decode, resolveCd, on
       }
       continue;
     }
-    const hit = onStatement({ name, args, cwd, redirects });
+    const hit = onStatement({ name, args, cwd, redirects, start: at, end });
     if (hit) return hit;
   }
   return null;
@@ -4432,13 +4446,24 @@ function remapTargetHost(flag, value) {
   if (flag === "--resolve") return parts.length >= 3 ? parts.slice(2).join(":") : "";
   return "";
 }
-function httpHosts(args) {
+function proxyShortOption(name, value) {
+  if (name.toLowerCase() !== "curl") return null;
+  const match = /^-([A-Za-z]+)(.*)$/.exec(value);
+  if (!match) return null;
+  const letters = match[1],
+    at = [...letters].findIndex(letter => HTTP_VALUE_SHORT.includes(letter));
+  if (at < 0 || letters[at] !== "x") return null;
+  return letters.slice(at + 1) + match[2];
+}
+function httpHosts(args, name = "") {
   const hosts = [];
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
     if (!arg) continue;
-    if (arg === "-x" && i + 1 < args.length) {
-      const h = proxyHostOf(args[++i]);
+    const proxyShort = proxyShortOption(name, arg);
+    if (proxyShort !== null) {
+      const val = proxyShort || args[++i];
+      const h = proxyHostOf(val);
       if (h) hosts.push(h);
       continue;
     }
@@ -4499,6 +4524,8 @@ function remoteOperand(name, args) {
     ) || ""
   );
 }
+const EGRESS_FAST_RE =
+  /\b(?:git|gh|curl|wget|iwr|irm|Invoke-WebRequest|Invoke-RestMethod|ssh|scp|sftp|rsync|nc|ncat|netcat|telnet|npm|pnpm|yarn|bun|cargo|docker|dotnet|twine)\b|(?<!:)[\\/]{2}[^\\/\s]/i;
 /**
  * 判断是否命中外发形状：未命中返回 null，命中返回类别、缘由与标签。
  * 只认能看明白的程序与参数；脚本里现拼的追不到（见文件头注）
@@ -4508,25 +4535,25 @@ function remoteOperand(name, args) {
  */
 function egressOf(command, { platform = process.platform, scan } = {}) {
   const raw = scan ? scan.raw : String(command || "");
-  // 两遍都省：绝大多数指令没有这些程序，也没有网络共享的写法
-  if (
-    !/\b(?:git|gh|curl|wget|iwr|irm|Invoke-WebRequest|Invoke-RestMethod|ssh|scp|sftp|rsync|nc|ncat|netcat|telnet|npm|pnpm|yarn|bun|cargo|docker|dotnet|twine)\b|(?<!:)[\\/]{2}[^\\/\s]/i.test(
-      raw
-    )
-  )
-    return null;
+  // 无引号/转义时保留快筛；带引号、反斜杠或反引号的指令一律交回词法解码，防 g"i"t push 之类绕过
+  if (!/["'`\\]/.test(raw) && !EGRESS_FAST_RE.test(raw)) return null;
   const { win, scanned } = scan || scanCommand(raw, { platform });
   for (const call of commandInvocations(scanned)) {
-    const args = call.args.map(arg => arg.value),
-      name = call.name.toLowerCase();
+    const wordScan = invocationWordScan(scanned, call),
+      decodedName = guardWord(wordScan, call.nameStart, call.nameEnd)
+        .split(/[\\/]/)
+        .pop()
+        .replace(/\.exe$/i, ""),
+      args = call.args.map(arg => guardWord(wordScan, arg.start, arg.end)),
+      name = decodedName.toLowerCase();
     if (HTTP_SEND_TOOLS.test(name) && httpSends(name, args)) {
       // 目的地只从这一段自己的参数里认（主机名认方括号里的 IPv6，否则本机测服务会被当成外发）。
       // 指向本机的（curl 127.0.0.1 测本地服务）不算；看不出地址的（放在变量里）按出去了算
-      const hosts = httpHosts(args);
+      const hosts = httpHosts(args, name);
       if (!hosts.length || hosts.some(host => !LOCAL_HOST.test(host)))
         return { kind: "http-upload", why: "把内容发往外部地址（curl / wget 一类的上传）", label: "HTTP 上传" };
     }
-    const git = gitInvocation([call.name, ...args]);
+    const git = gitInvocation([decodedName, ...args]);
     if (git) {
       const sub = git.sub.toLowerCase();
       if (sub === "push" && !git.args.includes("--dry-run") && !git.args.includes("-n"))
@@ -4693,7 +4720,8 @@ function screenCommand(command, workdir, { platform = process.platform, scan } =
           ...httpHosts(
             argumentsAt(scan, call.nameStart, end, call.shell)
               .slice(1)
-              .map(word => shellWord(scan, word.start, word.end))
+              .map(word => shellWord(scan, word.start, word.end)),
+            name
           )
         ]
       : bodyHosts;
@@ -4804,14 +4832,15 @@ const STORE_TREE_WHY = "不删、不搬言的存储根本身（配置、对话�
 function screenStoreRoot(full, root, workdir = "") {
   if (!root) return null;
   const P = pathFor(root),
-    base = normalizeLower(P.resolve(withoutExtendedPrefix(root)), P),
-    value = withoutDataStream(String(full || ""), P === path.win32).trim(),
-    cwd = String(workdir || "").trim();
+    win = P === path.win32,
+    base = normalizeLower(stripTrailingWin(P.resolve(withoutExtendedPrefix(root)), { win, eachSegment: true }), P),
+    value = stripTrailingWin(withoutExtendedPrefix(withoutDataStream(String(full || ""), win).trim()), { win, eachSegment: true }),
+    cwd = stripTrailingWin(withoutExtendedPrefix(String(workdir || "").trim()), { win, eachSegment: true });
   if (!value || dynamicPath(value)) return null;
   // 盘符样的 `C:foo`、`http:` 之类不是要解析的路径（与 outsideWorkWriteWhy 同一口径）
-  if (P === path.win32 && /^(?:[a-z]:(?![\\/])|[^\\/:]+(?<!^[a-z]):)/i.test(value)) return null;
+  if (win && /^(?:[a-z]:(?![\\/])|[^\\/:]+(?<!^[a-z]):)/i.test(value)) return null;
   if (!P.isAbsolute(value) && !cwd) return null;
-  const target = normalizeLower(P.resolve(withoutExtendedPrefix(cwd || "."), withoutExtendedPrefix(value)), P);
+  const target = normalizeLower(stripTrailingWin(P.resolve(cwd || ".", value), { win, eachSegment: true }), P);
   // insideUnder 在两者相等时也成立：目标是根本身，或根本身在目标里面（删的是一片把根包住的上级）
   return insideUnder(P, target, base) ? `拒绝：${STORE_TREE_WHY}` : null;
 }
@@ -4836,7 +4865,7 @@ function storeSecretHit(raw, rootPath, workdir) {
   // 按存储根的形状选 path 实现：这一道在 macOS 上也要认得出 Windows 写法，反过来也一样
   const P = pathFor(rootPath),
     win = P === path.win32,
-    clean = withoutExtendedPrefix(withoutDataStream(String(raw || ""), win));
+    clean = stripTrailingWin(withoutExtendedPrefix(withoutDataStream(String(raw || ""), win)), { win, eachSegment: true });
   if (!clean) return false;
   const shape = value => String(value).replace(/[\\/]/g, win ? "\\" : "/"),
     resolved = normalizeLower(P.resolve(shape(withoutExtendedPrefix(workdir || "")), shape(clean)), P),
@@ -4846,6 +4875,73 @@ function storeSecretHit(raw, rootPath, workdir) {
     const target = normalizeLower(P.join(rootPath, name), P);
     return insideUnder(P, target, resolved) || (dir === normalizeLower(rootPath, P) && globCovers(base, name.toLowerCase()));
   });
+}
+function decodeQuotedScript(scanned, bodyAt, quoteEnd) {
+  const raw = scanned.text.slice(bodyAt + 1, quoteEnd);
+  if (scanned.text[bodyAt] === "'") return raw;
+  if (scanned.shell === "powershell") return raw.replace(/`([`"$])/g, "$1");
+  return raw.replace(/\\\\|\\([$`"])|\\\n/g, m => (m === "\\\\" ? "\\" : m[1] === "\n" ? "" : m[1]));
+}
+const STORE_TREE_FAST_RE =
+  /\b(?:Remove-Item|ri|rm|del|erase|rmdir|rd|Move-Item|mi|move|mv|ren|rename|rni|cmd|powershell|pwsh|sh|bash|zsh|dash|ksh|start-process|saps|start)\b/i;
+function storeTreeWhy(scanned, root, workdir, win, depth = 0) {
+  const P = pathFor(root),
+    visited = new Set(),
+    expanded = [];
+  const checkCall = (name, args, shell, cwd) => {
+    if (!name || (!DELETE_PROGRAM.test(name) && !MOVE_PROGRAM.test(name))) return null;
+    const fakeCall = { name, shell, args: args.map(value => ({ value })) };
+    return destructiveOperands(fakeCall).some(value => screenStoreRoot(value, root, cwd)) ? `拒绝：${STORE_TREE_WHY}` : null;
+  };
+  const hitTree = walkStatementsWithCwd(scanned, {
+    win,
+    initialCwd: workdir,
+    decode: guardWord,
+    resolveCd: (cwd, dest) => (dest && !dynamicPath(dest) ? P.resolve(cwd || ".", withoutExtendedPrefix(dest)) : ""),
+    onStatement({ name, args, cwd, start, end }) {
+      visited.add(start);
+      const direct = checkCall(name, args, scanned.shell, cwd);
+      if (direct) return direct;
+      if (depth >= 4 || !/^(?:cmd|powershell|pwsh|sh|bash|zsh|dash|ksh)$/i.test(name)) return null;
+      const script = SCRIPT_PREFIX.exec(scanned.text.slice(start, end));
+      if (!script) return null;
+      const bodyAt = start + script[0].length,
+        bodyShell = CMD_SCRIPT.test(script[0]) ? "cmd" : POSIX_SCRIPT.test(script[0]) ? "posix" : "powershell";
+      if (scanned.quotes.has(bodyAt)) {
+        const quoteEnd = Math.min(scanned.quotes.get(bodyAt), end - 1);
+        if (bodyAt + 1 <= quoteEnd) {
+          expanded.push([bodyAt + 1, quoteEnd]);
+          const body = decodeQuotedScript(scanned, bodyAt, quoteEnd);
+          return storeTreeWhy(shellText(body, bodyShell), root, cwd, win, depth + 1);
+        }
+      } else if (bodyAt < end) {
+        expanded.push([bodyAt, end]);
+        return storeTreeWhy(shellText(scanned.text.slice(bodyAt, end), bodyShell), root, cwd, win, depth + 1);
+      }
+      return null;
+    }
+  });
+  if (hitTree) return hitTree;
+  const calls = commandInvocations(scanned, { keepHomeWords: true });
+  if (depth < 4) {
+    for (const item of innerShellScripts(scanned, calls)) {
+      if (item.dynamic) continue;
+      const nested = storeTreeWhy(shellText(item.script, item.shell), root, workdir, win, depth + 1);
+      if (nested) return nested;
+    }
+  }
+  for (const call of calls) {
+    if (!call.scan && (visited.has(call.nameStart) || expanded.some(([s, e]) => call.nameStart >= s && call.nameStart <= e))) continue;
+    const wordScan = invocationWordScan(scanned, call),
+      name = guardWord(wordScan, call.nameStart, call.nameEnd)
+        .split(/[\\/]/)
+        .pop()
+        .replace(/\.(?:exe|cmd)$/i, ""),
+      args = call.args.map(arg => guardWord(wordScan, arg.start, arg.end)),
+      hit = checkCall(name, args, call.shell, workdir);
+    if (hit) return hit;
+  }
+  return null;
 }
 /**
  * 指令文本里点没点到这几样：写了它们的名字，且又写了存储根（或 .yan），或就在存储根里跑（卷宗、工作都在根下，..\配置.json 即到）；
@@ -4859,7 +4955,7 @@ function screenStoreCommand(command, root, workdir, { scan = null } = {}) {
     scanned = rawScanOf(raw, win, scan),
     decodedWords = guardWords(scanned),
     decodedText = decodedWords.join(" "),
-    rootPath = normalizeLower(P.resolve(withoutExtendedPrefix(root)), P),
+    rootPath = normalizeLower(stripTrailingWin(P.resolve(withoutExtendedPrefix(root)), { win, eachSegment: true }), P),
     cleanWorkdir = withoutExtendedPrefix(workdir || ""),
     // 指令文本一并换成同一种分隔符再比，两种写法都能对上（同时比对原文与解码后文本，防反引号/引号拼接）
     normalizeText = value => value.replace(/[\\/]/g, win ? "\\" : "/").toLowerCase(),
@@ -4879,27 +4975,10 @@ function screenStoreCommand(command, root, workdir, { scan = null } = {}) {
   const rawTokens = [...(raw.match(/"([^"]+)"|'([^']+)'|[^\s"'`;|&<>()]+/g) || [])].map(tok => tok.replace(/^["']|["']$/g, ""));
   if ([...rawTokens, ...decodedWords].some(token => storeSecretHit(token, rootPath, cleanWorkdir))) return `拒绝：${STORE_WHY}`;
   // 删掉或搬走存储根本就不同了：`Remove-Item -Recurse ..`（在卷宗、工作里）、`ri -r .yan`（在上一层）、
-  // `mv .. 别处`——都不写「配置」这类名字，上面两道一个也认不出。这一道跟踪 cd/pushd/popd，按当前目录判删/搬的目标
-  if (!DELETE_WORD.test(raw) && !MOVE_WORD.test(raw)) return null;
-  const hitTree = walkStatementsWithCwd(scanned, {
-    win,
-    initialCwd: cleanWorkdir,
-    decode: guardWord,
-    resolveCd: (cwd, dest) => (dest && !dynamicPath(dest) ? P.resolve(cwd || ".", withoutExtendedPrefix(dest)) : ""),
-    onStatement({ name, args, cwd }) {
-      if (!name || (!DELETE_PROGRAM.test(name) && !MOVE_PROGRAM.test(name))) return null;
-      const fakeCall = { name, shell: scanned.shell, args: args.map(value => ({ value })) };
-      return destructiveOperands(fakeCall).some(value => screenStoreRoot(value, root, cwd)) ? `拒绝：${STORE_TREE_WHY}` : null;
-    }
-  });
-  if (hitTree) return hitTree;
-  // 嵌套 shell（cmd /c、powershell -c、bash -c 等）仍交回 commandInvocations 展开核验
-  for (const call of commandInvocations(scanned, { keepHomeWords: true })) {
-    if (!call.scan || call.scan === scanned) continue;
-    if (!DELETE_PROGRAM.test(call.name) && !MOVE_PROGRAM.test(call.name)) continue;
-    if (destructiveOperands(call).some(value => screenStoreRoot(value, root, cleanWorkdir))) return `拒绝：${STORE_TREE_WHY}`;
-  }
-  return null;
+  // `mv .. 别处`——都不写「配置」这类名字，上面两道一个也认不出。这一道跟踪 cd/pushd/popd 并展开嵌套 shell，按当前目录判删/搬的目标。
+  // 无引号/转义/变量时才走原文快筛，防 r"m"、r\m、Remove-`Item 或嵌套脚本绕过
+  if (!/["'`\\$]/.test(raw) && !STORE_TREE_FAST_RE.test(raw)) return null;
+  return storeTreeWhy(scanned, root, cleanWorkdir, win);
 }
 
 module.exports = {
