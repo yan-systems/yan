@@ -342,17 +342,19 @@ function bindHtmlAppEvents() {
   document.addEventListener("click", e => {
     const appRestart = e.target.closest("[data-app-restart]");
     if (appRestart) {
-      mountHtmlApp(appRestart.closest(".html-app"));
+      const app = appRestart.closest(".html-app");
+      if (app) mountHtmlApp(app);
       return;
     }
     const appDownload = e.target.closest("[data-app-download]");
     if (appDownload) {
-      void downloadHtmlApp(appDownload);
+      if (appDownload.closest(".html-app")) void downloadHtmlApp(appDownload);
       return;
     }
     const expand = e.target.closest("[data-work-expand]");
     if (expand) {
-      toggleWorkExpanded(expand.closest(".html-app"), expand);
+      const app = expand.closest(".html-app");
+      if (app) toggleWorkExpanded(app, expand);
       return;
     }
   });

@@ -46,7 +46,7 @@ const stage = {
   // 上面那棵树是刚改完时浏览器递回的：配置文件过一两秒才落盘，这会儿先信它
   markTreeAt: 0,
   // 改收藏借的那个浏览器上下文：它里头的页不列进标签
-  helperCtx: "",
+  helperCtxs: new Set(),
   // 浏览器自家页的协议（edge:// 或 chrome://），连上时问一回
   scheme: "edge",
   /** @type {{ width: number, height: number } | null} 正看的这一页视口被定死了多大；没定死是 null */
@@ -163,7 +163,7 @@ function stageDisconnect(ws) {
   stage.tabs.clear();
   stage.current = stage.front = stage.attached = stage.session = "";
   stage.framed = stage.listing = false;
-  stage.helperCtx = "";
+  stage.helperCtxs.clear();
   stage.markTree = null;
   stage.markTreeAt = 0;
   stage.marks = false;
@@ -261,7 +261,7 @@ function stageMessage(message) {
   if (message.method === "Target.targetCreated" || message.method === "Target.targetInfoChanged") {
     const info = params.targetInfo;
     // 空页后来才补出类型与地址：不再是标签时，要撤掉此前收进来的那一项。
-    if (!stageTabType(info) || (stage.helperCtx && info.browserContextId === stage.helperCtx) || stageNotTab(info))
+    if (!stageTabType(info) || (info.browserContextId && stage.helperCtxs.has(info.browserContextId)) || stageNotTab(info))
       return void stageDropTab(info.targetId);
     const fresh = !stage.tabs.has(info.targetId),
       // 标题、地址变了只换这两样：nav 是「这一页开到第几处」的代数（见 30-input.js 的 stageShowDoc），

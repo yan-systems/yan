@@ -88,6 +88,6 @@
 - 适应页面：Playwright 记着定死的视口，游目这头另起连接也清不掉（实测）。放开经 MCP 的 `browser_tabs` 新开一张空页，确认结果成功且只有一个新增的空页，游目按该 targetId 发 `Page.navigate`；收到成功回执且原页没有换址、人和执事没有新的操作，才按旧 targetId 关页。不按序号关，也不把导航发给不明的当前页。执事调 `browser_resize` 或在 `browser_run_code_unsafe` 里调用 `setViewportSize` 时，工具结果仍补 `stagePinned`，叫它测完新开一页而不是另设桌面尺寸。
 - 缩放：浏览器自己的缩放经调试口调不动（借收藏页里的 `chrome.tabs.setZoom` 一调就卡住），所以是调窗：窗宽按倍数收窄，画面的最大宽按同一倍数放开。
 - 查找：在网页里跑一小段，用 CSS 的高亮（`::highlight`，样式经 `adoptedStyleSheets` 挂上）标出各处，不动网页的 DOM；只找同一段文字里的。
-- 下载：对正看的那一页开着 Page 域，`downloadWillBegin` / `downloadProgress` 报来名字与进度；执事经 MCP 下的，结果里「Downloaded file … to …」写着存到哪，补上——只认一分钟内唯一同名的一件，同名几件的不猜，另记一笔不指路的。记录存在本机（最近三十条）。显出文件走桥接（`POST /api/stage/reveal`，`explorer /select`），没记着路径的（你点的下载、之后执事没再动手）按名字在存下载的目录里找，找不着才开整个目录（`--output-dir`，或服务工作目录下的 `.playwright-mcp`）。Edge 下载时弹的气泡（`edge://downloads-hub`）也报成一页，游目不列。
+- 下载：对正看的那一页开着 Page 域，`downloadWillBegin` / `downloadProgress` 报来名字与进度；执事经 MCP 下的，结果里「Downloaded file … to …」写着存到哪，补上——只认一分钟内唯一同名的一件，同名几件的不猜，另记一笔不指路的。记录存在本机（最近三十条）。显出文件走桥接（`POST /api/stage/reveal`，经 `platform.reveal` 调用系统文件管理器），没记着路径的（你点的下载、之后执事没再动手）按名字在存下载的目录里找，找不着才开整个目录（`--output-dir`，或服务工作目录下的 `.playwright-mcp`）。Edge 下载时弹的气泡（`edge://downloads-hub`）也报成一页，游目不列。
 - 网页改标题浏览器不发通知：游目开着时每一秒半问一次标签列表。
 - 代码：`src/26-stage/`、`styles/56-stage/`；测试 `test/stage.mjs` 另起一个无头浏览器实例充当模型的浏览器（单窗口），言的页面留在测试浏览器里；工作区另有 `test/workspace.mjs`。

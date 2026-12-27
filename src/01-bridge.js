@@ -85,8 +85,15 @@ function busConnect() {
     for (const job of [...busJobs.values()]) job.fail(new TypeError("Failed to fetch"));
     settle(false);
   };
+  const BUS_EVENTS = { head: true, data: true, end: true, drop: true, fail: true };
   busSource.onmessage = event => {
-    const message = JSON.parse(event.data);
+    let message;
+    try {
+      message = JSON.parse(event.data);
+    } catch {
+      return;
+    }
+    if (!message || typeof message !== "object" || !Object.hasOwn(BUS_EVENTS, message.t)) return;
     busJobs.get(message.id)?.[message.t](message);
   };
 }

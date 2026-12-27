@@ -2343,6 +2343,10 @@ var YAN_EN = {
   "我说「打开浏览器」即指这个": 'Used when you say "open the browser"',
   "音{0}": "Vol {0}",
   "这份 ipynb 不是有效的 JSON，抽不出正文": "This ipynb is not valid JSON; cannot extract text",
-  输出: "Output"
+  输出: "Output",
+  用户: "User",
+  助手: "Assistant",
+  "{0} 个 MCP 服务未导入（{1}），请手动补配": "{0} MCP {0|server was|servers were} skipped ({1}); please add them manually",
+  授权页已在浏览器中打开: "The sign-in page has been opened in your browser"
 };
 if (typeof module === "object") module.exports = YAN_EN;

@@ -15,12 +15,6 @@ const DUTIES = {
   },
   image: { key: "dutyImage", name: () => t("生图"), apis: ["siliconflow", "openai"], off: () => t("未配") }
 };
-const DUTY_API_LABEL = {
-  siliconflow: () => t("硅基流动"),
-  openai: () => t("OpenAI 兼容"),
-  anthropic: () => "Anthropic",
-  chatgpt: () => t("ChatGPT 订阅")
-};
 // 哪几张卡开着：整栏重画后照样开着
 const dutyOpen = new Set();
 /** 开着且填够了（模型与地址；本机的服务可不要 Key，ChatGPT 订阅连地址也不要）才算配好 @param {Duty} d */
@@ -65,14 +59,14 @@ function dutyFormHtml(id) {
   if (!d.on)
     return `<div class="profile-grid"><div class="profile-full profile-cell" role="group" aria-label="${t(`启用`)}">${t(`启用`)}${onOff}</div></div>`;
   const apis = DUTIES[id].apis
-      .map(api => `<button data-duty-api="${api}" class="${d.api === api ? "active" : ""}">${DUTY_API_LABEL[api]()}</button>`)
+      .map(api => `<button data-duty-api="${api}" class="${d.api === api ? "active" : ""}">${API_LABELS[api]()}</button>`)
       .join(""),
     model = modelPickerHtml(d.modelList, d.model, id === "image" ? "Kwai-Kolors/Kolors" : t("如 gpt-4o-mini"), {
       field: "data-duty-field",
       select: "data-duty-select",
       action: "data-duty-action"
     });
-  return `<div class="profile-grid"><div class="profile-full profile-cell" role="group" aria-label="${t(`启用`)}">${t(`启用`)}${onOff}</div><div class="profile-full profile-cell" role="group" aria-label="${t(`接口`)}">${t(`接口`)}<div class="segmented">${apis}</div><small>${id === "image" ? "images/generations" : d.api === "chatgpt" ? t("额度记在 ChatGPT 订阅上") : d.api === "anthropic" ? "Messages API" : "chat/completions"}</small></div>${d.api === "chatgpt" ? chatgptAccountHtml() : `<label class="profile-full">Base URL<input class="field wide" data-duty-field="baseUrl" value="${escapeHtml(d.baseUrl)}" placeholder="${baseUrlPlaceholder(d)}"></label><label class="profile-full">API Key<input type="password" class="field wide" data-duty-field="apiKey" value="${escapeHtml(d.apiKey)}" placeholder="sk-…" autocomplete="off"></label>`}<div class="profile-full profile-cell">${t(`模型`)}${model}</div></div><div class="profile-actions">${id !== "image" ? `<button class="outline-btn" data-duty-action="test">${t(`测试连接`)}</button>` : ""}<span class="profile-status"></span></div>`;
+  return `<div class="profile-grid"><div class="profile-full profile-cell" role="group" aria-label="${t(`启用`)}">${t(`启用`)}${onOff}</div><div class="profile-full profile-cell" role="group" aria-label="${t(`接口`)}">${t(`接口`)}<div class="segmented">${apis}</div><small>${id === "image" ? "images/generations" : apiProtocolHint(d.api)}</small></div>${d.api === "chatgpt" ? chatgptAccountHtml() : `<label class="profile-full">Base URL<input class="field wide" data-duty-field="baseUrl" value="${escapeHtml(d.baseUrl)}" placeholder="${baseUrlPlaceholder(d)}"></label><label class="profile-full">API Key<input type="password" class="field wide" data-duty-field="apiKey" value="${escapeHtml(d.apiKey)}" placeholder="sk-…" autocomplete="off"></label>`}<div class="profile-full profile-cell">${t(`模型`)}${model}</div></div><div class="profile-actions">${id !== "image" ? `<button class="outline-btn" data-duty-action="test">${t(`测试连接`)}</button>` : ""}<span class="profile-status"></span></div>`;
 }
 function dutySettingsHtml() {
   const title = store.settings.autoTitle,

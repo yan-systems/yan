@@ -17,7 +17,22 @@ function defineEmbed(embed) {
   EMBEDS.push(embed);
 }
 // ---------- Markdown：marked 解析、DOMPurify 净化、highlight.js 代码高亮、KaTeX 公式 ----------
-const PURIFY_OPTIONS = { ADD_ATTR: ["target"], FORBID_TAGS: ["style", "form", "iframe", "object", "embed"] };
+const PURIFY_OPTIONS = {
+  ALLOW_DATA_ATTR: false,
+  ADD_ATTR: [
+    "target",
+    "data-tex",
+    "data-display",
+    "data-copy-code",
+    "data-viz-pending",
+    "data-lines",
+    "data-html-app",
+    "data-app-restart",
+    "data-app-download",
+    "data-work-expand"
+  ],
+  FORBID_TAGS: ["style", "form", "iframe", "object", "embed"]
+};
 function setupMarkdown() {
   if (!window.marked) return;
   const inlineMath = {

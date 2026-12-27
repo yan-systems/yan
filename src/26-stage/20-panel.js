@@ -214,7 +214,7 @@ function stageRenderMarkBtn() {
 async function stageMarkDo(body) {
   if (!stage.ws) throw Error(t("游目未连上"));
   const { browserContextId } = await stageSend("Target.createBrowserContext", { disposeOnDetach: true });
-  stage.helperCtx = browserContextId;
+  stage.helperCtxs.add(browserContextId);
   try {
     const { targetId } = await stageSend("Target.createTarget", { url: stageInsideUrl("favorites"), browserContextId });
     const { sessionId } = await stageSend("Target.attachToTarget", { targetId, flatten: true });
@@ -236,6 +236,7 @@ async function stageMarkDo(body) {
     stage.markTreeAt = Date.now();
     stageRenderMarkBtn();
   } finally {
+    stage.helperCtxs.delete(browserContextId);
     void stageSend("Target.disposeBrowserContext", { browserContextId }).catch(() => {});
   }
 }
