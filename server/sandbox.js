@@ -1697,6 +1697,26 @@ const shellWord = (/** @type {ReturnType<typeof shellText>} */ scanned, /** @typ
   }
   return out;
 };
+function fdDupEnd(scanned, ampIndex, end = scanned.syntax.length) {
+  const { syntax } = scanned;
+  if (syntax[ampIndex] !== "&") return -1;
+  let i = ampIndex + 1;
+  if (i >= end) return -1;
+  if (syntax[i] === "-") i++;
+  else {
+    const digits = i;
+    while (i < end && /\d/.test(syntax[i])) i++;
+    if (i === digits) return -1;
+  }
+  if (i >= end || /[\s;&|()<>{}]/.test(syntax[i])) return i;
+  let ends = scanned._closeQuotes;
+  if (!ends) {
+    ends = new Set(scanned.quotes.values());
+    scanned._closeQuotes = ends;
+  }
+  // 紧跟外层嵌套命令字符串收尾引号的 2>&1（如 cmd /c "... 2>&1"）仍是描述符复制；开引号（>&1"foo"）则仍是文件名
+  return ends.has(i) ? i : -1;
+}
 // 跳过一个重定向段（起点是 syntax 里的 < 或 >）：可带强制 >|、第二个 <>（>> <<），
 // 目标是 &fd、&词、空白+词 之一。返回段的下一位置
 const redirEnd = (scanned, i, end) => {
@@ -1704,10 +1724,9 @@ const redirEnd = (scanned, i, end) => {
   i++;
   if (syntax[i] === "<" || syntax[i] === ">" || syntax[i] === "|") i++;
   if (syntax[i] === "&") {
+    const dupEnd = fdDupEnd(scanned, i, end);
+    if (dupEnd >= 0) return dupEnd;
     i++;
-    const digits = i;
-    while (i < end && /[\d-]/.test(syntax[i])) i++;
-    if (i > digits && (i >= end || /[\s;&|()<>{}]/.test(syntax[i]))) return i;
   }
   while (i < end && /[^\S\r\n]/.test(syntax[i])) i++;
   while (i < end && !/[\s;&|()<>{}]/.test(syntax[i])) {
@@ -3456,11 +3475,14 @@ function scanWrites(scanned, strictWin = false, depth = 0) {
     for (const arg of args) if (!target.has(arg) && !call.scan) toolReads.push(arg);
   }
   let redirect = false;
-  for (const match of scanned.syntax.matchAll(/(?<!<)>{1,2}(?=\s*(?:[^&\x01]|&(?!(?:\d+|-)(?=$|[\s;&|()<>{}]))))/g))
-    if (scanned.unquoted[match.index] === ">") {
-      redirect = true;
-      break;
-    }
+  for (const match of scanned.syntax.matchAll(/(?<!<)>{1,2}(?=\s*[^\x01])/g)) {
+    if (scanned.unquoted[match.index] !== ">") continue;
+    let at = match.index + match[0].length;
+    while (at < scanned.syntax.length && /\s/.test(scanned.syntax[at])) at++;
+    if (scanned.syntax[at] === "&" && fdDupEnd(scanned, at) >= 0) continue;
+    redirect = true;
+    break;
+  }
   if (!redirect) redirect = cmdQuotedRedirect(scanned, calls);
   if (strictWin && redirect) innerPaths.push(...redirectDriveRelative(scanned));
   let writing = DIRECT_FILE_MUTATION.test(scanned.syntax) || redirect || toolWrite || innerPaths.length > 0;
@@ -3875,7 +3897,7 @@ function* boundaryStatements(scanned) {
       const both = posix && syntax[opAt] === "<" && syntax[opAt + 1] === ">";
       let target = opAt + 1;
       if (both || syntax[target] === ">" || (posix && syntax[target] === "|")) target++;
-      const fdDup = syntax[target] === "&" && /^(?:\d+|-)(?:$|[\s;&|()<>{}])/.test(syntax.slice(target + 1, next));
+      const fdDup = fdDupEnd(scanned, target, next) >= 0;
       if (syntax[target] === "&" && !fdDup) target++;
       // > / >> / >| / >&file，以及 POSIX 的 &> / <>；>&1 / >&- 只复制或关闭描述符，< 只读。
       if ((syntax[opAt] === ">" || both) && !fdDup) {

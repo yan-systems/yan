@@ -42,8 +42,12 @@ test("M1：POSIX >&file 写重定向被严档、宽档与审查档识别", () =>
   assert.equal(screenCommand("echo hi >&1", "/tmp/w", { platform: "linux" }), null);
   assert.equal(screenCommand("echo hi >&-", "/tmp/w", { platform: "linux" }), null);
   assert.equal(screenCommand("echo hi 2>&1", "/tmp/w", { platform: "linux" }), null);
-  // 以数字开头的普通文件名仍算写重定向（不误当 >&1 描述符复制）
+  // 以数字开头的普通文件名仍算写重定向（不误当 >&1 描述符复制）；嵌套引号收尾前的 2>&1 仍放行
   assert.match(screenCommand("echo hi >&1foo/../../etc/x", "/tmp/w", { platform: "linux" }) || "", /拒绝/);
+  assert.match(screenCommand('echo hi >&1"foo"/../../etc/x', "/tmp/w", { platform: "linux" }) || "", /拒绝/);
+  assert.match(screenCommand("echo hi >&1-/../../etc/x", "/tmp/w", { platform: "linux" }) || "", /拒绝/);
+  assert.equal(screenCommand('bash -c "ls 2>&1"', "/tmp/w", { platform: "linux" }), null);
+  assert.equal(screenCommand('cmd /c "dir 2>&1"', "C:\\w", { platform: "win32" }), null);
 });
 
 test("M2：curl 组合 -sx 与紧贴 -xHOST 代理参数被识别", () => {
