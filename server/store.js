@@ -277,15 +277,16 @@ module.exports = function createStore({
         adoptedConfig = null,
         copiedRoot = "";
       try {
-        // 把已接收、尚未落盘的用量等批次先交代在旧根；后面拷贝与切换全程同步。
-        beforeMove();
         // 接用已有根前先读稳配置，并将同一份交给页面；不能切根后把读取失败当作空配置。
         adoptedConfig = readConfig(path.join(next, CONFIG_FILE));
         existing = adoptedConfig.config !== null;
         const emptyShells = !existing && fs.existsSync(next) && freshShell(root) && freshShell(next);
+        // 不把尚未拷全的配置暴露在目标路径。空目标可接用；非空而无配置的目录不贸然覆盖。
+        if (!existing && !emptyShells && fs.existsSync(next) && fs.readdirSync(next).length)
+          throw Error("目标存储目录非空且没有配置，请选空目录");
+        // 把已接收、尚未落盘的用量等批次先交代在旧根；放在目标校验之后，避免失败的搬迁关掉 MCP / 游目。
+        beforeMove();
         if (!existing && !emptyShells) {
-          // 不把尚未拷全的配置暴露在目标路径。空目标可接用；非空而无配置的目录不贸然覆盖。
-          if (fs.existsSync(next) && fs.readdirSync(next).length) throw Error("目标存储目录非空且没有配置，请选空目录");
           fs.mkdirSync(path.dirname(next), { recursive: true });
           const stage = fs.mkdtempSync(path.join(path.dirname(next), ".yan-move-"));
           try {

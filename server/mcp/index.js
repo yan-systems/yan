@@ -4,7 +4,7 @@
 // 配置照通行的 mcpServers 写法：本机进程给 command / args / cwd / env，远端给 url / headers（旧式 SSE 另写 type: "sse"）。
 // 连接按名字复用，连接相关的几项变了就重连；进程随桥接退出一并结束
 "use strict";
-const { sendJson, readJson, jsonRoute, requestSignal, errorText } = require("../http.js");
+const { jsonRoute, requestSignal, errorText } = require("../http.js");
 const { pathIsInside } = require("../work/paths.js");
 const fs = require("node:fs");
 const path = require("node:path");
@@ -57,7 +57,7 @@ async function attachLinkedImages(result, config) {
     } catch {}
 }
 
-module.exports = function createMcp({ version, toolEnv, prepare = config => config, configured = null }) {
+module.exports = function createMcp({ version, toolEnv, prepare = config => config, configured = null, route = jsonRoute }) {
   /** @type {Map<string, { key: string, client: McpClient, ready: Promise<McpClient>, retryAt?: number }>} */
   const clients = new Map();
   const keyOf = config => JSON.stringify(CONNECTION_KEYS.map(key => config[key]));
@@ -149,7 +149,7 @@ module.exports = function createMcp({ version, toolEnv, prepare = config => conf
     return listing;
   }
 
-  const handleList = jsonRoute(
+  const handleList = route(
     async ({ servers = {}, restart = [], partial = false }) => {
       // 先比较全部连接配置，再对池产生任何副作用；旧页不能借空清单关掉新页的服务。
       if (configured) {
@@ -183,48 +183,53 @@ module.exports = function createMcp({ version, toolEnv, prepare = config => conf
     error => errorText(error, Infinity)
   );
 
-  async function handleCall(req, res) {
-    // 页面那头停了（用户按了停止）：连接一断，就告诉服务端取消这次调用；还在等连接、等工具清单时停的，就不发了
-    const signal = requestSignal(res);
-    try {
-      const body = await readJson(req);
-      // 只接受 /api/mcp/list 当前登记过的服务与连接配置。页面不能借调用接口临时
-      // 起任意 MCP 进程、改远端地址或传入一件未列出的工具。
-      if (configured) {
-        const current = configured();
-        if (!Object.hasOwn(current, body.server) || keyOf(current[body.server]) !== keyOf(body.config || {})) throw changed();
-      }
-      const entry = clients.get(body.server);
-      if (!entry || entry.key !== keyOf(body.config || {})) {
-        // 桥接重启后页面仍可能缓存旧清单：显式要求重新登记，避免每轮调用都失败。
-        sendJson(res, 400, { error: "MCP 服务未登记或配置已改变，请重新加载工具清单", toolsChanged: true });
-        return;
-      }
-      // 校验登记过的配置后仍沿用 ensure() 的断线重连语义。
-      const client = await ensure(body.server, body.config).ready;
-      // 清单未变时在路由先拦；有变更时由调用处重拉一次并核对最新清单。
-      if (!client.toolsChanged && !client.tools.some(item => item.name === body.tool)) {
-        sendJson(res, 409, { error: "MCP 工具未在当前服务清单中", toolsChanged: true });
-        return;
-      }
-      const result = await client.call(body.tool, body.arguments || {}, {
-        // setTimeout 超过 2^31-1 毫秒会溢出成立刻到时：封顶
-        timeout: Number(body.timeout) > 0 ? Math.min(Number(body.timeout) * 1000, 2 ** 31 - 1) : undefined,
-        signal,
-        expected: body.expected
-      });
-      // 补图用实际起连接的那一份配置：游目只递几项选择，command / cwd 是 prepareMcp 展开后挂进 client.config 的，
-      // 拿原始选择项（没有 command）会直接跳过，命名截图就只剩一行链接
-      await attachLinkedImages(result, client.config);
-      sendJson(res, 200, { result, toolsChanged: client.toolsChanged });
-    } catch (error) {
-      if (!res.destroyed)
-        sendJson(res, error.toolsChanged ? 409 : 400, {
-          error: String(error.message || error),
-          ...(error.toolsChanged ? { toolsChanged: true } : {})
+  const handleCall = route(
+    async (body, _req, res) => {
+      // 页面那头停了（用户按了停止）：连接一断，就告诉服务端取消这次调用；还在等连接、等工具清单时停的，就不发了
+      const signal = requestSignal(res);
+      try {
+        // 只接受 /api/mcp/list 当前登记过的服务与连接配置。页面不能借调用接口临时
+        // 起任意 MCP 进程、改远端地址或传入一件未列出的工具。
+        if (configured) {
+          const current = configured();
+          if (!Object.hasOwn(current, body.server) || keyOf(current[body.server]) !== keyOf(body.config || {})) throw changed();
+        }
+        const entry = clients.get(body.server);
+        if (!entry || entry.key !== keyOf(body.config || {})) {
+          // 桥接重启后页面仍可能缓存旧清单：显式要求重新登记，避免每轮调用都失败。
+          throw Object.assign(Error("MCP 服务未登记或配置已改变，请重新加载工具清单"), {
+            status: 400,
+            detail: { toolsChanged: true }
+          });
+        }
+        // 校验登记过的配置后仍沿用 ensure() 的断线重连语义。
+        const client = await ensure(body.server, body.config).ready;
+        // 清单未变时在路由先拦；有变更时由调用处重拉一次并核对最新清单。
+        if (!client.toolsChanged && !client.tools.some(item => item.name === body.tool))
+          throw Object.assign(Error("MCP 工具未在当前服务清单中"), { status: 409, detail: { toolsChanged: true } });
+        const result = await client.call(body.tool, body.arguments || {}, {
+          // setTimeout 超过 2^31-1 毫秒会溢出成立刻到时：封顶
+          timeout: Number(body.timeout) > 0 ? Math.min(Number(body.timeout) * 1000, 2 ** 31 - 1) : undefined,
+          signal,
+          expected: body.expected
         });
-    }
-  }
+        // 补图用实际起连接的那一份配置：游目只递几项选择，command / cwd 是 prepareMcp 展开后挂进 client.config 的，
+        // 拿原始选择项（没有 command）会直接跳过，命名截图就只剩一行链接
+        await attachLinkedImages(result, client.config);
+        return { result, toolsChanged: client.toolsChanged };
+      } catch (error) {
+        if (res.destroyed) return;
+        const status = error?.toolsChanged
+          ? 409
+          : Number.isInteger(error?.status) && error.status >= 400 && error.status < 600
+            ? error.status
+            : 400;
+        const detail = error?.toolsChanged ? { toolsChanged: true } : error?.detail;
+        throw Object.assign(Error(String(error?.message || error)), { status, ...(detail ? { detail } : {}) });
+      }
+    },
+    error => String(error?.message || error)
+  );
 
   process.on("exit", () => {
     for (const { client } of clients.values()) {

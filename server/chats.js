@@ -341,7 +341,8 @@ module.exports = function createChats({ chatsHome, route = jsonRoute, onDelete =
         id = String(body.id || ""),
         key = String(body.key || "");
       if (!id || !TRAIL_KEY.test(key) || !body.piece || typeof body.piece !== "object") throw Error("缺少行迹内容");
-      if (readTombstones(home)[id]) return { key, skipped: true };
+      const tombstones = readTombstones(home);
+      if (Object.hasOwn(tombstones, id) && tombstones[id]) return { key, skipped: true };
       const dir = trailDir(home, id);
       fs.mkdirSync(dir, { recursive: true });
       writeAtomic(path.join(dir, `${key}.json`), JSON.stringify(body.piece));
@@ -437,7 +438,8 @@ module.exports = function createChats({ chatsHome, route = jsonRoute, onDelete =
   // 到点时确认收候的对话还在不在。目录或删除记录读不出时让排程重试，不当成已删除。
   function exists(id) {
     const home = chatsHome(),
-      at = Number(readTombstones(home)[id]) || 0;
+      tombstones = readTombstones(home),
+      at = Object.hasOwn(tombstones, id) ? Number(tombstones[id]) || 0 : 0;
     return at ? savedAtOf(home, id, at) > at : filesFor(home, id).length > 0;
   }
   // 清理附件时用当前磁盘上的引用；任一对话读不出来就不做破坏性清理。
@@ -464,7 +466,10 @@ module.exports = function createChats({ chatsHome, route = jsonRoute, onDelete =
     attachmentRefs,
     exists,
     // 检查点认同一份删除记录；恢复保存会清掉它，不另设过期窗口。
-    deleted: id => Boolean(readTombstones(chatsHome())[id]),
+    deleted: id => {
+      const tombstones = readTombstones(chatsHome());
+      return Object.hasOwn(tombstones, id) && Boolean(tombstones[id]);
+    },
     routes: {
       "POST /api/chats/load": handleLoad,
       "POST /api/chats/save": handleSave,

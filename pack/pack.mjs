@@ -156,62 +156,65 @@ function writeZip(dir, zipFile, top) {
   const fd = fs.openSync(zipFile, "w"),
     central = [];
   let offset = 0;
-  const write = buffer => {
-    fs.writeSync(fd, buffer);
-    offset += buffer.length;
-  };
-  for (const file of walk(dir)) {
-    const name = Buffer.from(`${top}/${path.relative(dir, file).split(path.sep).join("/")}`, "utf8"),
-      data = fs.readFileSync(file),
-      packed = zlib.deflateRawSync(data, { level: 6 }),
-      stored = packed.length >= data.length,
-      body = stored ? data : packed,
-      crc = crc32(data),
-      { time, date } = dosTime(fs.statSync(file).mtime);
-    const local = Buffer.alloc(30);
-    local.writeUInt32LE(0x04034b50, 0);
-    local.writeUInt16LE(20, 4);
-    local.writeUInt16LE(0x0800, 6);
-    local.writeUInt16LE(stored ? 0 : 8, 8);
-    local.writeUInt16LE(time, 10);
-    local.writeUInt16LE(date, 12);
-    local.writeUInt32LE(crc, 14);
-    local.writeUInt32LE(body.length, 18);
-    local.writeUInt32LE(data.length, 22);
-    local.writeUInt16LE(name.length, 26);
-    local.writeUInt16LE(0, 28);
-    const at = offset;
-    write(local);
-    write(name);
-    write(body);
-    const entry = Buffer.alloc(46);
-    entry.writeUInt32LE(0x02014b50, 0);
-    entry.writeUInt16LE(20, 4);
-    entry.writeUInt16LE(20, 6);
-    entry.writeUInt16LE(0x0800, 8);
-    entry.writeUInt16LE(stored ? 0 : 8, 10);
-    entry.writeUInt16LE(time, 12);
-    entry.writeUInt16LE(date, 14);
-    entry.writeUInt32LE(crc, 16);
-    entry.writeUInt32LE(body.length, 20);
-    entry.writeUInt32LE(data.length, 24);
-    entry.writeUInt16LE(name.length, 28);
-    entry.writeUInt32LE(at, 42);
-    central.push(entry, name);
+  try {
+    const write = buffer => {
+      fs.writeSync(fd, buffer);
+      offset += buffer.length;
+    };
+    for (const file of walk(dir)) {
+      const name = Buffer.from(`${top}/${path.relative(dir, file).split(path.sep).join("/")}`, "utf8"),
+        data = fs.readFileSync(file),
+        packed = zlib.deflateRawSync(data, { level: 6 }),
+        stored = packed.length >= data.length,
+        body = stored ? data : packed,
+        crc = crc32(data),
+        { time, date } = dosTime(fs.statSync(file).mtime);
+      const local = Buffer.alloc(30);
+      local.writeUInt32LE(0x04034b50, 0);
+      local.writeUInt16LE(20, 4);
+      local.writeUInt16LE(0x0800, 6);
+      local.writeUInt16LE(stored ? 0 : 8, 8);
+      local.writeUInt16LE(time, 10);
+      local.writeUInt16LE(date, 12);
+      local.writeUInt32LE(crc, 14);
+      local.writeUInt32LE(body.length, 18);
+      local.writeUInt32LE(data.length, 22);
+      local.writeUInt16LE(name.length, 26);
+      local.writeUInt16LE(0, 28);
+      const at = offset;
+      write(local);
+      write(name);
+      write(body);
+      const entry = Buffer.alloc(46);
+      entry.writeUInt32LE(0x02014b50, 0);
+      entry.writeUInt16LE(20, 4);
+      entry.writeUInt16LE(20, 6);
+      entry.writeUInt16LE(0x0800, 8);
+      entry.writeUInt16LE(stored ? 0 : 8, 10);
+      entry.writeUInt16LE(time, 12);
+      entry.writeUInt16LE(date, 14);
+      entry.writeUInt32LE(crc, 16);
+      entry.writeUInt32LE(body.length, 20);
+      entry.writeUInt32LE(data.length, 24);
+      entry.writeUInt16LE(name.length, 28);
+      entry.writeUInt32LE(at, 42);
+      central.push(entry, name);
+    }
+    const start = offset,
+      count = central.length / 2;
+    for (const part of central) write(part);
+    const end = Buffer.alloc(22);
+    end.writeUInt32LE(0x06054b50, 0);
+    end.writeUInt16LE(count, 8);
+    end.writeUInt16LE(count, 10);
+    end.writeUInt32LE(offset - start, 12);
+    end.writeUInt32LE(start, 16);
+    write(end);
+    if (count > 0xffff || offset > 0xffffffff) throw Error("包太大，超出普通 zip 的上限");
+    return { count, bytes: offset };
+  } finally {
+    fs.closeSync(fd);
   }
-  const start = offset,
-    count = central.length / 2;
-  for (const part of central) write(part);
-  const end = Buffer.alloc(22);
-  end.writeUInt32LE(0x06054b50, 0);
-  end.writeUInt16LE(count, 8);
-  end.writeUInt16LE(count, 10);
-  end.writeUInt32LE(offset - start, 12);
-  end.writeUInt32LE(start, 16);
-  write(end);
-  fs.closeSync(fd);
-  if (count > 0xffff || offset > 0xffffffff) throw Error("包太大，超出普通 zip 的上限");
-  return { count, bytes: offset };
 }
 
 const version = JSON.parse(fs.readFileSync(path.join(ROOT, "package.json"), "utf8")).version;

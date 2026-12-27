@@ -154,6 +154,7 @@ module.exports = function createShell({ toolEnv }) {
         child.stdout.destroy();
         child.stderr.destroy();
       }, 1500);
+      timer.unref?.();
       child.once("close", () => clearTimeout(timer));
     });
     const forget = () => {

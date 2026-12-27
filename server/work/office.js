@@ -1,11 +1,17 @@
 // Office 编辑只改选中的 XML，其余 ZIP 局部记录（图、样式、关系）原样搬运，不解压也不重建。
 "use strict";
+const path = require("node:path");
 const { crc32, deflateRawSync, inflateRawSync } = require("node:zlib");
 const { isUtf8 } = require("node:buffer");
+const { stripTrailingWin } = require("../fs-names.js");
 const LIMIT = 8 * 1024 * 1024;
 const PART_LIMIT = 2 * 1024 * 1024;
 const invalid = () => Error("文档压缩结构不支持编辑");
-const extension = file => String(file).split(".").pop().toLowerCase();
+const extension = file =>
+  path
+    .extname(stripTrailingWin(String(file || "")))
+    .slice(1)
+    .toLowerCase();
 function officePart(ext, name, writing = false) {
   if (ext === "docx") return name === "word/document.xml";
   if (ext === "xlsx")

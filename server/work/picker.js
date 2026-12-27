@@ -113,12 +113,40 @@ ${PICKER_CS}
 }
 if ($picked) { Write-Output $picked }`;
 }
+function appleScriptString(value) {
+  const parts = [];
+  let chunk = "";
+  const flush = () => {
+    if (chunk) parts.push(`"${chunk}"`);
+    chunk = "";
+  };
+  for (const ch of String(value || "")) {
+    const code = ch.codePointAt(0);
+    if (ch === "\\") chunk += "\\\\";
+    else if (ch === '"') chunk += '\\"';
+    else if (ch === "\n") {
+      flush();
+      parts.push("linefeed");
+    } else if (ch === "\r") {
+      flush();
+      parts.push("return");
+    } else if (ch === "\t") {
+      flush();
+      parts.push("tab");
+    } else if (code < 0x20 || code === 0x7f) {
+      flush();
+      parts.push(`(character id ${code})`);
+    } else chunk += ch;
+  }
+  flush();
+  return parts.length ? parts.join(" & ") : '""';
+}
 // macOS：choose file 单选时给一个、多选时给一串，统一成一串再逐条转 POSIX 路径
 /** @param {{ title: string, current: string, files: boolean, multiple: boolean }} o */
 function appleScript({ title, current, files, multiple }) {
-  const from = current ? ` default location POSIX file ${JSON.stringify(current)}` : "";
+  const from = current ? ` default location POSIX file ${appleScriptString(current)}` : "";
   return [
-    `set picked to choose ${files ? "file" : "folder"} with prompt ${JSON.stringify(title)}${multiple ? " with multiple selections allowed" : ""}${from}`,
+    `set picked to choose ${files ? "file" : "folder"} with prompt ${appleScriptString(title)}${multiple ? " with multiple selections allowed" : ""}${from}`,
     "if class of picked is not list then set picked to {picked}",
     'set out to ""',
     "repeat with f in picked",
@@ -187,4 +215,4 @@ function pick({ files = false, multiple = false, current = "" } = {}) {
   });
 }
 
-module.exports = { pick, pickerScript };
+module.exports = { pick, pickerScript, appleScript };

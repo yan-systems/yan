@@ -26,6 +26,7 @@ function currentBundler() {
   return bundler;
 }
 const { sendJson, stamp, hostMatchesPort, pipeToResponse } = require("./server/http.js");
+const { debugOn } = require("./server/debug.js");
 const { stripTrailingWin } = require("./server/fs-names.js");
 const { bridgeStale: checkStale } = require("./server/stale.js");
 const createIdleTracker = require("./server/lifecycle.js");
@@ -100,7 +101,14 @@ function securityHeaders(req, res) {
 // 来源为 "null" 的一概不认：file:// 打开的页面是它，可任何网站嵌一个开了沙箱的 iframe 也是它，分不出来；
 // file:// 打开的页面因此接不上桥接，页面只提示去 http://127.0.0.1:端口 打开
 function allowedOrigin(origin) {
-  return /^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/i.test(origin || "");
+  if (!origin) return false;
+  try {
+    const url = new URL(origin),
+      port = Number(url.port || (url.protocol === "https:" ? 443 : 80));
+    return url.protocol === "http:" && ["127.0.0.1", "localhost"].includes(url.hostname.toLowerCase()) && port === PORT;
+  } catch {
+    return false;
+  }
 }
 // Host 头只认本机的这个端口：防 DNS 重绑定（判据在 server/http.js 的 hostMatchesPort，端口是 80 时也认不带端口的主机名）
 function trustedHost(req) {
@@ -121,13 +129,7 @@ function trustedWorkRequest(req) {
   const origin = req.headers.origin;
   // img / video 等浏览器 GET 通常不带 Origin，仍须按 Fetch Metadata 拒绝跨站与别的本机来源。
   if (!origin) return !req.headers["sec-fetch-site"] || ["same-origin", "none"].includes(req.headers["sec-fetch-site"]);
-  try {
-    const url = new URL(origin),
-      port = Number(url.port || (url.protocol === "https:" ? 443 : 80));
-    return url.protocol === "http:" && ["127.0.0.1", "localhost"].includes(url.hostname.toLowerCase()) && port === PORT;
-  } catch {
-    return false;
-  }
+  return allowedOrigin(origin);
 }
 let APP_VERSION = "";
 try {
@@ -185,6 +187,18 @@ function handleBootstrap(req, res) {
     }
   });
 }
+// 桥接全局忙态检查表：换存储根、更新与随页退出共用同一份清单
+const BUSY_CHECKS = [
+  { test: () => CHATS.working() > 0, reason: "有对话正在作答" },
+  { test: () => WORK.backgroundRunning(), reason: "有后台指令在跑" },
+  { test: () => WORK.shellRunning(), reason: "有指令正在执行" },
+  { test: () => ENV.busy(), reason: "环境正在准备或清空" },
+  { test: () => SKILLS.busy(), reason: "有技能作业还在跑" },
+  { test: () => CHECKPOINTS.busy(), reason: "有检查点作业还在跑" },
+  { test: () => STAGE.busy(), reason: "游目正在安装依赖" },
+  { test: () => VIDEO.busy(), reason: "有视频正在转封装" }
+];
+const firstBusy = () => BUSY_CHECKS.find(item => item.test())?.reason || "";
 // 存储根（默认 ~/.yan）：对话正作答、后台指令在跑、环境正准备或清空时不换
 // （这些模块要用 STORE 的路径才能建，等换位置那一下再问它们）
 const STORE = require("./server/store.js")({
@@ -193,9 +207,8 @@ const STORE = require("./server/store.js")({
   background: () => WORK.backgroundRunning(),
   environment: () => ENV.busy(),
   beforeMove: () => {
-    if (SKILLS.busy()) throw Error("有技能作业还在跑，等它结束再换");
-    if (CHECKPOINTS.busy()) throw Error("有检查点作业还在跑，等它结束再换");
-    if (STAGE.busy()) throw Error("游目正在安装依赖，等它结束再换");
+    const busy = firstBusy();
+    if (busy) throw Error(`${busy}，等它结束再换`);
     USAGE.flush();
     // 游目这类 MCP 服务的 cwd、浏览器配置目录、下载目录都在准备那一刻按旧根拼死，连接复用也不看根。
     // 拷贝前先收掉：进程放开 profile，下一次取工具清单按新根重新 prepare；否则浏览器照旧写旧根，
@@ -271,6 +284,7 @@ require("./server/headless.js").configure({ home: () => path.join(os.tmpdir(), `
 const MCP = require("./server/mcp/index.js")({
   version: APP_VERSION,
   toolEnv: ENV.apply,
+  route: STORE.scopedRoute,
   // 已落盘的设置是共享服务池的正本。旧页提交的工具清单不得替换它。
   configured: () => {
     const file = STORE.paths().config;
@@ -298,13 +312,8 @@ const UPDATE = require("./server/update.js").routes({
   storeRoot: () => STORE.paths().root,
   route: STORE.scopedRoute,
   busy: () => {
-    if (CHATS.working()) return "有对话正在作答，等答完再更新";
-    if (WORK.backgroundRunning()) return "有后台指令在跑，等它结束再更新";
-    if (ENV.busy()) return "环境正在准备或清空，等它结束再更新";
-    if (SKILLS.busy()) return "有技能作业还在跑，等它结束再更新";
-    if (CHECKPOINTS.busy()) return "有检查点作业还在跑，等它结束再更新";
-    if (STAGE.busy()) return "游目正在安装依赖，等它结束再更新";
-    return "";
+    const busy = firstBusy();
+    return busy ? `${busy}，等它结束再更新` : "";
   }
 });
 
@@ -354,14 +363,14 @@ function publicStaticTarget(requested) {
   const webPath = requested.replace(/\\/g, "/"),
     normalized = path.posix.normalize(webPath);
   if (normalized !== webPath || normalized.startsWith("../") || path.posix.isAbsolute(normalized)) return null;
-  const shared = normalized.startsWith("vendor/") || normalized.startsWith("i18n/");
-  // web/ 的真实路径须仍在 web/ 内；vendor/ 与 i18n/ 则按仓库根解析并检查。
-  const base = shared ? REAL_ROOT : REAL_PAGE_DIR;
-  const candidate = path.resolve(base, ...normalized.split("/"));
+  const shared = normalized.startsWith("vendor/") ? "vendor" : normalized.startsWith("i18n/") ? "i18n" : "";
+  // web/ 的真实路径须仍在 web/ 内；vendor/ 与 i18n/ 须各自留在仓库根下对应子目录内。
+  const base = shared ? path.join(REAL_ROOT, shared) : REAL_PAGE_DIR;
+  const candidate = shared ? path.resolve(REAL_ROOT, ...normalized.split("/")) : path.resolve(base, ...normalized.split("/"));
   if (!fs.existsSync(candidate)) return null;
   const file = fs.realpathSync(candidate),
     relative = path.relative(base, file);
-  if (!relative || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) return null;
+  if (!relative || relative === ".." || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) return null;
   const stat = fs.statSync(file);
   return stat.isFile() ? { file, stat } : null;
 }
@@ -434,10 +443,9 @@ function serveStatic(req, res) {
 }
 
 // YAN_DEBUG=1：把每个请求与异常断开都打到控制台，排查「页面说桥接没起」这类问题时用
-const DEBUG = /^(1|true|yes)$/i.test(String(process.env.YAN_DEBUG || ""));
 // 一次请求的分发：直接发来的与总线转进来的（server/bus.js）走同一套门禁与接口表
 async function dispatch(req, res) {
-  if (DEBUG) {
+  if (debugOn()) {
     console.log(`${stamp()} ${req.method} ${req.url} origin=${req.headers.origin || "-"}`);
     res.on("close", () => {
       if (!res.writableFinished) console.log(`${stamp()}   ↳ ${req.method} ${req.url} 连接在响应写完前断开`);
@@ -449,7 +457,12 @@ async function dispatch(req, res) {
       res.writeHead(421, { "Content-Type": "text/plain; charset=utf-8" });
       return res.end("只受理发往本机桥接地址的请求");
     }
-    const urlPath = new URL(req.url, `http://${HOST}`).pathname;
+    let urlPath = "";
+    try {
+      urlPath = new URL(req.url, `http://${HOST}`).pathname;
+    } catch {
+      return sendJson(res, 400, { error: "请求地址无效" });
+    }
     if (urlPath.startsWith("/api/") && req.headers[WEB.OUTBOUND_MARK] !== undefined)
       return sendJson(res, 403, { error: "桥接不受理自己转出的请求" });
     // 来源门禁对 /api/ 一视同仁：别的本机端口开的页面同样不认。引导会给出存储根与工作目录，
@@ -509,7 +522,7 @@ server.on("error", async (/** @type {NodeJS.ErrnoException} */ error) => {
   process.exit(1);
 });
 server.on("clientError", (/** @type {NodeJS.ErrnoException} */ error, socket) => {
-  if (DEBUG) console.log(`${stamp()} 客户端连接错误：${error.code || error.message}`);
+  if (debugOn()) console.log(`${stamp()} 客户端连接错误：${error.code || error.message}`);
   if (!socket.destroyed) socket.end("HTTP/1.1 400 Bad Request\r\n\r\n");
 });
 // 浏览器复用空闲连接的瞬间桥接恰好把它关掉，POST 会以「Failed to fetch」失败（GET 浏览器会自动重发，POST 不会）：
@@ -540,8 +553,7 @@ server.listen(PORT, HOST, () => {
   if (exitWithPage) {
     idle.touch();
     setInterval(() => {
-      if (!idle.idle() || WORK.backgroundRunning() || CHATS.working() || ENV.busy() || SKILLS.busy() || CHECKPOINTS.busy() || STAGE.busy())
-        return;
+      if (!idle.idle() || firstBusy()) return;
       USAGE.flush();
       console.log(`${stamp()} 页面都已关闭，桥接退出`);
       process.exit(0);

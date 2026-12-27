@@ -21,6 +21,16 @@ const { assertNotStorePath: assertNotStore } = require("./store-guard.js");
 const { stripIllegalNameChars } = require("../fs-names.js");
 const { replaceFileAsync } = require("../atomic.js");
 
+const LINK_FALLBACK_CODES = new Set(["EXDEV", "EPERM", "ENOSYS", "ENOTSUP", "EOPNOTSUPP"]);
+async function linkNoOverwrite(src, dest) {
+  try {
+    await fs.promises.link(src, dest);
+  } catch (error) {
+    if (!LINK_FALLBACK_CODES.has(error?.code)) throw error;
+    await fs.promises.copyFile(src, dest, fs.constants.COPYFILE_EXCL);
+  }
+}
+
 module.exports = function createArchive({
   archiveHome,
   playable,
@@ -323,22 +333,22 @@ module.exports = function createArchive({
         await assertNotStorePath(dir);
         return path.join(dir, `.yan-upload-${uniqueStamp()}.tmp`);
       }).catch(error => {
-        throw error.tooLarge ? Error(`单个文件不超过 ${ARCHIVE_FILE_LIMIT / 1048576} MB`) : error;
+        throw error.tooLarge ? Object.assign(Error(`单个文件不超过 ${ARCHIVE_FILE_LIMIT / 1048576} MB`), { status: 413 }) : error;
       });
       temp = received.file;
       if (storeRoot && storeRoot() !== boundStore) throw Error("存储位置已变化，请刷新页面后重试");
       const target = await placeFree(dir, name, async to => {
         await assertNotStorePath(to);
-        if (fs.existsSync(to)) throw Object.assign(Error("同名已在"), { code: "EEXIST" });
-        await replaceFileAsync(temp, to);
+        await linkNoOverwrite(temp, to);
       }).catch(error => {
         throw Error(describeFsError(error, name));
       });
+      await fs.promises.unlink(temp).catch(() => {});
       temp = "";
       sendJson(res, 200, await describeItem(root, target));
     } catch (error) {
       if (temp) fs.rmSync(temp, { force: true });
-      if (!res.headersSent) sendJson(res, 400, { error: failed(error) });
+      if (!res.headersSent) sendJson(res, error?.status === 413 ? 413 : 400, { error: failed(error) });
     }
   }
   // 取出：GET /api/archive/file?file=<绝对路径>，页面用它做缩略图、预览、置于案上与下载；?download=1 时让浏览器另存。
@@ -352,10 +362,15 @@ module.exports = function createArchive({
       const file = resolveFile(query.get("file")),
         name = path.basename(file),
         download = !!query.get("download");
-      await assertNotStorePath(file);
+      await assertNotStorePath(file).catch(error => {
+        throw Object.assign(error, { status: 403 });
+      });
       await sendFile(req, res, download ? file : await playable(req, file, name), { name, download });
     } catch (error) {
-      sendJson(res, 404, { error: failed(error) });
+      if (!res.headersSent) {
+        const status = Number.isInteger(error?.status) && error.status >= 400 && error.status < 600 ? error.status : 404;
+        sendJson(res, status, { error: failed(error) });
+      } else res.end();
     }
   }
   // 卷宗里的一项（文件或夹）：须在目录之内、不是根本身、不经链接出界；存储根里那几样与整个根也不动——
@@ -410,8 +425,18 @@ module.exports = function createArchive({
       name,
       async to => {
         await assertNotStorePath(to);
-        if (!sameFile && fs.existsSync(to)) throw Object.assign(Error(), { code: "EEXIST" });
-        await replaceFileAsync(from, to);
+        if (sameFile || stat.isDirectory()) {
+          if (!sameFile && fs.existsSync(to)) throw Object.assign(Error(), { code: "EEXIST" });
+          await replaceFileAsync(from, to);
+          return;
+        }
+        await linkNoOverwrite(from, to);
+        try {
+          await fs.promises.unlink(from);
+        } catch (error) {
+          await fs.promises.unlink(to).catch(() => {});
+          throw error;
+        }
       },
       renaming
     ).catch(error => {

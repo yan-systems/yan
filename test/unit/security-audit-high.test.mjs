@@ -147,7 +147,7 @@ test("archive 接口拒绝读取或创建存储根机密路径", async () => {
       };
       void archive["GET /api/archive/file"](req, res);
     });
-    assert.equal(getRes.status, 404);
+    assert.equal(getRes.status, 403);
     assert.match(getRes.text, /配置/);
 
     const mkdirRes = await invokeJson(archive["POST /api/archive/mkdir"], { root, name: "配置备份", exact: true });

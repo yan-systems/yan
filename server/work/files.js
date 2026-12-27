@@ -7,6 +7,7 @@ const path = require("node:path");
 const { jsonRoute, requestSignal } = require("../http.js");
 const { fetchPublicResponse, readLimitedBytes } = require("../web.js");
 const { describeFsError, clampNumber, canonicalPath, pathIsInside } = require("./paths.js");
+const { stripIllegalNameChars, isReservedWinName } = require("../fs-names.js");
 const { decodeText, encodeText, countLines, splitLines, changeHunks, nearestPassage } = require("./text.js");
 const writeTextAtomic = require("./atomic.js");
 const { readOffice, patchOffice } = require("./office.js");
@@ -257,16 +258,20 @@ module.exports = function createFiles(work) {
       if (output.length > maxBytes) throw Error("单个文件不超过 32 MB");
       await verify();
       const before = fingerprint(raw);
-      await writeTextAtomic(file, output, signal, async () => {
-        await verify();
-        const current = await fs.promises.readFile(file).catch(error => {
-          if (error.code === "ENOENT") return null;
-          throw error;
+      try {
+        await writeTextAtomic(file, output, signal, async () => {
+          await verify();
+          const current = await fs.promises.readFile(file).catch(error => {
+            if (error.code === "ENOENT") return null;
+            throw error;
+          });
+          return !!current && fingerprint(current) === before;
         });
-        return !!current && fingerprint(current) === before;
-      }).catch(error => {
-        throw Error(describeFsError(error, String(body.path)));
-      });
+      } catch (error) {
+        if (error.code !== "YAN_STALE") throw Error(describeFsError(error, String(body.path)));
+        const now = await fs.promises.readFile(file).catch(() => null);
+        return { stale: true, path: shownPath(workdir, file), sig: now ? fingerprint(now) : "", missing: !now };
+      }
       const line = source.slice(0, source.indexOf(needle)).split(/\r?\n/).length;
       // 读过之后被别人改过、要改的这段原文却还对得上：照改（原文比对已兜住这一处），捎回改前的指纹，页面据此说是谁动过、别处的现状它没看过
       return {
@@ -308,12 +313,9 @@ module.exports = function createFiles(work) {
     let target = await targetOf(workdir, { ...body, path: given || "." }, { write: true });
     const stat = await fs.promises.stat(target).catch(() => null);
     if (!given || /[\\/]$/.test(given) || stat?.isDirectory()) {
-      // 网址末段解码后可能是「../」「..」或带 Windows 不许的字符：取最后一段、去掉怪字符，. 与 .. 一律换成默认名，不能借它落到目录外
-      const base = path
-        .basename(fromUrl)
-        .replace(/[<>:"|?*\u0000-\u001f]/g, "_")
-        .trim();
-      target = path.join(target, base && base !== "." && base !== ".." ? base : "下载文件");
+      // 网址末段解码后可能是「../」「..」、保留设备名或带 Windows 不许的字符：取最后一段、去掉怪字符，. / .. / 保留名一律换成默认名
+      const base = stripIllegalNameChars(path.basename(fromUrl), "_").trim();
+      target = path.join(target, base && base !== "." && base !== ".." && !isReservedWinName(base) ? base : "下载文件");
       target = await targetOf(workdir, { ...body, path: target }, { write: true });
     }
     return target;
