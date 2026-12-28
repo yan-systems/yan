@@ -56,7 +56,7 @@ test("globCovers 字符类：拦下 [配]置.json / 配置.js[o]n / [!a]置.json
 
 test("storeTreeWhy 按调用点跟踪 cwd：变量与 -ArgumentList 脚本在 cd ../.. 后拦截，cd sub 下放行", () => {
   assert.match(screenStoreCommand("$s = 'Remove-Item -Recurse .yan'; cd ../.. && powershell -c $s", WIN_ROOT, WIN_WORK) || "", /拒绝/);
-  assert.match(screenStoreCommand('$s = \'Remove-Item -Recurse .yan\'; cd ../.. && powershell -c "$s"', WIN_ROOT, WIN_WORK) || "", /拒绝/);
+  assert.match(screenStoreCommand("$s = 'Remove-Item -Recurse .yan'; cd ../.. && powershell -c \"$s\"", WIN_ROOT, WIN_WORK) || "", /拒绝/);
   assert.match(
     screenStoreCommand(
       "$a = @('-Command', 'Remove-Item -Recurse .yan'); cd ../..; Start-Process powershell -ArgumentList $a",
