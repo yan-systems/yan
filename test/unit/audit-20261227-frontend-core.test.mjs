@@ -532,9 +532,7 @@ test("preview-runtime：loadLib 使用 Object.hasOwn 并清理失败缓存；app
           head: makeNode("head"),
           body: makeNode("body"),
           querySelectorAll: sel =>
-            sel === "script" && lib
-              ? [{ type: "text/javascript", textContent: "", getAttribute: () => `yan:${lib}` }]
-              : []
+            sel === "script" && lib ? [{ type: "text/javascript", textContent: "", getAttribute: () => `yan:${lib}` }] : []
         };
       }
     },
@@ -713,19 +711,44 @@ test("runDelegate：helperHistory 超过窗口一半时用 summarize 折叠更�
     name: "delegate",
     title: "h",
     status: "done",
-    sub: { id: "sub1", helper: "sub1", task: "甲".repeat(300), report: "回甲".repeat(100), content: "", reasoning: "", steps: [], status: "complete" }
+    sub: {
+      id: "sub1",
+      helper: "sub1",
+      task: "甲".repeat(300),
+      report: "回甲".repeat(100),
+      content: "",
+      reasoning: "",
+      steps: [],
+      status: "complete"
+    }
   };
   const run2 = {
     id: "r2",
     name: "delegate",
     title: "h",
     status: "done",
-    sub: { id: "sub2", helper: "sub1", task: "乙".repeat(300), report: "回乙".repeat(100), content: "", reasoning: "", steps: [], status: "complete" }
+    sub: {
+      id: "sub2",
+      helper: "sub1",
+      task: "乙".repeat(300),
+      report: "回乙".repeat(100),
+      content: "",
+      reasoning: "",
+      steps: [],
+      status: "complete"
+    }
   };
   const run3 = { id: "r3", name: "helper", title: "h", status: "running" };
   const host = { id: "a1", role: "assistant", content: "", status: "complete", steps: [run1, run2, run3] };
   const c = { id: "c1", profileId: "p1", messages: [host], forks: [], threads: [] };
-  const out = await f.runDelegate(run3, { title: "h", task: "第三趟" }, { conversation: c, assistant: host, signal: new AbortController().signal }, { id: "p1", contextWindow: 400 }, run2, () => {});
+  const out = await f.runDelegate(
+    run3,
+    { title: "h", task: "第三趟" },
+    { conversation: c, assistant: host, signal: new AbortController().signal },
+    { id: "p1", contextWindow: 400 },
+    run2,
+    () => {}
+  );
   assert.equal(out.ok, true);
   assert.equal(summarizeCalls.length, 1);
   assert.match(summarizeCalls[0], /\[折\]/);
