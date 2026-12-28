@@ -283,8 +283,9 @@ function metaBoxValid(left, top, right, bottom) {
   return Number.isFinite(w) && Number.isFinite(h) && w > 0 && h > 0 && w <= 1e7 && h <= 1e7;
 }
 /** 统一的 GDI -> SVG 上下文：WMF 与 EMF 共用坐标系、对象状态、文本、位图、路径与裁剪
- * @param {{ left: number, top: number, right: number, bottom: number } | null} initialBox */
-function createMetaSvgContext(initialBox) {
+ * @param {{ left: number, top: number, right: number, bottom: number } | null} initialBox
+ * @param {{ deviceBox?: boolean, dpi?: number }} [options] */
+function createMetaSvgContext(initialBox, { deviceBox = false, dpi = 0 } = {}) {
   const makeState = () => ({
     winOrgX: 0,
     winOrgY: 0,
@@ -360,7 +361,9 @@ function createMetaSvgContext(initialBox) {
       ly = m.eM12 * x + m.eM22 * y + m.eDy;
     }
     if (state.winExtX && state.vpExtX) lx = ((lx - state.winOrgX) * state.vpExtX) / state.winExtX + state.vpOrgX;
+    else lx = lx - state.winOrgX + state.vpOrgX;
     if (state.winExtY && state.vpExtY) ly = ((ly - state.winOrgY) * state.vpExtY) / state.winExtY + state.vpOrgY;
+    else ly = ly - state.winOrgY + state.vpOrgY;
     return [lx, ly];
   };
   const scaleX = () => {
@@ -721,6 +724,11 @@ function createMetaSvgContext(initialBox) {
       // 整张元文件只包了一幅无裁切无遮罩的 DIB：直接交出 BMP，清晰且省一层 SVG
       if (drawnCount === 1 && singleBitmap.current && !singleBitmap.current.cropped) return singleBitmap.current.url;
       let box = initialBox && metaBoxValid(initialBox.left, initialBox.top, initialBox.right, initialBox.bottom) ? initialBox : null;
+      if (box && !deviceBox && !(state.winExtX && state.vpExtX)) {
+        const bw = box.right - box.left,
+          bh = box.bottom - box.top;
+        box = { left: state.vpOrgX, top: state.vpOrgY, right: state.vpOrgX + bw, bottom: state.vpOrgY + bh };
+      }
       if (!box && headerBox && metaBoxValid(headerBox.left, headerBox.top, headerBox.right, headerBox.bottom)) box = headerBox;
       if (!box && Number.isFinite(minX) && maxX > minX && maxY > minY) {
         const pad = Math.max(1, Math.max(maxX - minX, maxY - minY) * 0.02);
@@ -729,7 +737,11 @@ function createMetaSvgContext(initialBox) {
       if (!box) return null;
       const w = box.right - box.left,
         h = box.bottom - box.top,
-        svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${metaFmt(box.left)} ${metaFmt(box.top)} ${metaFmt(w)} ${metaFmt(h)}" width="${metaFmt(Math.min(2048, w))}" height="${metaFmt(Math.min(2048, h))}">${defs.length ? `<defs>${defs.join("")}</defs>` : ""}${parts.join("")}</svg>`;
+        useDpi = dpi > 0 && (w / dpi) * 96 >= 1 && (h / dpi) * 96 >= 1,
+        rawW = useDpi ? (w / dpi) * 96 : w,
+        rawH = useDpi ? (h / dpi) * 96 : h,
+        fit = Math.min(1, 2048 / Math.max(rawW, rawH)),
+        svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${metaFmt(box.left)} ${metaFmt(box.top)} ${metaFmt(w)} ${metaFmt(h)}" width="${metaFmt(rawW * fit)}" height="${metaFmt(rawH * fit)}">${defs.length ? `<defs>${defs.join("")}</defs>` : ""}${parts.join("")}</svg>`;
       return `data:image/svg+xml;base64,${metaBytesToBase64(new TextEncoder().encode(svg))}`;
     }
   };
@@ -740,13 +752,17 @@ function wmfToDataUrl(bytes) {
   if (!bytes || bytes.length < 18) return null;
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   let offset = 0,
-    initialBox = null;
+    initialBox = null,
+    dpi = 0;
   if (bytes.length >= 40 && view.getUint32(0, true) === 0x9ac6cdd7) {
     const l = view.getInt16(6, true),
       t = view.getInt16(8, true),
       r = view.getInt16(10, true),
       b = view.getInt16(12, true);
-    if (metaBoxValid(l, t, r, b)) initialBox = { left: l, top: t, right: r, bottom: b };
+    if (metaBoxValid(l, t, r, b)) {
+      initialBox = { left: l, top: t, right: r, bottom: b };
+      dpi = view.getUint16(14, true);
+    }
     offset = 22;
   }
   const type = view.getUint16(offset, true),
@@ -754,7 +770,7 @@ function wmfToDataUrl(bytes) {
     version = view.getUint16(offset + 4, true);
   if ((type !== 1 && type !== 2) || headerSize < 9 || (version !== 0x0100 && version !== 0x0300)) return null;
   offset += headerSize * 2;
-  const ctx = createMetaSvgContext(initialBox);
+  const ctx = createMetaSvgContext(initialBox, { dpi });
   let headerBox = null,
     count = 0;
   const readPoints = (at, n, end) => {
@@ -804,10 +820,10 @@ function wmfToDataUrl(bytes) {
           ctx.state.winExtX = view.getInt16(p + 2, true);
           if (!headerBox && !initialBox && ctx.state.winExtX > 0 && ctx.state.winExtY > 0)
             headerBox = {
-              left: ctx.state.winOrgX,
-              top: ctx.state.winOrgY,
-              right: ctx.state.winOrgX + ctx.state.winExtX,
-              bottom: ctx.state.winOrgY + ctx.state.winExtY
+              left: ctx.state.vpOrgX,
+              top: ctx.state.vpOrgY,
+              right: ctx.state.vpOrgX + ctx.state.winExtX,
+              bottom: ctx.state.vpOrgY + ctx.state.winExtY
             };
         }
         break;
@@ -1094,7 +1110,7 @@ function emfToDataUrl(bytes) {
       right: view.getInt32(16, true),
       bottom: view.getInt32(20, true)
     },
-    ctx = createMetaSvgContext(metaBoxValid(bounds.left, bounds.top, bounds.right, bounds.bottom) ? bounds : null);
+    ctx = createMetaSvgContext(metaBoxValid(bounds.left, bounds.top, bounds.right, bounds.bottom) ? bounds : null, { deviceBox: true });
   let offset = 0,
     count = 0,
     inPath = false,

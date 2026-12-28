@@ -218,6 +218,50 @@ test("标准无 Aldus 头 WMF 按 SetWindowExt 与图形边界生成 SVG", () =>
   assert.match(svg, /<rect /);
 });
 
+test("Aldus DPI 与宽幅图元按比例定宽高，不把公式纵向拉变形", () => {
+  const rec = (func, payload) => {
+    const b = Buffer.from(payload),
+      total = 6 + b.length + (b.length & 1),
+      out = Buffer.alloc(total);
+    out.writeUInt32LE(total / 2, 0);
+    out.writeUInt16LE(func, 4);
+    b.copy(out, 6);
+    return out;
+  };
+  const body = Buffer.concat([rec(0x041b, [400, 1, 200, 48, 20, 0, 20, 0]), rec(0x0000, [])]);
+  const aldus = Buffer.alloc(22);
+  aldus.writeUInt32LE(0x9ac6cdd7, 0);
+  aldus.writeInt16LE(12960, 10);
+  aldus.writeInt16LE(448, 12);
+  aldus.writeUInt16LE(2304, 14);
+  const std = Buffer.alloc(18);
+  std.writeUInt16LE(1, 0);
+  std.writeUInt16LE(9, 2);
+  std.writeUInt16LE(0x0300, 4);
+  std.writeUInt32LE((18 + body.length) / 2, 6);
+  const svg = decodeSvg(f.metafileToDataUrl(new Uint8Array(Buffer.concat([aldus, std, body])), "wmf"));
+  assert.match(svg, /viewBox="0 0 12960 448" width="540" height="18\.67"/);
+});
+
+test("EMF 只设 WindowOrg/WindowExt 未设 ViewportExt 时仍减去 WindowOrg 对齐 rclBounds", () => {
+  const wExt = Buffer.alloc(8);
+  wExt.writeInt32LE(179, 0);
+  wExt.writeInt32LE(-102, 4);
+  const wOrg = Buffer.alloc(8);
+  wOrg.writeInt32LE(295, 0);
+  wOrg.writeInt32LE(133, 4);
+  const rect = Buffer.alloc(16);
+  rect.writeInt32LE(297, 0);
+  rect.writeInt32LE(153, 4);
+  rect.writeInt32LE(404, 8);
+  rect.writeInt32LE(215, 12);
+  const svg = decodeSvg(
+    f.metafileToDataUrl(buildEmf([emfRecord(9, wExt), emfRecord(10, wOrg), emfRecord(43, rect)], [2, 2, 172, 101]), "emf")
+  );
+  assert.match(svg, /viewBox="2 2 170 99" width="170" height="99"/);
+  assert.match(svg, /<rect x="2" y="20" width="107" height="62"/);
+});
+
 test("混合 WMF（DIB + 矢量线）输出内嵌 BMP 的 SVG", () => {
   const dib = makeDib2x2();
   const params = Buffer.alloc(22 + dib.length);
