@@ -290,7 +290,9 @@ test("20-backup exportData：413 分块 base64 兜底（含文本 >64MB 与二�
     if (url === "/api/files/get") {
       const body = JSON.parse(options.body);
       if (body.id === "big-bin" && body.meta)
-        return Response.json({ record: { id: "big-bin", kind: "file", name: "大文件.bin", mime: "application/octet-stream", size: binSize } });
+        return Response.json({
+          record: { id: "big-bin", kind: "file", name: "大文件.bin", mime: "application/octet-stream", size: binSize }
+        });
       if (body.id === "big-bin" || body.id === "big-text") return Response.json({ error: "附件过大" }, { status: 413 });
       return Response.json({ record: null }, { status: 404 });
     }
