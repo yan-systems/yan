@@ -90,6 +90,46 @@ writeFileSync(
       <w:sectPr/></w:body></w:document>`
   })
 );
+// 另造一份带合法 WMF 矢量图与紧贴中文标点加粗的 docx：在真实浏览器里确认 SVG data: 地址画得出来、**【…】**由 真变粗
+const WMF_DEMO = (() => {
+  const rec = (func, payload) => {
+    const b = Buffer.from(payload),
+      total = 6 + b.length + (b.length & 1),
+      out = Buffer.alloc(total);
+    out.writeUInt32LE(total / 2, 0);
+    out.writeUInt16LE(func, 4);
+    b.copy(out, 6);
+    return out;
+  };
+  const rect = Buffer.alloc(8);
+  rect.writeInt16LE(40, 0);
+  rect.writeInt16LE(120, 2);
+  rect.writeInt16LE(4, 4);
+  rect.writeInt16LE(4, 6);
+  const body = Buffer.concat([rec(0x041b, rect), rec(0x0000, [])]);
+  const aldus = Buffer.alloc(22);
+  aldus.writeUInt32LE(0x9ac6cdd7, 0);
+  aldus.writeInt16LE(128, 10);
+  aldus.writeInt16LE(48, 12);
+  aldus.writeInt16LE(96, 14);
+  const std = Buffer.alloc(18);
+  std.writeUInt16LE(1, 0);
+  std.writeUInt16LE(9, 2);
+  std.writeUInt16LE(0x0300, 4);
+  std.writeUInt32LE((18 + body.length) / 2, 6);
+  return Buffer.concat([aldus, std, body]);
+})();
+writeFileSync(
+  `${ARCHIVE}/图元与加粗.docx`,
+  zip({
+    "word/_rels/document.xml.rels": rels({ rId1: ["image", "media/image1.wmf"] }),
+    "word/media/image1.wmf": WMF_DEMO,
+    "word/document.xml": `<w:document ${W} ${R} xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"><w:body>
+      <w:p>${run("【转换结果分析】", "<w:b/>")}${run("由逻辑转换仪生成的真值表可见。")}</w:p>
+      <w:p><w:r><w:drawing><wp:inline><wp:docPr id="1" name="图 1" descr="图元公式"/><a:graphic><a:graphicData><a:blip r:embed="rId1"/></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>
+      <w:sectPr/></w:body></w:document>`
+  })
+);
 // xlsx：两张表，名字经 workbook.xml 与 rels 对上；第一行 A1、C1 之间空一格，C 列的字要落在第三列
 const S = `xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"`;
 writeFileSync(
@@ -288,6 +328,24 @@ check(
   "docx images: drawn from the original with their caption; a format the browser can't draw leaves a line",
   docx.img.join() === "销量走势|data:image/png|1" && docx.emf,
   JSON.stringify(docx)
+);
+await closeViewer();
+
+await open("图元与加粗.docx");
+const metaBold = JSON.parse(
+  await evalJs(
+    `(s => JSON.stringify({ bold: s.querySelector("p strong")?.textContent, rawStars: s.textContent.includes("**"), img: [...s.querySelectorAll("img")].map(i => i.alt + "|" + i.src.slice(0, 19) + "|" + i.naturalWidth), fallback: s.textContent.includes("预览不了") }))(document.querySelector("#fileViewerStage"))`
+  )
+);
+check(
+  "docx: WMF metafile renders as SVG image in browser and CJK-punct bold renders without raw **",
+  metaBold.bold === "【转换结果分析】" &&
+    !metaBold.rawStars &&
+    !metaBold.fallback &&
+    metaBold.img.length === 1 &&
+    metaBold.img[0].startsWith("图元公式|data:image/svg+xml;|") &&
+    Number(metaBold.img[0].split("|")[2]) > 0,
+  JSON.stringify(metaBold)
 );
 await closeViewer();
 

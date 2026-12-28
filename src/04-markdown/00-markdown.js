@@ -67,6 +67,90 @@ function setupMarkdown() {
       return escapeHtml(token.raw);
     }
   };
+  // 中文/日韩语境里常见的「**【标题】**正文」「**注意：**请」「控糖**58%**由」贴着标点而不留空格：
+  // CommonMark 的左右翼规则把「】**由」判作左翼开符，既不变粗，连排几处时还会把中间的字反着加粗。
+  // 只放宽 * 的左右翼（_ 仍严格照 CommonMark，免得 snake_case 误伤）：标点外侧紧贴 CJK 字，或本身是 CJK 全角标点时也认作开/闭。
+  const emPunct = /[\p{P}\p{S}]/u,
+    emSpace = /\s/u,
+    emCjk = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u,
+    emCjkPunct = /[\u3001-\u303F\uFE10-\uFE1F\uFE30-\uFE4F\uFF01-\uFF0F\uFF1A-\uFF20\uFF3B-\uFF40\uFF5B-\uFF65]/u;
+  const charBefore = (text, index) => {
+    if (index <= 0) return "";
+    const code = text.charCodeAt(index - 1);
+    if (code >= 0xdc00 && code <= 0xdfff && index >= 2) {
+      const hi = text.charCodeAt(index - 2);
+      if (hi >= 0xd800 && hi <= 0xdbff) return text.slice(index - 2, index);
+    }
+    return text[index - 1];
+  };
+  const charAfter = (text, index) => (index >= text.length ? "" : String.fromCodePoint(text.codePointAt(index)));
+  const isEscapedAt = (text, index) => {
+    let slashes = 0;
+    for (let i = index - 1; i >= 0 && text.charCodeAt(i) === 92; i--) slashes++;
+    return (slashes & 1) === 1;
+  };
+  const astFlank = (prev, next) => {
+    const prevSpace = !prev || emSpace.test(prev),
+      nextSpace = !next || emSpace.test(next),
+      prevPunct = !!prev && emPunct.test(prev),
+      nextPunct = !!next && emPunct.test(next);
+    return {
+      canOpen: !nextSpace && (!nextPunct || prevSpace || prevPunct || emCjk.test(prev) || emCjkPunct.test(next)),
+      canClose: !prevSpace && (!prevPunct || nextSpace || nextPunct || emCjk.test(next) || emCjkPunct.test(prev))
+    };
+  };
+  const cjkAstEmStrong = function (src, maskedSrc, prevChar = "") {
+    if (!src.startsWith("*")) return marked.Tokenizer.prototype.emStrong.call(this, src, maskedSrc, prevChar);
+    let openLen = 0;
+    while (src.charCodeAt(openLen) === 42) openLen++;
+    const openerPrev = charBefore(prevChar, prevChar.length),
+      opener = astFlank(openerPrev, charAfter(src, openLen));
+    if (!opener.canOpen) return undefined;
+    const tail = maskedSrc.length >= src.length ? maskedSrc.slice(maskedSrc.length - src.length) : src,
+      sameChar = openerPrev === "*";
+    let remain = openLen,
+      extra = 0;
+    for (let i = openLen; i < tail.length; ) {
+      if (tail.charCodeAt(i) !== 42 || isEscapedAt(tail, i)) {
+        i++;
+        continue;
+      }
+      let end = i;
+      while (tail.charCodeAt(end) === 42) end++;
+      const closeLen = end - i,
+        closer = astFlank(charBefore(tail, i), charAfter(tail, end));
+      if (closer.canOpen && !closer.canClose) {
+        remain += closeLen;
+        i = end;
+        continue;
+      }
+      if (closer.canOpen && closer.canClose) {
+        if ((opener.canClose || closer.canOpen) && (openLen + closeLen) % 3 === 0 && (openLen % 3 !== 0 || closeLen % 3 !== 0)) {
+          extra += closeLen;
+          i = end;
+          continue;
+        }
+        if (sameChar) break;
+      } else if (!closer.canClose) {
+        i = end;
+        continue;
+      }
+      remain -= closeLen;
+      if (remain > 0) {
+        i = end;
+        continue;
+      }
+      const used = Math.min(closeLen, closeLen + remain + extra),
+        raw = src.slice(0, i + used);
+      if (Math.min(openLen, used) % 2) {
+        const inner = raw.slice(1, -1);
+        return { type: "em", raw, text: inner, tokens: this.lexer.inlineTokens(inner) };
+      }
+      const inner = raw.slice(2, -2);
+      return { type: "strong", raw, text: inner, tokens: this.lexer.inlineTokens(inner) };
+    }
+    return undefined;
+  };
   marked.use({
     gfm: true,
     breaks: true,
@@ -76,6 +160,7 @@ function setupMarkdown() {
       del(src) {
         return src.startsWith("~~") ? false : undefined;
       },
+      emStrong: cjkAstEmStrong,
       // 链接与图片的目标从原文取回：放在分词这一层，渲染和记成品（只分词，见 22-changes.js）拿到的是同一条路。\( \) 仍算转义，那是配平括号的写法
       link(src) {
         const token = marked.Tokenizer.prototype.link.call(this, src),
