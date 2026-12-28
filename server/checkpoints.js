@@ -376,8 +376,7 @@ module.exports = function createCheckpoints({ home, skip = () => [], deleted = (
   function readIndex(file) {
     const raw = readJsonFile(file, null),
       out = Object.create(null);
-    if (raw && typeof raw === "object" && !Array.isArray(raw))
-      for (const [key, value] of Object.entries(raw)) out[key] = value;
+    if (raw && typeof raw === "object" && !Array.isArray(raw)) for (const [key, value] of Object.entries(raw)) out[key] = value;
     return out;
   }
   // ---------- 记下此刻 ----------

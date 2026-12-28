@@ -5,6 +5,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import http from "node:http";
+import { pathToFileURL } from "node:url";
 import { Readable } from "node:stream";
 import { EventEmitter } from "node:events";
 import { createRequire } from "node:module";
@@ -185,10 +186,7 @@ test("archive：put/move 硬链接回退 COPYFILE_EXCL 不静默覆盖，move �
       return origUnlink(target);
     };
     try {
-      const mv = await invokeRaw(
-        routes["POST /api/archive/move"],
-        JSON.stringify({ root: archiveDir, path: "src.txt", name: "dst.txt" })
-      );
+      const mv = await invokeRaw(routes["POST /api/archive/move"], JSON.stringify({ root: archiveDir, path: "src.txt", name: "dst.txt" }));
       assert.equal(mv.status, 400);
       assert.equal(fs.existsSync(path.join(archiveDir, "src.txt")), true);
       assert.equal(fs.existsSync(path.join(archiveDir, "dst.txt")), false);
@@ -236,7 +234,7 @@ test("stage：raw 拒存储根配置备份下的 .md 返回 403，docpage 文件
   try {
     const rawRes = await invokeRaw(stage.routes["GET /api/stage/raw"], "", {
       method: "GET",
-      url: `/api/stage/raw?url=${encodeURIComponent("file:///" + secretDoc.replace(/\\/g, "/"))}`
+      url: `/api/stage/raw?url=${encodeURIComponent(pathToFileURL(secretDoc).href)}`
     });
     assert.equal(rawRes.status, 403, rawRes.text);
 
@@ -330,7 +328,8 @@ test("work/files：editHandler 在替换前原件变更时返回 stale: true；d
 });
 
 test("http：fileMime 剥离 Windows 尾点/空格，receiveUpload 超限回 HTTP 413 而不掐断连接", async () => {
-  assert.equal(fileMime("evil.HTML. "), "text/plain; charset=utf-8");
+  assert.equal(fileMime("evil.HTML. "), process.platform === "win32" ? "text/plain; charset=utf-8" : "application/octet-stream");
+  assert.equal(fileMime("evil.HTML"), "text/plain; charset=utf-8");
   assert.equal(fileMime("README"), "application/octet-stream");
   assert.equal(fileMime(".gitignore"), "application/octet-stream");
 

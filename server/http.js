@@ -237,7 +237,10 @@ const FILE_MIME = {
   mkv: "video/x-matroska"
 };
 function fileMime(name) {
-  const extension = path.extname(stripTrailingWin(String(name || ""))).slice(1).toLowerCase();
+  const extension = path
+    .extname(stripTrailingWin(String(name || "")))
+    .slice(1)
+    .toLowerCase();
   if (["html", "htm", "xml", "js", "mjs", "cjs"].includes(extension)) return "text/plain; charset=utf-8";
   return FILE_MIME[extension] || "application/octet-stream";
 }
