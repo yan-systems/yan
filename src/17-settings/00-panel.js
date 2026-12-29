@@ -336,7 +336,7 @@ function appearanceSettingsHtml() {
   )}${fontRow(s.font)}<div class="setting-row"><div class="setting-copy"><strong>${t(`印色`)}</strong><small>${t(`界面中的点睛之色`)}</small></div><div class="segmented accent-segmented">${["#9b5540", "#536d62", "#5c6386", "#75644f"].map(v => `<button data-setting="accent" data-value="${v}" class="${(s.accent || "#9b5540") === v ? "active" : ""}" style="color:${v}">●</button>`).join("")}</div></div>`;
 }
 // 字体一行：每个钮用自己那种字写自己的名字，一眼看出气质
-function fontRow(active = "mixed") {
+function fontRow(active = "kai") {
   const items = [
     ["mixed", t("混排")],
     ["latin", t("罗马")],
@@ -345,7 +345,7 @@ function fontRow(active = "mixed") {
     ["kai", t("楷体")],
     ["fangsong", t("仿宋")]
   ];
-  return `<div class="setting-row"><div class="setting-copy"><strong>${t(`字体`)}</strong><small>${t(`答复与标题用的字`)}</small></div><div class="segmented font-segmented">${items.map(([v, label]) => `<button data-setting="font" data-value="${v}" data-font="${v}" class="${(active || "mixed") === v ? "active" : ""}">${label}</button>`).join("")}</div></div>`;
+  return `<div class="setting-row"><div class="setting-copy"><strong>${t(`字体`)}</strong><small>${t(`答复与标题用的字`)}</small></div><div class="segmented font-segmented">${items.map(([v, label]) => `<button data-setting="font" data-value="${v}" data-font="${v}" class="${(active || "kai") === v ? "active" : ""}">${label}</button>`).join("")}</div></div>`;
 }
 function segmentRow(title, desc, key, items, active) {
   return `<div class="setting-row"><div class="setting-copy"><strong>${title}</strong><small>${desc}</small></div><div class="segmented">${items.map(([v, label]) => `<button data-setting="${key}" data-value="${v}" class="${String(active) === String(v) ? "active" : ""}">${label}</button>`).join("")}</div></div>`;

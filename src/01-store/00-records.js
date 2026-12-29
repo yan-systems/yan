@@ -37,7 +37,7 @@ const defaultStore = {
     theme: "light",
     inkMotion: "system",
     compactTrail: false,
-    font: "mixed",
+    font: "kai",
     accent: "",
     activeProfileId: "",
     presets: [],

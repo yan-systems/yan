@@ -10,11 +10,37 @@ const ROOT = path.join(import.meta.dirname, "..", "..");
 const { McpClient } = require("../../server/mcp/client.js");
 const { createTransport } = require("../../server/mcp/transports.js");
 
-test("默认外观设置：accent 留空以走明暗主题令牌，inkMotion 默认随系统", () => {
+test("默认外观设置：accent 留空以走明暗主题令牌，inkMotion 默认随系统，字体默认楷体", () => {
   const { defaults } = load(["defaults: () => defaultStore"]);
   const d = defaults();
   assert.equal(d.settings.accent, "");
   assert.equal(d.settings.inkMotion, "system");
+  assert.equal(d.settings.font, "kai");
+});
+
+test("字体设置的默认档是楷体：没选过的行落在楷体上，认不得的字体照楷体画", () => {
+  const { row, fallback } = load([
+    `row: () => fontRow(),
+     fallback: () => {
+       store.settings.font = "没这一档";
+       applyAppearance();
+       return document.documentElement.dataset.font;
+     }`
+  ]);
+  const prevGetComputed = globalThis.getComputedStyle;
+  globalThis.getComputedStyle = () => ({ getPropertyValue: () => "" });
+  try {
+    assert.match(row(), /data-setting="font" data-value="kai" data-font="kai" class="active"/);
+    assert.equal(fallback(), "kai");
+    // 开页时 theme-boot 也得认「混排」，否则选过混排的会先按 :root 的楷体画一下
+    assert.match(
+      fs.readFileSync(path.join(ROOT, "web/theme-boot.js"), "utf8"),
+      /\["mixed", "sans", "serif", "kai", "fangsong", "latin"\]\.includes\(settings\.font\)/
+    );
+  } finally {
+    if (prevGetComputed === undefined) delete globalThis.getComputedStyle;
+    else globalThis.getComputedStyle = prevGetComputed;
+  }
 });
 
 test("applyAppearance 对默认或空印色移除行内 --accent，自定义印色才写入", () => {

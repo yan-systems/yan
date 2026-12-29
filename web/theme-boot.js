@@ -39,8 +39,8 @@ const bridgeGated = () => document.documentElement.dataset.bridge === "waiting";
     html.dataset.season = md >= 1107 || md < 204 ? "winter" : md < 505 ? "spring" : md < 807 ? "summer" : "autumn";
     html.dataset.inkMotion = motionOff ? "off" : "on";
     if (settings.accent && settings.accent !== "#9b5540") html.style.setProperty("--accent", settings.accent);
-    // 字体栈统一定义在 styles/00-base.css 的 :root[data-font="..."]，这里只写属性
-    if (["sans", "serif", "kai", "fangsong", "latin"].includes(settings.font)) html.dataset.font = settings.font;
+    // 字体栈统一定义在 styles/00-base.css 的 :root[data-font="..."]，这里只写属性（:root 的底是默认的楷体，选过的也要写上，含混排）
+    if (["mixed", "sans", "serif", "kai", "fangsong", "latin"].includes(settings.font)) html.dataset.font = settings.font;
     // 侧栏上次是收着的就先收着（宽屏才记；见 toggleSidebar），免得开页先展开再缩回去
     if (localStorage.getItem("yan-sidebar") === "collapsed" && innerWidth > 760) html.dataset.sidebar = "collapsed";
   } catch {}
