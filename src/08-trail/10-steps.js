@@ -171,13 +171,13 @@ function delegateSubState(step) {
 const stepPaints = new WeakMap();
 // 步骤按 id 就地更新：没变的节点一律不动（转圈不重启、已展开的结果不跳）；新步骤淡入上移，结果首次出现或状态翻转时只让那一条轻浮。
 // 主行迹与帮手的时间线都走这里；差遣卡片本身不整张换，交给 syncDelegateCard。animate 为假（整条刚画出来）时只记台账，不起动效
-/** @param {Step} step */
-function syncStep(list, step, seen, animate = true) {
-  if (!list) return;
+/** @param {Step} step @param {HTMLElement|null} [current] @returns {HTMLElement|null} */
+function syncStep(list, step, seen, animate = true, current = undefined) {
+  if (!list) return null;
   const html = stepHtml(step),
     hasBody = /class="tool-(results|note|output|approve)"/.test(html),
     prev = seen.get(step.id);
-  let el = list.querySelector(`:scope > [data-step-id="${CSS.escape(step.id)}"]`);
+  let el = current !== undefined ? current : list.querySelector(`:scope > [data-step-id="${CSS.escape(step.id)}"]`);
   const added = !el;
   if (added) {
     list.insertAdjacentHTML("beforeend", html);
@@ -188,7 +188,7 @@ function syncStep(list, step, seen, animate = true) {
     el.remove();
     el = next;
   }
-  if (el.querySelector("img[data-thumb]:not([src])")) void loadThumbnails(el);
+  if ((step.attachments?.length || /data-thumb=/.test(html)) && el.querySelector("img[data-thumb]:not([src])")) void loadThumbnails(el);
   if (animate && added) el.classList.add("is-new");
   else if (animate && prev) {
     if (hasBody && !prev.hasBody) el.classList.add("body-new");
@@ -197,6 +197,7 @@ function syncStep(list, step, seen, animate = true) {
   const paint = { html, hasBody, status: step.status };
   stepPaints.set(el, paint);
   seen.set(step.id, paint);
+  return el;
 }
 // 这一答里还在做的帮手（差遣与续派的那几趟，可能同时有几名）
 /** @param {Message} message */
