@@ -7,6 +7,7 @@ const path = require("node:path");
 const crypto = require("node:crypto");
 const { spawn } = require("node:child_process");
 const { OWN_GROUP, killTree, killTreeSync } = require("./platform.js");
+const { replaceFileSync } = require("./atomic.js");
 
 const KEEP = 3,
   CONVERT_TIMEOUT_MS = 20 * 60 * 1000,
@@ -96,7 +97,7 @@ module.exports = function createVideo({ cacheHome, ffmpeg }) {
       fs.rmSync(part, { force: true });
       throw error;
     });
-    fs.renameSync(part, out);
+    replaceFileSync(part, out);
     // 每次换壳成功后按缓存文件修改时间清旧件并扫掉陈旧 .part；删不掉或已被并发删去的跳过
     const dir = path.dirname(out),
       now = Date.now(),

@@ -14,6 +14,7 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const { managedEnv } = require("./variables.js");
+const { replaceFileSync } = require("../atomic.js");
 
 const ZIG = "py/Lib/site-packages/ziglang/zig.exe";
 const rustVars = (home, mirror) => ({
@@ -206,7 +207,7 @@ module.exports = [
       await unpack(await download(url, "jdk.zip", sha256), temp);
       const inner = fs.readdirSync(temp).find(name => /^jdk/i.test(name));
       if (!inner) throw Error("JDK 压缩包里没有 jdk 目录");
-      fs.renameSync(path.join(temp, inner), path.join(home, "java"));
+      replaceFileSync(path.join(temp, inner), path.join(home, "java"));
       fs.rmSync(temp, { recursive: true, force: true });
     }
   }

@@ -6,10 +6,11 @@ const path = require("node:path");
 const { createHash } = require("node:crypto");
 const { jsonRoute, requestSignal, fileHash } = require("../http.js");
 const { WORK_SKIP, SCRATCH_DIR, INTENT_PATH, INTENT_LEGACY_PATH, describeFsError, relPath } = require("./paths.js");
+const { resolveStoreScope, storePathGuard } = require("./store-guard.js");
 const writeTextAtomic = require("./atomic.js");
 
 module.exports = function createIntent(work) {
-  const { failed, resolveWorkdir, targetOf, lockFile } = work;
+  const { failed, resolveWorkdir, targetOf, lockFile, storeRoot = () => "" } = work;
   // ---- 图：一件工程要成立的结论图，存在目录的 .yan/图.json（INTENT_PATH），跨对话沿用（页面怎么折、怎么判见 src/19-intent/）。
   // 桥接是唯一的写者：几段对话、几个页面同时改，写时带上读到的版本，对不上就把此刻的那份交回、由页面重算再写，不会互相覆盖。
   // 旧名 .yan/意.json（2026-11-23 之前）读时兼容：新名还没有就读它，写下第一笔时迁到新名、旧文件删去
@@ -60,7 +61,7 @@ module.exports = function createIntent(work) {
   const PRINT_DIR_FILES = 2000,
     PRINT_DIR_BYTES = 32 * 1024 * 1024;
   const missing = error => error?.code === "ENOENT" || error?.code === "ENOTDIR" || error?.code === "EISDIR";
-  async function dirHash(dir, readDir, readStat, hashFile, signal) {
+  async function dirHash(dir, readDir, readStat, hashFile, signal, storeScope = null) {
     const files = [],
       directories = [];
     const walk = async at => {
@@ -73,6 +74,7 @@ module.exports = function createIntent(work) {
       for (const entry of entries) {
         signal.throwIfAborted();
         const full = path.join(at, entry.name);
+        if (storePathGuard(full, storeScope)) continue;
         if (
           entry.isDirectory() &&
           !entry.isSymbolicLink() &&
@@ -123,6 +125,7 @@ module.exports = function createIntent(work) {
       readDir = oncePerPath(at => fs.promises.readdir(at, { withFileTypes: true })),
       readStat = oncePerPath(file => fs.promises.stat(file)),
       hashFile = oncePerPath(file => fileHash(file, signal)),
+      storeScope = await resolveStoreScope(storeRoot()),
       take = async (given, into, read) => {
         try {
           signal.throwIfAborted();
@@ -135,7 +138,7 @@ module.exports = function createIntent(work) {
       },
       jobs = [
         ...list("paths").map(given => () => take(given, prints, hashFile)),
-        ...list("dirs").map(given => () => take(given, dirs, dir => dirHash(dir, readDir, readStat, hashFile, signal)))
+        ...list("dirs").map(given => () => take(given, dirs, dir => dirHash(dir, readDir, readStat, hashFile, signal, storeScope)))
       ];
     // 限并发，避免 400 条凭据同时打开文件；目录内部仍顺序读取。
     let cursor = 0;

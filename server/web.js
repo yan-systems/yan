@@ -12,6 +12,11 @@ const { jsonRoute, requestSignal } = require("./http.js");
 const browser = require("./headless.js");
 
 const BROWSER_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36";
+const CONTENT_DECODERS = new Map([
+  ["gzip", zlib.createGunzip],
+  ["deflate", zlib.createInflate],
+  ["br", zlib.createBrotliDecompress]
+]);
 // 超出 Unicode 范围的实体（&#99999999;）fromCodePoint 会抛错，整页就读不成：换成替换符
 const codePoint = n => (n >= 0 && n <= 0x10ffff ? String.fromCodePoint(n) : "�");
 function decodeEntities(value) {
@@ -311,9 +316,7 @@ function requestResponse(url, options, addresses) {
           }
           const headers = new Headers();
           for (let i = 0; i < incoming.rawHeaders.length; i += 2) headers.append(incoming.rawHeaders[i], incoming.rawHeaders[i + 1]);
-          const decode = { gzip: zlib.createGunzip, deflate: zlib.createInflate, br: zlib.createBrotliDecompress }[
-            String(headers.get("content-encoding") || "").toLowerCase()
-          ];
+          const decode = CONTENT_DECODERS.get(String(headers.get("content-encoding") || "").toLowerCase());
           const empty = options.method === "HEAD" || [204, 205, 304].includes(status);
           /** @type {import("node:stream").Readable} */
           let body = incoming;

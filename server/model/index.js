@@ -325,7 +325,8 @@ module.exports = function createModel({ home, route = jsonRoute }) {
         );
       if (!res.headersSent) {
         if (error.retryAfter) res.setHeader("Retry-After", error.retryAfter);
-        sendJson(res, error.status >= 400 ? error.status : 400, { error: String(error.message || error).slice(0, 500) });
+        const status = Number.isInteger(error?.status) && error.status >= 400 && error.status < 600 ? error.status : 400;
+        sendJson(res, status, { error: String(error.message || error).slice(0, 500) });
       } else if (!res.writableEnded && !res.destroyed) {
         // 流开了头才断的（上游掐线、读超时）：不能就这么静静结束——页面会把半截话当成写完了。
         // 补一条带 error 的事件再收，页面据此按「连接中断」处理，留着续写的余地；页面自己先走了的不必补

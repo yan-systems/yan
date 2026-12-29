@@ -154,7 +154,7 @@ module.exports = function createFiles({ filesHome, playable, route = jsonRoute, 
         sendJson(res, 200, { id, bytes });
       });
     } catch (error) {
-      if (!res.headersSent) sendJson(res, 400, { error: `附件未能落盘：${errorText(error, 200)}` });
+      if (!res.headersSent) sendJson(res, error?.status === 413 ? 413 : 400, { error: `附件未能落盘：${errorText(error, 200)}` });
     }
   }
   // 摘录只带历史用得到的字段。字数和截点沿页面旧口径（JS 字符串的 length / slice）。

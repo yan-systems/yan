@@ -87,8 +87,9 @@ module.exports = function createWork({
   const HINT_SCAN = 4000,
     HINT_LIST = 15;
   async function missingHint(workdir, target, boxed) {
+    const storeScope = await resolveStoreScope(storeRoot());
     const name = path.basename(target).toLowerCase(),
-      visible = full => !(boxed && sandbox.screenPath(relPath(workdir, full))),
+      visible = full => !(boxed && sandbox.screenPath(relPath(workdir, full))) && !storePathGuard(full, storeScope),
       same = [];
     let seen = 0;
     const walk = async dir => {
@@ -269,7 +270,9 @@ module.exports = function createWork({
         outside: body.sandbox === true && !hard && !system && !ruled ? sandbox.outsideWorkWriteWhy(command, { workdir, scan }) : null
       };
     }
-    return { why: sandbox.screenCommand(command, workdir) };
+    const scan = sandbox.scanCommand(command),
+      guarded = sandbox.screenStoreCommand(command, storeRoot(), workdir, { scan });
+    return { why: guarded || sandbox.screenCommand(command, workdir, { scan }) };
   }, failed);
   // 文件、列与搜、图各一段，共用上面的落点、沙箱筛查与报错写法
   const work = { failed, resolveWorkdir, targetOf, missingHint, shownPath, strictBox, lockFile, storeRoot };

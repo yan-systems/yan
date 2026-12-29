@@ -114,8 +114,10 @@ module.exports = function createImage({ resolveProfile, upstreamError }) {
       console.log(`${stamp()} ← ${config.model}：生图 ${images.length} 幅`);
       sendJson(res, 200, { images });
     } catch (error) {
-      if (!res.headersSent)
-        sendJson(res, error.status >= 400 ? error.status : 400, { error: String(error.message || error).slice(0, 500) });
+      if (!res.headersSent) {
+        const status = Number.isInteger(error?.status) && error.status >= 400 && error.status < 600 ? error.status : 400;
+        sendJson(res, status, { error: String(error.message || error).slice(0, 500) });
+      }
     }
   }
   return { "POST /api/image": handleImage };

@@ -121,11 +121,13 @@ async function receiveUpload(req, limit, place) {
     headOffset = 0,
     size = 0,
     temp = "",
+    tooLarge = false,
     /** @type {import("node:fs/promises").FileHandle | null} */
     out = null,
     meta;
   try {
     for await (const chunk of req) {
+      if (tooLarge) continue;
       let rest = chunk;
       if (!temp) {
         const need = headLength - headOffset;
@@ -143,7 +145,14 @@ async function receiveUpload(req, limit, place) {
         out = await fs.promises.open(temp, "wx");
       }
       size += rest.length;
-      if (size > limit) throw Object.assign(Error("请求内容过大"), { tooLarge: true });
+      if (size > limit) {
+        tooLarge = true;
+        await out?.close().catch(() => {});
+        out = null;
+        if (temp) fs.rmSync(temp, { force: true });
+        temp = "";
+        continue;
+      }
       // FileHandle.write 可以短写，必须把这一块的剩余字节补全才能确认收到了 size 字节。
       for (let offset = 0; offset < rest.length; ) {
         const { bytesWritten } = await out.write(rest, offset, rest.length - offset);
@@ -151,13 +160,13 @@ async function receiveUpload(req, limit, place) {
         offset += bytesWritten;
       }
     }
+    if (tooLarge) throw Object.assign(Error("请求内容过大"), { tooLarge: true, status: 413 });
     if (!out) throw Error("上传的内容不完整");
     await out.close();
     return { head: meta, file: temp, bytes: size };
   } catch (error) {
     await out?.close().catch(() => {});
     if (out && temp) fs.rmSync(temp, { force: true });
-    if (error.tooLarge) req.destroy();
     throw error;
   }
 }
@@ -228,9 +237,9 @@ const FILE_MIME = {
   mkv: "video/x-matroska"
 };
 function fileMime(name) {
-  const extension = String(name || "")
-    .split(".")
-    .pop()
+  const extension = path
+    .extname(stripTrailingWin(String(name || "")))
+    .slice(1)
     .toLowerCase();
   if (["html", "htm", "xml", "js", "mjs", "cjs"].includes(extension)) return "text/plain; charset=utf-8";
   return FILE_MIME[extension] || "application/octet-stream";

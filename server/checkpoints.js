@@ -18,9 +18,12 @@ const { debugWarn } = require("./debug.js");
 const { Transform } = require("node:stream");
 const { jsonRoute, errorText, writeAtomic, readJsonFile, fileHash } = require("./http.js");
 const { replaceFileSync } = require("./atomic.js");
+const { matchGlobTokens } = require("./glob.js");
 const { WORK_SKIP, INTENT_PATH, INTENT_LEGACY_PATH, physicalPath } = require("./work/paths.js");
 
 const KEY = /^[\w-]{1,80}~[\w-]{1,80}$/;
+// 跳过过长的畸形 .gitignore 行，避免无谓消耗 CPU 与内存
+const MAX_IGNORE_LINE = 4096;
 // Windows / macOS 的文件系统默认不区分大小写，git 在这两处也默认 core.ignorecase=true：忽略规则同样不区分大小写。
 const IGNORE_CASE = process.platform === "win32" || process.platform === "darwin";
 
@@ -77,7 +80,17 @@ function ignoreClass(text, start) {
   } while (text[++i] !== "]");
   return { end: i, body: `(?!/)[${negate ? "^" : ""}${members}]` };
 }
+function ignoreLiteralToken(ch) {
+  const low = IGNORE_CASE ? ch.toLowerCase() : ch;
+  if (low === "*" || low === "?") {
+    const mask = new Uint8Array(256);
+    mask[low.charCodeAt(0)] = 1;
+    return mask;
+  }
+  return low;
+}
 function ignoreRule(line, base, legacyGlobstar = false) {
+  if (typeof line !== "string" || line.length > MAX_IGNORE_LINE) return null;
   let text = line.replace(/(?<!\\)\s+$/, "");
   if (!text || text.startsWith("#")) return null;
   const negate = text.startsWith("!");
@@ -89,7 +102,8 @@ function ignoreRule(line, base, legacyGlobstar = false) {
   text = text.replace(/^\//, "");
   if (!text) return null;
   text = globBytes(text);
-  let body = "";
+  /** @type {Array<string | Uint8Array>} */
+  const tokens = anchored ? [] : ["**/"];
   for (let i = 0; i < text.length; i++) {
     const ch = text[i];
     if (ch === "*") {
@@ -100,26 +114,38 @@ function ignoreRule(line, base, legacyGlobstar = false) {
       // Git 只把完整路径分段里的连续星号当成跨目录通配。
       const globstar = end - i > 1 && (legacyGlobstar || ((!i || text[i - 1] === "/") && (slash || end === text.length)));
       if (globstar && slash) {
-        // 连续 **/ 折叠成一份，防止恶意 .gitignore 的 **/**/**/... 指数回溯
-        if (!body.endsWith("(?:.*/)?")) body += "(?:.*/)?";
+        // 连续 **/ 折叠成一份，防止恶意 .gitignore 的冗余状态
+        if (tokens[tokens.length - 1] !== "**/") tokens.push("**/");
+      } else if (globstar) {
+        if (tokens[tokens.length - 1] !== "**") tokens.push("**");
       } else {
-        body += globstar ? ".*" : "[^/]*";
+        tokens.push("*");
       }
       i = end - 1 + Number(globstar && slash);
-    } else if (ch === "?") body += "[^/]";
+    } else if (ch === "?") tokens.push("?");
     else if (ch === "[") {
       const set = ignoreClass(text, i + 1);
       if (!set) return null;
-      body += set.body;
+      const single = new RegExp(set.body, IGNORE_CASE ? "is" : "s"),
+        mask = new Uint8Array(256);
+      for (let code = 0; code < 256; code++) {
+        if (code !== 0x2f && single.test(String.fromCharCode(code))) mask[code] = 1;
+      }
+      tokens.push(mask);
       i = set.end;
-    } else if (ch === "\\" && i + 1 < text.length) body += text[++i].replace(/[.*+?^${}()|[\]\\/]/g, "\\$&");
-    else body += ch.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&");
+    } else if (ch === "\\" && i + 1 < text.length) tokens.push(ignoreLiteralToken(text[++i]));
+    else tokens.push(ignoreLiteralToken(ch));
   }
   return {
     negate,
     dirOnly,
     base: globBytes(base),
-    test: new RegExp(anchored ? `^${body}$` : `^(?:.*/)?${body}$`, IGNORE_CASE ? "is" : "s")
+    test: {
+      test(value) {
+        const input = IGNORE_CASE ? String(value).toLowerCase() : String(value);
+        return matchGlobTokens(tokens, input);
+      }
+    }
   };
 }
 /** 这一层的 .gitignore 接在上层的规则后面；根上先读仓库自己的 .git/info/exclude（不随仓库走的那份，git 一样认） @param {string} abs @param {string} rel @param {any[]} rules @param {boolean} legacyGlobstar */
@@ -347,6 +373,12 @@ module.exports = function createCheckpoints({ home, skip = () => [], deleted = (
     };
     return down(root, "", [], false);
   }
+  function readIndex(file) {
+    const raw = readJsonFile(file, null),
+      out = Object.create(null);
+    if (raw && typeof raw === "object" && !Array.isArray(raw)) for (const [key, value] of Object.entries(raw)) out[key] = value;
+    return out;
+  }
   // ---------- 记下此刻 ----------
   async function take(rootDir, key) {
     const store = storeOf(rootDir),
@@ -356,9 +388,8 @@ module.exports = function createCheckpoints({ home, skip = () => [], deleted = (
     taking.add(capture);
     return serial(store, async () => {
       const started = Date.now(),
-        rawIndex = readJsonFile(store.index, {}),
-        index = rawIndex && typeof rawIndex === "object" && !Array.isArray(rawIndex) ? rawIndex : {},
-        next = {};
+        index = readIndex(store.index),
+        next = Object.create(null);
       let files = 0,
         read = 0;
       const tree = await walk(store.full, async (abs, rel, name) => {
@@ -434,8 +465,7 @@ module.exports = function createCheckpoints({ home, skip = () => [], deleted = (
   }
   // 此刻的目录：路径 → 哈希（大小、时刻与索引对得上的不重读），连同此刻有哪些夹
   async function presentOf(store, legacyGlobstar) {
-    const rawIndex = readJsonFile(store.index, {}),
-      index = rawIndex && typeof rawIndex === "object" && !Array.isArray(rawIndex) ? rawIndex : {},
+    const index = readIndex(store.index),
       files = new Map(),
       dirs = new Set(),
       unknown = new Set(),
@@ -768,7 +798,13 @@ module.exports = function createCheckpoints({ home, skip = () => [], deleted = (
     }
     for (const prefix of fs.existsSync(store.objects) ? fs.readdirSync(store.objects) : []) {
       const dir = path.join(store.objects, prefix);
-      if (!fs.statSync(dir).isDirectory()) continue;
+      let isDir = false;
+      try {
+        isDir = fs.statSync(dir).isDirectory();
+      } catch {
+        continue;
+      }
+      if (!isDir) continue;
       for (const rest of fs.readdirSync(dir)) if (!keep.has(prefix + rest)) fs.rmSync(path.join(dir, rest), { force: true });
       if (!fs.readdirSync(dir).length) fs.rmdirSync(dir);
     }
@@ -799,8 +835,17 @@ module.exports = function createCheckpoints({ home, skip = () => [], deleted = (
     return key;
   };
   const rootOf = body => {
-    const root = String(body.root || "");
-    if (!path.isAbsolute(root) || !fs.statSync(root, { throwIfNoEntry: false })?.isDirectory()) throw Error("目录不在");
+    const raw = String(body.root || ""),
+      root = path.resolve(raw),
+      plain = path.normalize(raw).replace(/(?<=.)[\\/]+$/, "");
+    if (
+      !raw ||
+      !path.isAbsolute(raw) ||
+      plain.toLowerCase() !== root.toLowerCase() ||
+      root.toLowerCase() === path.parse(root).root.toLowerCase() ||
+      !fs.statSync(root, { throwIfNoEntry: false })?.isDirectory()
+    )
+      throw Error("目录不在");
     return root;
   };
   let active = 0;

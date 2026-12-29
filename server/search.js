@@ -97,11 +97,12 @@ function keepCookies(headers) {
     }
   }
 }
-async function searchBing(query, count) {
+async function searchBing(query, count, signal) {
   return bingLane(async () => {
-    if (!bingJar.size) keepCookies((await fetchText("https://www.bing.com/")).headers);
+    if (!bingJar.size) keepCookies((await fetchText("https://www.bing.com/", { signal })).headers);
     const { text, headers } = await fetchText(bingUrl(query), {
-      headers: { Cookie: [...bingJar].map(([name, value]) => `${name}=${value}`).join("; "), Referer: "https://www.bing.com/" }
+      headers: { Cookie: [...bingJar].map(([name, value]) => `${name}=${value}`).join("; "), Referer: "https://www.bing.com/" },
+      signal
     });
     keepCookies(headers);
     return parseBing(text, count);
@@ -111,8 +112,8 @@ async function searchBingBrowser(query, count, signal) {
   const page = await browser.render(bingUrl(query), { gate: assertPublicUrl, waitFor: "#b_results .b_algo", timeout: 12000, signal });
   return parseBing(page.html, count);
 }
-async function searchDuckDuckGo(query, count) {
-  const { text } = await fetchText(`https://html.duckduckgo.com/html/?q=${encodeURIComponent(query)}&kl=cn-zh`);
+async function searchDuckDuckGo(query, count, signal) {
+  const { text } = await fetchText(`https://html.duckduckgo.com/html/?q=${encodeURIComponent(query)}&kl=cn-zh`, { signal });
   const results = [];
   const marker = '<a rel="nofollow" class="result__a" href="';
   for (const part of String(text || "")

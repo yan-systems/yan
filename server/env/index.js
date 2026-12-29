@@ -10,6 +10,8 @@
 // /api/env/clear 删环境目录，不卸系统工具。准备与清空互斥，也不能和存储换根交叠。
 "use strict";
 const { jsonRoute, errorText, readJsonFile, writeAtomic } = require("../http.js");
+const { readLimitedJson } = require("../web.js");
+const { replaceFileSync } = require("../atomic.js");
 const fs = require("node:fs");
 const path = require("node:path");
 const { createHash } = require("node:crypto");
@@ -303,7 +305,9 @@ module.exports = function createEnv({ envHome, route = jsonRoute, inUse = () => 
       signal: AbortSignal.timeout(60000)
     });
     if (!response.ok) throw Error(`取 uv 清单失败（HTTP ${response.status}）`);
-    const list = /** @type {any} */ (await response.json());
+    const { data: list, truncated, parseError } = await readLimitedJson(response, { limit: 16 * 1024 * 1024 });
+    if (truncated) throw Error("uv 清单过大，不再往下读");
+    if (parseError || !Array.isArray(list?.files)) throw Error("uv 清单返回的不是有效 JSON");
     const wheel = list.files
       .filter(file => /^uv-[\d.]+-py3-none-win_amd64\.whl$/.test(file.filename) && !file.yanked)
       .map(file => ({ ...file, version: file.filename.split("-")[1].split(".").map(Number) }))
@@ -387,7 +391,7 @@ module.exports = function createEnv({ envHome, route = jsonRoute, inUse = () => 
     const home = envHome();
     fs.mkdirSync(home, { recursive: true });
     const state = { 言: "系统环境", system: probed, at: new Date().toISOString() };
-    fs.writeFileSync(path.join(home, STATE_FILE), JSON.stringify(state, null, 1));
+    writeAtomic(path.join(home, STATE_FILE), JSON.stringify(state, null, 1));
     current.step = "已探好";
   }
 
@@ -422,7 +426,7 @@ module.exports = function createEnv({ envHome, route = jsonRoute, inUse = () => 
       if (process.platform !== "win32" && process.platform !== "darwin")
         throw Error("环境工具包只备了 Windows 版；在这套系统上请用系统里的 Python 与 Node");
       if (!job?.running) {
-        if (process.platform === "win32" && inUse()) throw Error("本机工具进程仍在运行，结束或断开后再更新环境");
+        if (inUse()) throw Error("本机工具进程仍在运行，结束或断开后再更新环境");
         void startPrepare(body);
       }
       return status();
@@ -432,7 +436,7 @@ module.exports = function createEnv({ envHome, route = jsonRoute, inUse = () => 
   const handleClear = route(async () => {
     if (job?.running) throw Error("环境正在准备，稍候再清");
     if (clearing) throw Error("环境正在清空，稍候再试");
-    if (process.platform === "win32" && inUse()) throw Error("本机工具进程仍在运行，结束或断开后再更新环境");
+    if (inUse()) throw Error("本机工具进程仍在运行，结束或断开后再更新环境");
     clearing = true;
     let before;
     try {
@@ -546,7 +550,7 @@ async function download(url, file, say, sha256 = undefined) {
   try {
     await pipeline(body, fs.createWriteStream(part));
     if (hash && hash.digest("hex") !== String(sha256).toLowerCase()) throw Error(`${path.basename(file)} SHA-256 校验失败`);
-    fs.renameSync(part, file);
+    replaceFileSync(part, file);
   } finally {
     fs.rmSync(part, { force: true });
   }

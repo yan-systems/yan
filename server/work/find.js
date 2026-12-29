@@ -5,6 +5,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
 const { jsonRoute, requestSignal } = require("../http.js");
+const { matchGlobTokens } = require("../glob.js");
 const sandbox = require("../sandbox.js");
 const { WORK_SKIP, clampNumber, relPath } = require("./paths.js");
 const { resolveStoreScope, storePathGuard } = require("./store-guard.js");
@@ -69,47 +70,6 @@ module.exports = function createFind(work) {
       }
     }
     return tokens;
-  }
-  function matchGlobTokens(tokens, value) {
-    const m = tokens.length,
-      n = value.length;
-    // prev[j] 表示 tokens[0..i) 能否匹配 value[0..j)
-    let prev = new Uint8Array(n + 1);
-    prev[0] = 1;
-    for (let i = 0; i < m; i++) {
-      const tok = tokens[i],
-        next = new Uint8Array(n + 1);
-      if (tok === "**") {
-        let seen = 0;
-        for (let j = 0; j <= n; j++) {
-          if (prev[j]) seen = 1;
-          next[j] = seen;
-        }
-      } else if (tok === "**/") {
-        // **/ 必须停在目录边界（/ 之后），或者匹配零个目录段
-        let anyPrev = 0;
-        for (let j = 0; j <= n; j++) {
-          if (prev[j]) {
-            next[j] = 1;
-            anyPrev = 1;
-          }
-          if (anyPrev && j > 0 && value[j - 1] === "/") next[j] = 1;
-        }
-      } else if (tok === "*") {
-        let run = 0;
-        for (let j = 0; j <= n; j++) {
-          if (prev[j]) run = 1;
-          if (run) next[j] = 1;
-          if (j < n && value[j] === "/") run = 0;
-        }
-      } else if (tok === "?") {
-        for (let j = 0; j < n; j++) if (prev[j] && value[j] !== "/") next[j + 1] = 1;
-      } else {
-        for (let j = 0; j < n; j++) if (prev[j] && value[j] === tok) next[j + 1] = 1;
-      }
-      prev = next;
-    }
-    return prev[n] === 1;
   }
   function compileGlob(pattern) {
     const text = String(pattern || "")

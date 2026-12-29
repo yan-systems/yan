@@ -13,7 +13,7 @@ const { spawn, execFile } = require("node:child_process");
 const { fasterSide, pickSource } = require("./mirror.js");
 const path = require("node:path");
 const { fileURLToPath, pathToFileURL } = require("node:url");
-const { sendJson, jsonRoute, openWithSystem, sendFile } = require("./http.js");
+const { sendJson, jsonRoute, openWithSystem, sendFile, writeAtomic } = require("./http.js");
 const platform = require("./platform.js");
 const { scriptAt, stylesAt } = require("./build.js");
 const { pathIsInside } = require("./work/paths.js");
@@ -120,7 +120,7 @@ function prepareBrowser(config, where) {
     out = path.join(dir, `playwright-${crypto.createHash("sha1").update(text).digest("hex").slice(0, 8)}.json`);
   try {
     fs.mkdirSync(dir, { recursive: true });
-    if (!fs.existsSync(out) || fs.readFileSync(out, "utf8") !== text) fs.writeFileSync(out, text);
+    if (!fs.existsSync(out) || fs.readFileSync(out, "utf8") !== text) writeAtomic(out, text);
   } catch (error) {
     // 接法写不成时不能退回人写的那一份：它没有 blockedOrigins，模型的浏览器就能打开言、改权限、关审查（11-03 那次），
     // 而页面看不出任何差别。宁可这个服务起不来，让 /api/mcp/list 把原因报出来（盘满、根在只读位置、游目被同名文件占着）
@@ -184,7 +184,7 @@ function sweepOutputs(dir, pattern = AUTO_OUTPUT) {
 const DOC_VIEWABLE = new Set([".docx", ".xlsx", ".pptx", ".odt", ".ods", ".odp", ".ipynb", ".md", ".markdown", ".mdx"]),
   DOCPAGE_STYLES = ["00-base.css", "30-chat/40-markdown.css", "85-components.css"],
   // 摊开的文档页的名字（docpage 写的那一份）。工作/ 里还落着模型给人起的名字（报告、截图），清理只认这一式
-  DOCPAGE_FILE = /^view-\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-\d{3}Z\.html$/,
+  DOCPAGE_FILE = /^view-\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-\d{3}Z(?:-[0-9a-f]{8})?\.html$/,
   DOC_RAW_MAX = 256 * 1024 * 1024;
 // 进 HTML 的两处（题名、链接）照规矩逃掉
 const escapeHtml = (/** @type {string} */ text) =>
@@ -341,6 +341,10 @@ function bytesIn(dir) {
   } catch {}
   return total;
 }
+const stageInstallers = new Set();
+process.once("exit", () => {
+  for (const child of stageInstallers) platform.killTreeSync(child);
+});
 /**
  * 跑一趟安装，跑完才回；吐出的「n% of」报给 onProgress
  * @param {string} file @param {string[]} args @param {Record<string, string>} env @param {string} cwd
@@ -360,6 +364,7 @@ function runInstall(file, args, env, cwd, { stall = 0, grows = "", onProgress = 
         windowsHide: true,
         ...platform.OWN_GROUP
       });
+    stageInstallers.add(child);
     let tail = "",
       stalled = false,
       settled = false,
@@ -398,6 +403,7 @@ function runInstall(file, args, env, cwd, { stall = 0, grows = "", onProgress = 
     const finish = (/** @type {Error | null} */ error) => {
       if (settled) return;
       settled = true;
+      stageInstallers.delete(child);
       clearTimeout(timer);
       clearTimeout(wait);
       clearInterval(meter);
@@ -603,6 +609,11 @@ module.exports = function createStage({ root = () => "", route = jsonRoute } = {
     const real = await fs.promises.realpath(file).catch(() => "");
     if (!real || /^[\\/]{2}/.test(real) || !DOC_VIEWABLE.has(path.extname(real).toLowerCase()))
       return sendJson(res, 400, { error: "这一类文档摊不开" });
+    try {
+      await assertNotStorePath(file, root(), { realTarget: real });
+    } catch (error) {
+      return sendJson(res, 403, { error: String(/** @type {any} */ (error)?.message || error) });
+    }
     const stat = await fs.promises.stat(real).catch(() => null);
     if (!stat?.isFile()) return sendJson(res, 404, { error: "文件不在了" });
     if (stat.size > DOC_RAW_MAX) return sendJson(res, 413, { error: "这件太大，摊不开" });
@@ -618,7 +629,7 @@ module.exports = function createStage({ root = () => "", route = jsonRoute } = {
     const inner = String(/** @type {any} */ (body).body || "");
     if (!/^<div class="file-viewer-(text|slides)/.test(inner)) return sendJson(res, 400, { error: "只收本机抽出来的正文" });
     const work = stageHome(root()).work,
-      file = path.join(work, `view-${new Date().toISOString().replace(/[:.]/g, "-")}.html`);
+      file = path.join(work, `view-${new Date().toISOString().replace(/[:.]/g, "-")}-${crypto.randomBytes(4).toString("hex")}.html`);
     // 原件地址只作那颗「以本机程序打开」的去处：收它但只当链接写进去
     const href = /^file:\/\//i.test(String(/** @type {any} */ (body).url || "")) ? String(/** @type {any} */ (body).url) : "";
     try {
