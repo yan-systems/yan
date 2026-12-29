@@ -46,10 +46,12 @@ class StdioTransport {
     this.child.stdout.setEncoding("utf8");
     this.child.stderr.setEncoding("utf8");
     let buffer = "",
+      scanFrom = 0,
       broken = false;
     const tooLarge = () => {
       broken = true;
       buffer = "";
+      scanFrom = 0;
       const error = Error(`服务回的消息过大（一行超过 ${limit / 1024 / 1024} MB）`);
       this.note(error.message);
       this.onclose(error);
@@ -59,12 +61,14 @@ class StdioTransport {
       if (broken) return;
       buffer += chunk;
       let start = 0,
+        search = scanFrom,
         index;
-      // 一个块可以有多行；完整行在 trim 之前量，未见换行的余段也要量。
-      while ((index = buffer.indexOf("\n", start)) >= 0) {
+      // 一个块可以有多行；完整行在 trim 之前量，未见换行的余段也要量。记住游标避免长行平方级重扫。
+      while ((index = buffer.indexOf("\n", search)) >= 0) {
         if (index - start > limit) return tooLarge();
         const line = buffer.slice(start, index).trim();
         start = index + 1;
+        search = start;
         // 有的服务往 stdout 打日志：不是 JSON 的行记进 stderr，不当消息
         if (!line.startsWith("{") && !line.startsWith("[")) {
           if (line) this.note(line);
@@ -79,6 +83,7 @@ class StdioTransport {
       }
       if (buffer.length - start > limit) return tooLarge();
       buffer = buffer.slice(start);
+      scanFrom = buffer.length;
     });
     this.child.stderr.on("data", chunk => this.note(chunk));
     const inputLost = error => {
@@ -155,7 +160,15 @@ function resolveCommand(command, args, env) {
     env[key] = quote(value);
     return `%${key}%`;
   });
-  return { file: [quote(found).replace(/%/g, "%%"), ...encoded].join(" "), args: [], shell: true };
+  // cmd.exe /c 不会把 %% 反转义成 %：程序路径本身含 % 时也走环境变量转交
+  let commandToken = quote(found);
+  if (found.includes("%")) {
+    let cmdKey = "YAN_MCP_CMD";
+    while (Object.keys(env).some(name => name.toUpperCase() === cmdKey)) cmdKey += "_";
+    env[cmdKey] = commandToken;
+    commandToken = `%${cmdKey}%`;
+  }
+  return { file: [commandToken, ...encoded].join(" "), args: [], shell: true };
 }
 // 一条消息的体量上限：桥接是单进程，服务往 stdout 里灌一段没有换行的超长文本、或回一条超大的结果，
 // 整份攒在内存里就能把它撑死（所有对话、后台指令一起断）。正常的结果远小于这个数。

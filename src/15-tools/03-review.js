@@ -369,7 +369,7 @@ async function bridgePrivate(path, payload, step, args, ctx) {
       label: "连本机或内网"
     });
     if (denied && !reviewUnavailable.has(denied)) return { denied };
-    // 审查没成（连不上、没答准）：照没开审查的规矩，仍不连——审查只该让它更容易过，不该更容易（见 03-review.js 开头）
+    // 审查没成（连不上、没答准）：照没开审查的规矩，仍不连——已送审但未取得裁决时默认不放行（见 03-review.js 开头）
     if (!step.reviewed?.ok || step.reviewed.kind !== "private-address")
       return {
         denied: {

@@ -70,7 +70,7 @@ pre.mermaid{margin:0;background:none;text-align:center;font:inherit;white-space:
   function applyTheme(next) {
     if (next?.vars && typeof next.vars === "object" && !Array.isArray(next.vars)) theme = next;
     const defs = Object.entries(theme.vars || {})
-      .filter(([name, value]) => /^[a-z0-9-]+$/i.test(name) && typeof value === "string" && !/[;{}]/.test(value))
+      .filter(([name, value]) => /^[a-z0-9-]+$/i.test(name) && typeof value === "string" && !/[;{}]|\/\*|\*\//.test(value))
       .map(([name, value]) => `--${name}:${value}`)
       .join(";");
     const scheme = theme.scheme === "dark" || theme.scheme === "light" ? theme.scheme : theme.dark ? "dark" : "light";
@@ -108,16 +108,22 @@ pre.mermaid{margin:0;background:none;text-align:center;font:inherit;white-space:
   const LIBS = { echarts: "./vendor/echarts.min.js", mermaid: "./vendor/mermaid.min.js" },
     loading = {};
   function loadLib(name) {
-    if (!LIBS[name]) return Promise.reject(Error(`没有名为 yan:${name} 的库，可用的是 yan:echarts、yan:mermaid`));
+    if (!Object.hasOwn(LIBS, name)) return Promise.reject(Error(`没有名为 yan:${name} 的库，可用的是 yan:echarts、yan:mermaid`));
     return (loading[name] ||= new Promise((resolve, reject) => {
       const script = document.createElement("script");
-      if (standalone && !standalone.libraries[name]) return reject(Error(`导出文件缺少库：${name}`));
+      if (standalone && !Object.hasOwn(standalone.libraries || {}, name)) {
+        delete loading[name];
+        return reject(Error(`导出文件缺少库：${name}`));
+      }
       script.src = standalone ? standalone.libraries[name] : LIBS[name];
       script.onload = () => {
         if (name === "echarts") setupEcharts();
         resolve(null);
       };
-      script.onerror = () => reject(Error(`库 yan:${name} 未能载入`));
+      script.onerror = () => {
+        delete loading[name];
+        reject(Error(`库 yan:${name} 未能载入`));
+      };
       document.head.append(script);
     }));
   }

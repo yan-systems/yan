@@ -11,6 +11,7 @@ const { addAbortListener } = require("node:events");
 const { Readable, Transform } = require("node:stream");
 const { pipeline } = require("node:stream/promises");
 const { jsonRoute, requestSignal, onResponseSettled } = require("./http.js");
+const { replaceFileSync } = require("./atomic.js");
 const { fetchAllowedHostResponse } = require("./web.js");
 
 const RELEASES = "https://github.com/yan-systems/yan/releases";
@@ -179,7 +180,7 @@ function rememberDigest(file, digest) {
   const temp = `${digestRecord(file)}.part-${process.pid}`;
   try {
     fs.writeFileSync(temp, `${digest}\n`);
-    fs.renameSync(temp, digestRecord(file));
+    replaceFileSync(temp, digestRecord(file));
   } catch {
     try {
       fs.rmSync(temp, { force: true });
@@ -305,7 +306,7 @@ async function downloadOne(url, file, signal, digest, fetchImpl) {
     await pipeline(Readable.fromWeb(response.body), meter, fs.createWriteStream(temp));
     const written = await verifyPackage(temp, { expected, digest });
     if (!written) throw Error("更新包是空的");
-    fs.renameSync(temp, file);
+    replaceFileSync(temp, file);
     rememberDigest(file, digest);
   } catch (error) {
     fs.rmSync(temp, { force: true });
@@ -499,7 +500,7 @@ function sweepOldPrograms(programDir, version) {
   return removed;
 }
 
-function routes({ version, port, storeRoot, busy, findProgramDir = programDirOf }) {
+function routes({ version, port, storeRoot, busy, findProgramDir = programDirOf, route = jsonRoute }) {
   // 上一回更新留下的执行器目录：这一次启动时收掉
   sweepInstallers();
   // 上一回更新删不掉的旧程序目录：这一次启动时再收一遍
@@ -532,7 +533,7 @@ function routes({ version, port, storeRoot, busy, findProgramDir = programDirOf 
       })
     },
     routes: {
-      "POST /api/update/download": jsonRoute(async (body, _req, res) => {
+      "POST /api/update/download": route(async (body, _req, res) => {
         const { name, url, file, version: clean } = plan(body);
         if (String(body?.url || "") !== url) throw Error("下载地址不对");
         // 校验值由服务端按要装的这一版去发布信息里取，别让页面带一个过来
@@ -540,7 +541,7 @@ function routes({ version, port, storeRoot, busy, findProgramDir = programDirOf 
         const result = await downloadTo(url, file, requestSignal(res), digest);
         return { ok: true, version: clean, name, file, bytes: result.bytes, cached: result.cached };
       }),
-      "POST /api/update/install": jsonRoute(async (body, _req, res) => {
+      "POST /api/update/install": route(async (body, _req, res) => {
         if (installing) throw Error("正在安装更新，请稍候");
         const root = storeRoot(),
           signal = requestSignal(res),

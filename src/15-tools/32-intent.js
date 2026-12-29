@@ -3,6 +3,7 @@
 // 整批没收的那一批记到这一答结束：下一回只给改正的几项也成，叠上去再判（见 intentRetryBatch）。键是对话，answer 是那一答的 id
 /** @type {Map<string, { answer: string, items: any[] }>} */
 const intentRejects = new Map();
+onRootReset(() => intentRejects.clear());
 defineTool({
   name: "update_intent",
   group: "work",

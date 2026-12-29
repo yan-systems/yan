@@ -135,6 +135,8 @@ async function exportConversationMarkdown(c) {
 // Markdown 保留可编辑源码，交互作品另附离线 HTML，一并存进卷宗
 function markdownVisuals(text) {
   if (!window.marked) return [];
+  const htmlEmbed = EMBEDS.find(item => item.name === "html");
+  if (!htmlEmbed?.fence) return [];
   const sources = [];
   window.marked.walkTokens(window.marked.lexer(liftBareHtml(text)), token => {
     if (token.type !== "code") return;
@@ -142,11 +144,8 @@ function markdownVisuals(text) {
       .trim()
       .split(/\s+/)[0]
       .toLowerCase();
-    let source = null;
-    if (["html", "interactive", "app"].includes(lang)) source = token.text;
-    else if (["mermaid", "echarts"].includes(lang) || ((!lang || lang === "pre") && looksLikeMermaid(token.text)))
-      source = legacyVizHtml(lang, token.text);
-    if (source !== null) sources.push(source);
+    if (!htmlEmbed.fence(lang, token.text)) return;
+    sources.push(legacyViz(lang, token.text) ? legacyVizHtml(lang, token.text) : token.text);
   });
   return sources;
 }

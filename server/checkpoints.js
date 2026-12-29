@@ -17,6 +17,7 @@ const { pipeline } = require("node:stream/promises");
 const { debugWarn } = require("./debug.js");
 const { Transform } = require("node:stream");
 const { jsonRoute, errorText, writeAtomic, readJsonFile, fileHash } = require("./http.js");
+const { replaceFileSync } = require("./atomic.js");
 const { WORK_SKIP, INTENT_PATH, INTENT_LEGACY_PATH, physicalPath } = require("./work/paths.js");
 
 const KEY = /^[\w-]{1,80}~[\w-]{1,80}$/;
@@ -98,7 +99,12 @@ function ignoreRule(line, base, legacyGlobstar = false) {
       const slash = text[end] === "/";
       // Git 只把完整路径分段里的连续星号当成跨目录通配。
       const globstar = end - i > 1 && (legacyGlobstar || ((!i || text[i - 1] === "/") && (slash || end === text.length)));
-      body += globstar ? (slash ? "(?:.*/)?" : ".*") : "[^/]*";
+      if (globstar && slash) {
+        // 连续 **/ 折叠成一份，防止恶意 .gitignore 的 **/**/**/... 指数回溯
+        if (!body.endsWith("(?:.*/)?")) body += "(?:.*/)?";
+      } else {
+        body += globstar ? ".*" : "[^/]*";
+      }
       i = end - 1 + Number(globstar && slash);
     } else if (ch === "?") body += "[^/]";
     else if (ch === "[") {
@@ -240,7 +246,7 @@ module.exports = function createCheckpoints({ home, skip = () => [], deleted = (
       if (fs.existsSync(file)) fs.rmSync(temp, { force: true });
       else {
         fs.mkdirSync(path.dirname(file), { recursive: true });
-        fs.renameSync(temp, file);
+        replaceFileSync(temp, file);
       }
       return digest;
     } catch (error) {
@@ -702,7 +708,7 @@ module.exports = function createCheckpoints({ home, skip = () => [], deleted = (
             // 校验成功后才让原件让位；空夹之外的目录仍不动。
             if (stat?.isSymbolicLink()) fs.unlinkSync(target);
             else if (stat?.isDirectory()) fs.rmdirSync(target);
-            fs.renameSync(temp, target);
+            replaceFileSync(temp, target);
             temp = "";
             restored += 1;
           }
@@ -772,10 +778,11 @@ module.exports = function createCheckpoints({ home, skip = () => [], deleted = (
     const prefix = `${String(conversation).replace(/[^\w-]/g, "")}~`;
     if (prefix === "~") return;
     for (const capture of taking) if (capture.prefix === prefix) capture.discarded = true;
-    if (!fs.existsSync(home())) return;
-    for (const entry of fs.readdirSync(home(), { withFileTypes: true })) {
+    const base = home();
+    if (!fs.existsSync(base)) return;
+    for (const entry of fs.readdirSync(base, { withFileTypes: true })) {
       if (!entry.isDirectory()) continue;
-      const store = storeAt(path.join(home(), entry.name));
+      const store = storeAt(path.join(base, entry.name));
       // 在途拍摄已标作废，由拍摄那边丢弃并回收；已落册的在同一目录队列中删册、回收，不和拍摄并发改对象。
       await serial(store, async () => {
         const pages = bookEntries(store).filter(name => name.startsWith(prefix));

@@ -1,5 +1,5 @@
 // 言 · 桥接的对话目录：对话像卷宗一样落在本机的一个目录里，一段对话一个 JSON 文件，页面经桥接读、写、删
-// 由 server.js 装配：require("./server/chats.js")({ chatsHome, onDelete })——onDelete 在一段对话删去后叫（检查点跟着清）
+// 由 server.js 装配：require("./server/chats.js")({ chatsHome, route, onDelete })——onDelete 在一段对话删去后叫（检查点跟着清）
 // 目录在存储根里（chatsHome()，默认 ~/.yan/对话，见 server/store.js）。文件名带标题便于翻看，末尾缀上按对话 id 算的短码来认身份：
 // 「关于滚动条·3f9a2c1b0e.json」；标题改了文件跟着改名，删对话就删文件。配置不在这里，在存储根的 配置.json
 // 收了尾的一答，思绪与帮手的经过可另存在 行迹/<短码>/ 里，以 cold.key 引用；对话文件仍保存正文等其余字段（见 src/01-store/35-cold.js）
@@ -65,9 +65,12 @@ module.exports = function createChats({ chatsHome, route = jsonRoute, onDelete =
     const expanded = expandHome(raw);
     let home = chatsHome();
     if (expanded) {
-      if (!path.isAbsolute(expanded)) throw Error("对话目录需填写完整的绝对路径");
+      const absolute = process.platform === "win32" ? /^(?:[a-z]:[\\/]|[\\/]{2})/i.test(expanded) : path.isAbsolute(expanded);
+      if (!absolute) throw Error("对话目录需填写完整的绝对路径");
       home = path.resolve(expanded);
-      if (home.toLowerCase() === path.parse(home).root.toLowerCase()) throw Error("不能把整个磁盘当作对话目录");
+      const isRoot =
+        process.platform === "win32" ? home.toLowerCase() === path.parse(home).root.toLowerCase() : home === path.parse(home).root;
+      if (isRoot) throw Error("不能把整个磁盘当作对话目录");
     }
     fs.mkdirSync(home, { recursive: true });
     if (!fs.statSync(home).isDirectory()) throw Error(`路径已被文件占用，不是目录：${home}`);

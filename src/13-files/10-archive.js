@@ -281,6 +281,7 @@ async function commitLibraryRename(value) {
     if (scope !== bootstrap.store || root !== archiveDir()) return;
     rebaseDeliverables(path, moved.path);
   } catch (error) {
+    if (scope !== bootstrap.store || root !== archiveDir() || attachmentStoreMoved(error)) return;
     toast(t`改名失败：${errorDetail(error, 80)}`);
   }
   await refreshArchive();
@@ -301,6 +302,7 @@ async function newArchiveFolder() {
     libraryRenaming = made.path;
     await refreshArchive();
   } catch (error) {
+    if (scope !== bootstrap.store || root !== archiveDir() || attachmentStoreMoved(error)) return;
     toast(t`新建失败：${errorDetail(error, 80)}`);
   }
 }
@@ -334,6 +336,7 @@ async function moveArchiveItem(path, dir) {
     rebaseDeliverables(path, moved.path);
     toast(t`已移入「${dir ? dir.split("/").pop() : t("卷宗")}」${renamed ? t`，同名已有，改作 ${moved.name}` : ""}`);
   } catch (error) {
+    if (scope !== bootstrap.store || root !== archiveDir() || attachmentStoreMoved(error)) return;
     toast(t`移动失败：${errorDetail(error, 80)}`);
   }
   await refreshArchive();
