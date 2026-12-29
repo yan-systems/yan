@@ -8,6 +8,10 @@ defineTool({
   group: "delegate",
   label: t("差遣"),
   offer: ctx => ctx.offered.some(name => name !== "ask_user"),
+  // 排除清单从已给出的 mainOnly 工具派生，避免随新增工具或专司开关失真
+  vars: ctx => ({
+    excluded: [...ctx.offered.filter(name => TOOLS.get(name)?.mainOnly), "delegate", "helper"].join("、")
+  }),
   // 思考档位只列这台模型认的几档：通用四档里有它不认的，主模型一挑中，帮手起跑就被接口拒；不认档位的模型不给这一项
   params: (parameters, ctx) => {
     const { effort, ...rest } = parameters.properties,

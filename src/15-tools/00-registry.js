@@ -122,7 +122,7 @@ function toolDefinitions(conversation, { sub = false, lookup = false, profile = 
     )
       continue;
     const spec = toolSpec(tool.name),
-      text = !ctx.work && spec.brief ? spec.brief : spec.description,
+      text = !isWork(conversation) && spec.brief ? spec.brief : spec.description,
       // 外来工具自带的说明原样给，不当模板填（里头的 {{…}} 是人家的字）
       description = tool.schema ? text : fillTemplate(text, tool.vars?.(ctx));
     const definition = {
