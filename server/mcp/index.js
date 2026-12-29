@@ -1,6 +1,7 @@
 // 言 · MCP 服务池：按设置里的配置起、连各个 MCP 服务，接口只有两个——
-//   POST /api/mcp/list  { servers: { 名字: 配置 }, restart?: [名字] }  → 各服务的工具、说明，或连不上的原因
-//   POST /api/mcp/call  { server, config, tool, arguments, timeout? }   → 那件工具的结果
+//   POST /api/mcp/list  { servers: { 名字: 配置 }, restart?: [名字], partial?: boolean }  → 各服务的工具、说明，或连不上的原因
+//   POST /api/mcp/call  { server, config, tool, arguments, timeout?, expected? }       → 那件工具的结果
+// 两个接口都会核对传入配置与磁盘配置一致，避免借请求体篡改本机服务启动参数。
 // 配置照通行的 mcpServers 写法：本机进程给 command / args / cwd / env，远端给 url / headers（旧式 SSE 另写 type: "sse"）。
 // 连接按名字复用，连接相关的几项变了就重连；进程随桥接退出一并结束
 "use strict";

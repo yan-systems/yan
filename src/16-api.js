@@ -161,7 +161,8 @@ async function flushUsage(leaving = false) {
       if (!batch) break;
       try {
         await bridge("/api/usage/add", batch);
-        usageBatches.splice(usageBatches.indexOf(batch), 1);
+        const idx = usageBatches.indexOf(batch);
+        if (idx >= 0) usageBatches.splice(idx, 1);
         forgetUsageBatch(batch);
       } catch {
         usageTimer ||= setTimeout(flushUsage, 30000);

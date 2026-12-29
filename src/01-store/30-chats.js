@@ -562,7 +562,11 @@ function mergeConversation(c, theirs, base = null, live = busyHere(c.id)) {
     if (ours && other && typeof ours === "object" && typeof other === "object" && !Array.isArray(ours) && !Array.isArray(other)) {
       const result = {};
       for (const key of new Set([...Object.keys(other), ...Object.keys(ours)])) {
-        const value = merge(ours[key], other[key], old?.[key]);
+        if (key === "__proto__" || key === "constructor" || key === "prototype") continue;
+        const ownVal = Object.hasOwn(ours, key) ? ours[key] : undefined;
+        const otherVal = Object.hasOwn(other, key) ? other[key] : undefined;
+        const oldVal = old && typeof old === "object" && Object.hasOwn(old, key) ? old[key] : undefined;
+        const value = merge(ownVal, otherVal, oldVal);
         if (value !== undefined) result[key] = value;
       }
       return result;

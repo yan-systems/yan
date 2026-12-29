@@ -17,7 +17,22 @@ function defineEmbed(embed) {
   EMBEDS.push(embed);
 }
 // ---------- Markdown：marked 解析、DOMPurify 净化、highlight.js 代码高亮、KaTeX 公式 ----------
-const PURIFY_OPTIONS = { ADD_ATTR: ["target"], FORBID_TAGS: ["style", "form", "iframe", "object", "embed"] };
+const PURIFY_OPTIONS = {
+  ALLOW_DATA_ATTR: false,
+  ADD_ATTR: [
+    "target",
+    "data-tex",
+    "data-display",
+    "data-copy-code",
+    "data-viz-pending",
+    "data-lines",
+    "data-html-app",
+    "data-app-restart",
+    "data-app-download",
+    "data-work-expand"
+  ],
+  FORBID_TAGS: ["style", "form", "iframe", "object", "embed"]
+};
 function setupMarkdown() {
   if (!window.marked) return;
   const inlineMath = {
@@ -67,6 +82,102 @@ function setupMarkdown() {
       return escapeHtml(token.raw);
     }
   };
+  // 中文/日韩语境里常见的「**【标题】**正文」「**注意：**请」「控糖**58%**由」贴着标点而不留空格：
+  // CommonMark 的左右翼规则把「】**由」判作左翼开符，既不变粗，连排几处时还会把中间的字反着加粗。
+  // 只放宽 * 的左右翼（_ 仍严格照 CommonMark，免得 snake_case 误伤）：标点外侧紧贴 CJK 字，或本身是 CJK 全角标点时也认作开/闭。
+  // 标点与符号照 marked 的 gfm 口径把 ~ 排除在外（删线用 ~，正文里 0.13~0.24x 不算标点）
+  const emPunct = /(?!~)[\p{P}\p{S}]/u,
+    emSpace = /\s/u,
+    emCjk = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u,
+    emCjkPunct = /[\u3001-\u303F\uFE10-\uFE1F\uFE30-\uFE4F\uFF01-\uFF0F\uFF1A-\uFF20\uFF3B-\uFF40\uFF5B-\uFF65]/u;
+  const charBefore = (text, index) => {
+    if (index <= 0) return "";
+    const code = text.charCodeAt(index - 1);
+    if (code >= 0xdc00 && code <= 0xdfff && index >= 2) {
+      const hi = text.charCodeAt(index - 2);
+      if (hi >= 0xd800 && hi <= 0xdbff) return text.slice(index - 2, index);
+    }
+    return text[index - 1];
+  };
+  const charAfter = (text, index) => (index >= text.length ? "" : String.fromCodePoint(text.codePointAt(index)));
+  const isEscapedAt = (text, index) => {
+    let slashes = 0;
+    for (let i = index - 1; i >= 0 && text.charCodeAt(i) === 92; i--) slashes++;
+    return (slashes & 1) === 1;
+  };
+  const astFlank = (prev, next) => {
+    const prevSpace = !prev || emSpace.test(prev),
+      nextSpace = !next || emSpace.test(next),
+      prevPunct = !!prev && emPunct.test(prev),
+      nextPunct = !!next && emPunct.test(next),
+      baseOpen = !nextSpace && (!nextPunct || prevSpace || prevPunct),
+      baseClose = !prevSpace && (!prevPunct || nextSpace || nextPunct);
+    return {
+      // base* 是 CommonMark 的左右翼，下面的「三的倍数 / 同字符」消歧只看它；CJK 放宽出来的开/闭只用于能不能配上
+      baseOpen,
+      baseClose,
+      canOpen: baseOpen || (!nextSpace && (emCjk.test(prev) || emCjkPunct.test(next))),
+      canClose: baseClose || (!prevSpace && (emCjk.test(next) || emCjkPunct.test(prev)))
+    };
+  };
+  const cjkAstEmStrong = function (src, maskedSrc, prevChar = "") {
+    if (!src.startsWith("*")) return marked.Tokenizer.prototype.emStrong.call(this, src, maskedSrc, prevChar);
+    let openLen = 0;
+    while (src.charCodeAt(openLen) === 42) openLen++;
+    const openerPrev = charBefore(prevChar, prevChar.length),
+      openerNext = charAfter(src, openLen);
+    // 原版 marked 拆出半个强调符重试时，前一个字符是 * 或 _ 且开符后紧跟标点的情形不再让它另起一个开符（免得 **.* 被拆成 *<em>.</em>）
+    if ((prevChar === "*" || prevChar === "_") && emPunct.test(openerNext)) return undefined;
+    const opener = astFlank(openerPrev, openerNext);
+    // marked 的 gfm 口径里波浪线不算标点，但开符紧跟标点时它和前一个标点一样能起头（原版守卫的标点类含 ~）
+    if (!opener.canOpen && !(prevChar === "~" && emPunct.test(openerNext))) return undefined;
+    const tail = maskedSrc.length >= src.length ? maskedSrc.slice(maskedSrc.length - src.length) : src,
+      sameChar = openerPrev === "*";
+    let remain = openLen,
+      extra = 0;
+    for (let i = openLen; i < tail.length; ) {
+      if (tail.charCodeAt(i) !== 42 || isEscapedAt(tail, i)) {
+        i++;
+        continue;
+      }
+      let end = i;
+      while (tail.charCodeAt(end) === 42) end++;
+      const closeLen = end - i,
+        closer = astFlank(charBefore(tail, i), charAfter(tail, end));
+      if (closer.canOpen && !closer.canClose) {
+        remain += closeLen;
+        i = end;
+        continue;
+      }
+      if (closer.canOpen && closer.canClose) {
+        if (closer.baseOpen && closer.baseClose) {
+          if (openLen % 3 !== 0 && (openLen + closeLen) % 3 === 0) {
+            extra += closeLen;
+            i = end;
+            continue;
+          }
+          if (sameChar) break;
+        }
+      } else if (!closer.canClose) {
+        i = end;
+        continue;
+      }
+      remain -= closeLen;
+      if (remain > 0) {
+        i = end;
+        continue;
+      }
+      const used = Math.min(closeLen, closeLen + remain + extra),
+        raw = src.slice(0, i + used);
+      if (Math.min(openLen, used) % 2) {
+        const inner = raw.slice(1, -1);
+        return { type: "em", raw, text: inner, tokens: this.lexer.inlineTokens(inner) };
+      }
+      const inner = raw.slice(2, -2);
+      return { type: "strong", raw, text: inner, tokens: this.lexer.inlineTokens(inner) };
+    }
+    return undefined;
+  };
   marked.use({
     gfm: true,
     breaks: true,
@@ -76,6 +187,7 @@ function setupMarkdown() {
       del(src) {
         return src.startsWith("~~") ? false : undefined;
       },
+      emStrong: cjkAstEmStrong,
       // 链接与图片的目标从原文取回：放在分词这一层，渲染和记成品（只分词，见 22-changes.js）拿到的是同一条路。\( \) 仍算转义，那是配平括号的写法
       link(src) {
         const token = marked.Tokenizer.prototype.link.call(this, src),
@@ -93,6 +205,10 @@ function setupMarkdown() {
     extensions: [blockMath, inlineMath, windowsPath]
   });
   if (window.DOMPurify) {
+    // PURIFY_OPTIONS 关掉了 ALLOW_DATA_ATTR，不把 data-file / data-path / data-remote 放进 ADD_ATTR（以免原文伪造）；
+    // 钩子里认出的本地路径与外链先记在 WeakMap，等 DOMPurify 净化掉不可信属性后再在 afterSanitizeAttributes 写回
+    /** @type {WeakMap<Element, { file?: string, path?: string, remote?: string }>} */
+    const pendingAttrs = new WeakMap();
     // 模型写「下载《x.docx》」时常把链接指向 sandbox:/、file:/// 或一个裸文件名——页面上没有这样的路。
     // 把文件名记在 data-file、原路记在 data-path 上，去掉 href；点击时先按原路取件，取不到再按这段对话的落脚处找同名件；找到即打开预览（见 13-files/15-refs.js）。
     DOMPurify.addHook("uponSanitizeAttribute", (node, data) => {
@@ -100,8 +216,7 @@ function setupMarkdown() {
       // 链接不要求扩展名也说不出个所以然的留着原样（页内锚点、邮件、网址）
       const name = localFileName(data.attrValue);
       if (!name) return;
-      node.setAttribute("data-file", name);
-      node.setAttribute("data-path", data.attrValue);
+      pendingAttrs.set(node, { file: name, path: data.attrValue });
       data.keepAttr = false;
     });
     // 正文里的一幅图，从不交给浏览器自己去取：模型写的路（相对、Windows 绝对、sandbox:/、认不出名字的）都记下来，由页面按这段对话的落脚处认，
@@ -109,6 +224,7 @@ function setupMarkdown() {
     // 这一步落在 beforeSanitizeAttributes，比逐属性那道钩子早：marked 会把带反斜杠的路编成 C:%5C…，DOMPurify 见协议不合法就把 src 整个丢掉，
     // 逐属性那道钩子根本收不到，Windows 绝对路径的图便只剩一个没有 src 的 img。srcset 也一样——浏览器会从它去取，一并收下
     DOMPurify.addHook("beforeSanitizeAttributes", node => {
+      pendingAttrs.delete(node);
       if (node.tagName === "SOURCE") {
         node.removeAttribute("src");
         node.removeAttribute("srcset");
@@ -140,17 +256,23 @@ function setupMarkdown() {
         return;
       }
       if (/^https?:\/\//i.test(value)) {
-        node.setAttribute("data-remote", value);
+        pendingAttrs.set(node, { remote: value });
         return;
       }
       // 图不要求扩展名：模型把要画的图写成「![图](chart)」时，照原样留着页面就去取本页的 /chart，落成破图。
       // 名字认不出的（空、./、#、以 / 收尾）也记下原路，走同一套兜底，不留 src。
       // 名字从原值取（localFileName 自己会解转义）：先解一遍再给它，plot%231.png 会被当成带片段的 plot
       const name = localFileName(value, true);
-      if (name) node.setAttribute("data-file", name);
-      node.setAttribute("data-path", value);
+      pendingAttrs.set(node, name ? { file: name, path: value } : { path: value });
     });
     DOMPurify.addHook("afterSanitizeAttributes", node => {
+      const attrs = pendingAttrs.get(node);
+      if (attrs) {
+        pendingAttrs.delete(node);
+        if (attrs.remote) node.setAttribute("data-remote", attrs.remote);
+        if (attrs.file) node.setAttribute("data-file", attrs.file);
+        if (attrs.path !== undefined) node.setAttribute("data-path", attrs.path);
+      }
       if (node.tagName === "A" && node.hasAttribute("href")) {
         node.setAttribute("target", "_blank");
         node.setAttribute("rel", "noopener noreferrer");

@@ -273,7 +273,10 @@ function normalizeDrafts(drafts) {
   /** @type {Record<string, Draft>} */
   const out = {};
   if (drafts && typeof drafts === "object" && !Array.isArray(drafts))
-    for (const [key, value] of Object.entries(drafts)) out[key] = normalizeDraft(value);
+    for (const [key, value] of Object.entries(drafts)) {
+      if (key === "__proto__" || key === "constructor" || key === "prototype") continue;
+      out[key] = normalizeDraft(value);
+    }
   return out;
 }
 function cleanMemoryCategory(value) {

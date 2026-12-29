@@ -43,7 +43,7 @@ These mechanisms combine freely; they aren't a fixed pipeline. The program suppl
 
 ## How it is checked
 
-- Repeatable checks in the repo: `npm run unit`, `npm run test` (end to end; needs Edge or Chrome), `node test/prompt-size.mjs` (the size of the system prompt and tool descriptions, measurable).
+- Repeatable checks in the repo: `npm run unit`, `npm test` (end to end; needs Edge or Chrome), `node test/prompt-size.mjs` (the size of the system prompt and tool descriptions, measurable).
 - Real-world checks: everyday long jobs, and Yan taking part in its own development and open-source contributions (see **Open-source contributions** in the README) — the merged PRs, reviews and CI records can all be checked.
 - What to measure in a research comparison: how often a person has to intervene, breaches of constraints and rework counts, whether the end result meets the goal and its quality, and whether short tasks are slowed down. Evaluations must pin the model and prompt versions, and state prompt language as a variable.
 

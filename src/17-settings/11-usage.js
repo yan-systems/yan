@@ -75,7 +75,13 @@ function usageBodyHtml() {
     } else dust += `<circle cx="${cx}" cy="${cy}" r=".9" class="usage-dust${day > today ? " later" : ""}"/>`;
     if (day === today) marks += `<circle cx="${cx}" cy="${cy}" r="${S / 2 + 0.2}" class="usage-today"/>`;
     // 指的是这一整格：尘点太小、指不准
-    if (day <= today) marks += `<rect x="${col * S}" y="${wd * S}" width="${S}" height="${S}" data-usage-day="${day}"/>`;
+    if (day <= today) {
+      const images = Number(row?.image) || 0,
+        label = usageKind
+          ? `${day} · ${usageAmount(usageKind, v)}`
+          : `${day} · ${quotaAmount(v)}${images ? ` · ${usageAmount("image", images)}` : ""}`;
+      marks += `<rect x="${col * S}" y="${wd * S}" width="${S}" height="${S}" tabindex="0" aria-label="${escapeHtml(label)}" data-usage-day="${day}"/>`;
+    }
   }
   const monthName = new Intl.DateTimeFormat(usageLocale(), { month: LANG === "en" ? "short" : "long" }),
     months = Array.from({ length: 12 }, (_, m) => {
@@ -129,9 +135,9 @@ function bindUsageCard() {
     else return;
     renderUsageBody();
   });
-  card.addEventListener("pointerover", e => {
-    const cell = /** @type {HTMLElement} */ (e.target).closest("[data-usage-day]"),
-      tip = /** @type {HTMLElement} */ ($("#usageTip"));
+  const showTip = target => {
+    const cell = /** @type {HTMLElement|null} */ (target?.closest?.("[data-usage-day]")),
+      tip = /** @type {HTMLElement|null} */ ($("#usageTip"));
     if (!cell || !tip) return;
     tip.innerHTML = usageTipHtml(cell.dataset.usageDay);
     // 先现出来再量：藏着时没有宽高
@@ -143,8 +149,12 @@ function bindUsageCard() {
       gap: 8,
       within: card.closest(".modal-panel")?.getBoundingClientRect()
     });
-  });
-  card.addEventListener("pointerout", e => {
-    if (!(/** @type {HTMLElement} */ (e.relatedTarget)?.closest?.("[data-usage-day]"))) $("#usageTip")?.classList.add("hidden");
-  });
+  };
+  const hideTip = next => {
+    if (!next?.closest?.("[data-usage-day]")) $("#usageTip")?.classList.add("hidden");
+  };
+  card.addEventListener("pointerover", e => showTip(/** @type {Element|null} */ (e.target)));
+  card.addEventListener("pointerout", e => hideTip(/** @type {Element|null} */ (e.relatedTarget)));
+  card.addEventListener("focusin", e => showTip(/** @type {Element|null} */ (e.target)));
+  card.addEventListener("focusout", e => hideTip(/** @type {Element|null} */ (e.relatedTarget)));
 }

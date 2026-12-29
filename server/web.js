@@ -647,7 +647,7 @@ const handleFetch = jsonRoute(async (body, _req, res) => {
   };
 });
 
-// 模型上游与 MCP 传输共用的有界 JSON 读取：成功与非成功响应可按不同上限读取，截断时不拿半截正文去解析
+// 模型上游共用的有界 JSON 读取：成功与非成功响应可按不同上限读取，截断时不拿半截正文去解析
 async function readLimitedJson(response, { limit, errorLimit = ERROR_BODY_LIMIT }) {
   const { buffer, truncated } = await readLimitedBytes(response, response.ok ? limit : errorLimit);
   const raw = new TextDecoder().decode(buffer);

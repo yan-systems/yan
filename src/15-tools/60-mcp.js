@@ -8,6 +8,15 @@
  */
 /** @type {{ key: string, loading: Promise<void>|null, servers: Record<string, McpServerState>, lazy: string[], overflow: string[], retryAt: number, pendingRegister: boolean }} */
 const mcp = { key: "", loading: null, servers: {}, lazy: [], overflow: [], retryAt: 0, pendingRegister: false };
+onRootReset(() => {
+  mcp.key = "";
+  mcp.loading = null;
+  mcp.servers = {};
+  mcp.retryAt = 0;
+  mcp.pendingRegister = false;
+  registerMcpTools();
+  renderMcpStatus();
+});
 function flushPendingMcpRegister() {
   if (!mcp.pendingRegister) return;
   mcp.pendingRegister = false;
@@ -48,7 +57,8 @@ function mcpReady(restart = []) {
   // 空清单也报给桥接：停用最后一个服务后，旧会话要靠这一回报才会关掉（见 server/mcp/index.js 的 drop）。
   // 不会因此多报——清单没变的调用在上面就返回了
   // 修改设置后先确认正本写入，再让共享服务池按新清单连接；未改设置的查询不额外写盘。
-  const list = () => bridge("/api/mcp/list", { servers, restart, partial: true }, AbortSignal.timeout(90000));
+  const scope = bootstrap.store;
+  const list = () => storeBridge("/api/mcp/list", { servers, restart, partial: true }, AbortSignal.timeout(90000));
   const base = configBase ? JSON.parse(configBase).settings : null;
   const needsSave =
     bootstrap.store?.root &&
@@ -57,20 +67,21 @@ function mcpReady(restart = []) {
       JSON.stringify(base.stage || {}) !== JSON.stringify(store.settings.stage || {}));
   const pending = needsSave
     ? flushConfig().then(saved => {
-        if (!saved || key !== JSON.stringify(mcpActiveConfigs())) throw Error(t("MCP 工具定义或配置已变，请刷新后重试。"));
+        if (!isRootCurrent(scope) || !saved || key !== JSON.stringify(mcpActiveConfigs()))
+          throw Error(t("MCP 工具定义或配置已变，请刷新后重试。"));
         return list();
       })
     : list();
   const loading = pending
     .then(
       data => {
-        if (mcp.loading !== loading) return;
+        if (!isRootCurrent(scope) || mcp.loading !== loading) return;
         mcp.servers = data.servers || {};
         if (Object.values(mcp.servers).some(state => state.pending)) mcp.retryAt = Date.now() + 1000;
         else if (Object.values(mcp.servers).some(state => !state.ok)) mcp.retryAt = Date.now() + 30000;
       },
       error => {
-        if (mcp.loading !== loading) return;
+        if (!isRootCurrent(scope) || mcp.loading !== loading) return;
         // 桥接本身不认或没回话：记下原因，下一问到期再试
         mcp.retryAt = Date.now() + 30000;
         mcp.servers = Object.fromEntries(Object.keys(servers).map(name => [name, { ok: false, error: String(error.message || error) }]));
@@ -79,7 +90,7 @@ function mcpReady(restart = []) {
       }
     )
     .then(() => {
-      if (mcp.loading !== loading) return;
+      if (!isRootCurrent(scope) || mcp.loading !== loading) return;
       mcp.loading = null;
       // 已发出去的工具中途不能删、也不能换身份：进行中的一答按开工时的快照核对（见 00-registry.js 的 toolAccessDenied），
       // 同页另起的一答则现取一份。所以只有新表会动到已登记的 MCP 工具时才非等回合结束不可；
@@ -561,7 +572,7 @@ defineTool({
       const current = mcpUserConfigs(),
         next = { ...current };
       for (const name of remove) {
-        if (name in next) delete next[name];
+        if (Object.hasOwn(next, name)) delete next[name];
         else notes.push(t`没有名为「${name}」的服务，这一条没删`);
       }
       for (const [name, one] of Object.entries(patch || {})) {

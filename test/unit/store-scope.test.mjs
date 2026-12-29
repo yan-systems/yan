@@ -184,9 +184,9 @@ for (const result of ["success", "conflict", "failure"])
         bootstrap.store={root:'A'};store.settings.name='A';store.conversations=[];
         configSyncedAt=100;configBase=JSON.stringify(metaOf());
         writeMeta=applyAppearance=renderHeader=renderHistory=renderQuota=()=>{};
-        syncChatsWithDisk=async()=>{};readChatSpills=async()=>true;render=rewatchBackground=()=>{};flushConversations=()=>{};
+        syncChatsWithDisk=async()=>{};readChatSpills=async()=>true;render=rewatchBackground=mcpReady=()=>{};flushConversations=()=>{};
         bridge=async()=>({config:{version:STORE_VERSION,settings:{name:'B'},profiles:[],memory:{items:[]},drafts:{}},savedAt:200});
-        document.querySelector=()=>({classList:{contains:()=>true}});
+        document.querySelector=()=>({dataset:{},classList:{contains:()=>true,toggle:()=>{}}});
       }`,
       "state:()=>({base:JSON.parse(configBase).settings.name,name:store.settings.name,saving:configSaving,failures:configSaveFailures})"
     ]);

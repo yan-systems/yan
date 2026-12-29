@@ -237,13 +237,15 @@ async function importData(file) {
     const { env, headers, ...rest } = config;
     mcpCandidates[name] = rest;
   }
+  const skippedServers = [];
   for (const [name, config] of Object.entries(mcpCandidates)) {
     try {
       if (typeof mcpValidateServers === "function") mcpValidateServers({ [name]: config }, {});
       store.settings.mcpServers[name] = config;
       servers += 1;
     } catch {
-      // 跳过不合规或含保留名的服务条目，不影响其余数据导入
+      // 跳过不合规、含保留名或因备份脱敏掩码无法还原凭据的服务条目，并在末尾提示用户
+      skippedServers.push(name);
     }
   }
   for (const [key, draft] of Object.entries(incoming.drafts))
@@ -327,5 +329,6 @@ async function importData(file) {
   if (unreadable) parts.push(t`未能读完备份：${unreadable}；已读到的部分按上述结果保存`);
   if (!backup.data.attachments && conversations.length) parts.push(t("备份不含附件原件，缺失的旧附件会显示为不可用"));
   if (servers) parts.push(t("MCP 服务的密钥需重填"));
+  if (skippedServers.length) parts.push(t`${skippedServers.length} 个 MCP 服务未导入（${skippedServers.join("、")}），请手动补配`);
   toast(parts.length ? parts.join(t("；")) : t("备份中没有需要并入的新内容"), 8000);
 }

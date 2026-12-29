@@ -199,7 +199,7 @@ const ATTACHMENT_CARD = ".attachment-card[data-drag-attachment]";
 function bindAttachmentEvents() {
   document.addEventListener("click", e => {
     const remove = e.target.closest("[data-remove-attachment]");
-    if (remove) {
+    if (remove && remove.closest("#attachments, #welcomeAttachments")) {
       const [file] = pendingAttachments.splice(Number(remove.dataset.removeAttachment), 1);
       persistDraft();
       void deleteAttachments([file?.id]);

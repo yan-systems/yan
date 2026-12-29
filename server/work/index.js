@@ -1,6 +1,6 @@
 // 言 · 桥接的执事接口：工作目录、各接口共用的落点与沙箱筛查、指令与后台指令、目录选择对话框；
 // 文件读写见 files.js，列与搜见 find.js，图与指纹见 intent.js，卷宗目录见 archive.js
-// 由 server.js 装配：require("./server/work/index.js")({ archiveHome, workHome, toolEnv })
+// 由 server.js 装配：require("./server/work/index.js")({ storeRoot, archiveHome, workHome, toolEnv, playable, scratchBusy, bridgePort })
 "use strict";
 const { jsonRoute, requestSignal, onResponseSettled, stamp, errorText } = require("../http.js");
 const fs = require("node:fs");
