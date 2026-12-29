@@ -28,13 +28,23 @@ jobs:
       - uses: actions/setup-node@v5
         with:
           node-version: 24
+      - id: versions
+        shell: bash
+        run: |
+          node -e "const s=require('fs').readFileSync('pack/check.mjs','utf8');console.log('tsc='+s.match(/TYPESCRIPT\s*=\s*\x22([^\x22]+)\x22/)[1]+'-'+s.match(/@types\/node@(\d+)/)[1])" >> "$GITHUB_OUTPUT"
       - uses: actions/cache@v4
         with:
           path: node_modules
-          key: tsc-check-${{ runner.os }}-${{ hashFiles('pack/check.mjs') }}
+          key: tsc-check-${{ runner.os }}-${{ steps.versions.outputs.tsc }}
+      - uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/npm-cache
+          key: prettier-3.3.3-${{ runner.os }}
       - run: npm run unit
       - run: npm run check
-      - run: npx --yes prettier@3.3.3 --check .
+      - run: npx --yes --prefer-offline prettier@3.3.3 --check .
+        env:
+          npm_config_cache: ${{ runner.temp }}/npm-cache
 
   # 最低版本另在 Windows 上跑一遍：engines 写的是 >=22.2，macOS 那份跑的也是 22，但 macOS 走不到沙箱、任务栏、
   # .cmd 启动器这些只有 Windows 才有的路。只跑单测，不重跑端到端；名字不进分支保护，先作参考。
@@ -102,14 +112,7 @@ jobs:
       - uses: actions/setup-node@v5
         with:
           node-version: 22
-      - if: ${{ matrix.shard == 1 }}
-        uses: actions/cache@v4
-        with:
-          path: node_modules
-          key: tsc-check-${{ runner.os }}-${{ hashFiles('pack/check.mjs') }}
-      - if: ${{ matrix.shard == 1 }}
-        run: npm run check
-      - if: ${{ matrix.shard == 1 }}
+      - if: ${{ matrix.shard == 2 }}
         run: npm run unit
       - run: node test/run.mjs
         env:
