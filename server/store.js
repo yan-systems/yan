@@ -47,9 +47,10 @@ module.exports = function createStore({
     // 早前 macOS 版沿用了 Windows 的 %APPDATA% 写法：新条子读不到时才读旧条子，写新条子时尽力清掉旧条子
     LEGACY_POINTER = MAC ? path.join(os.homedir(), "AppData", "Roaming", "言", "位置.json") : "",
     CONFIG_FILE = "配置.json";
+  const keyOfPath = p => (process.platform === "win32" ? p.toLowerCase() : p);
   // 把现存祖先的链接也算进去，避免选到旧根内部的 junction 后递归拷贝自身。
   function inside(from, to) {
-    return pathIsInside(physicalPath(from).toLowerCase(), physicalPath(to).toLowerCase());
+    return pathIsInside(keyOfPath(physicalPath(from)), keyOfPath(physicalPath(to)));
   }
   function readPointer(file) {
     const pointed = readJsonFile(file)?.root;
@@ -65,7 +66,7 @@ module.exports = function createStore({
     } catch {}
   }
   function writePointer(target) {
-    if (target.toLowerCase() === HOME_ROOT.toLowerCase()) {
+    if (keyOfPath(target) === keyOfPath(HOME_ROOT)) {
       // 回默认处在 macOS 上也显式写条子：旧条子删不掉时它重启后仍在，而 POINTER 优先于它，默认处照旧生效
       if (MAC) {
         fs.mkdirSync(path.dirname(POINTER), { recursive: true });
@@ -113,7 +114,8 @@ module.exports = function createStore({
       const at = revision;
       return jsonRoute(
         (body, request, response) => {
-          const expected = typeof body[rootKey] === "string" && body[rootKey] ? path.resolve(body[rootKey]) : "";
+          const expected =
+            body && typeof body === "object" && typeof body[rootKey] === "string" && body[rootKey] ? path.resolve(body[rootKey]) : "";
           if (at !== revision || (expected && !sameRoot(expected))) throw Error("存储位置已变化，请刷新页面后重试");
           return handle(body, request, response);
         },
@@ -212,8 +214,7 @@ module.exports = function createStore({
   function copyInto(from, to, skip = new Set()) {
     const busy = [],
       links = [];
-    if (!from || !fs.existsSync(from) || path.resolve(from).toLowerCase() === path.resolve(to).toLowerCase())
-      return { count: 0, busy, links };
+    if (!from || !fs.existsSync(from) || keyOfPath(path.resolve(from)) === keyOfPath(path.resolve(to))) return { count: 0, busy, links };
     if (inside(from, to)) throw Error("目标目录不能位于来源目录内");
     let count = 0;
     const walk = (source, target, top) => {

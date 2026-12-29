@@ -7,7 +7,7 @@ const PROTOCOL = "2025-06-18",
   CONNECT_MS = 60000, // 起进程、握手、拉工具：Python 服务导入重的库时要十几二十秒
   CALL_MS = 600000, // 一件工具默认最多跑十分钟（渲染、构建这类）；服务报进度就续命
   TOOL_PAGES_MAX = 50,
-  TOOLS_MAX = 1000; // 一件工具默认最多跑十分钟（渲染、构建这类）；服务报进度就续命
+  TOOLS_MAX = 1000; // 单个服务最多保留的工具数，防异常分页撑爆内存
 let nextId = 1;
 
 class McpClient {

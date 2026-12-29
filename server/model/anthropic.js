@@ -193,7 +193,7 @@ function anthropicToOpenAiStream(model = "") {
       usage.prompt_tokens_details = { cached_tokens: Number(u.cache_read_input_tokens || 0) };
       if (data.message?.model) out.model = data.message.model;
     } else if (name === "content_block_start") {
-      const block = { ...(data.content_block || {}), text: "", json: "", signature: "" };
+      const block = { ...(data.content_block || {}), text: "", signature: "" };
       blocks.set(data.index, block);
       if (block.type === "tool_use") {
         block.slot = tools++;
@@ -207,7 +207,6 @@ function anthropicToOpenAiStream(model = "") {
         if (block) block.text += delta.thinking;
         out.chunk({ reasoning_content: delta.thinking });
       } else if (delta.type === "input_json_delta" && block) {
-        block.json += delta.partial_json || "";
         if (delta.partial_json) out.chunk({ tool_calls: [{ index: block.slot, function: { arguments: delta.partial_json } }] });
       } else if (delta.type === "signature_delta" && block) block.signature += delta.signature || "";
     } else if (name === "content_block_stop") {

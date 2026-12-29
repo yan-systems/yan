@@ -1,7 +1,7 @@
 // 言 · 用量簿：存储根下的 用量.json，按日记各类花了多少——主答（拟题、整理前文随它）、帮手、旁注、审查记墨（token），生图记张数。
 // 页面只报增量，桥接一人往上加：几页同开也不必合并（配置里的余墨靠三方合并，认错基准就翻倍，见 src/01-store/20-config.js）。
-// 余墨照旧记在模型上；这本只给 设置 → 模型 顶上的用量卡看，丢一两笔无妨
-// 由 server.js 装配：require("./server/usage.js")({ file })——file 随存储根走
+// 余墨照旧记在模型上；这本只给 设置 → 模型 顶上的用量卡看，按 batchId 去重并在落盘后确认
+// 由 server.js 装配：require("./server/usage.js")({ file, route })——file 随存储根走
 "use strict";
 const fs = require("node:fs");
 const path = require("node:path");

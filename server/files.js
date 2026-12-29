@@ -1,5 +1,5 @@
 // 言 · 桥接的附件目录：附件原件与对话、卷宗、配置放在同一个存储根里（附件/），不再只存在某一个浏览器的 IndexedDB 里
-// 由 server.js 装配：require("./server/files.js")({ filesHome })
+// 由 server.js 装配：require("./server/files.js")({ filesHome, playable, route, referenced })
 // 一件附件两份文件：原件（通常为「<id>.<扩展名>」）（文本就是文本，图片就是图片，双击能开）与「<id>.json」（名字、类型、大小、抽出的正文）。
 // 页面按 id 存取，交出去的还是它原先在 IndexedDB 里的样子：{ id, kind, name, mime, size, data, extractedText… }，data 是文本或 data: URL
 "use strict";
@@ -9,7 +9,6 @@ const {
   errorText,
   uniqueStamp,
   writeAtomic,
-  replaceFile,
   receiveUpload,
   sendFile,
   openWithSystem,
@@ -18,6 +17,8 @@ const {
 const fs = require("node:fs");
 const path = require("node:path");
 const { decodeText } = require("./work/text.js");
+const { replaceFileSync } = require("./atomic.js");
+const { isReservedWinName } = require("./fs-names.js");
 
 module.exports = function createFiles({ filesHome, playable, route = jsonRoute, referenced = () => new Set() }) {
   const ID = /^[A-Za-z0-9_-]{1,80}$/,
@@ -28,7 +29,7 @@ module.exports = function createFiles({ filesHome, playable, route = jsonRoute, 
     CLEAN_GRACE_MS = 24 * 60 * 60 * 1000;
   function checkId(value) {
     const id = String(value || "");
-    if (!ID.test(id)) throw Error("附件 id 无效");
+    if (!ID.test(id) || isReservedWinName(id)) throw Error("附件 id 无效");
     return id;
   }
   function home() {
@@ -135,7 +136,7 @@ module.exports = function createFiles({ filesHome, playable, route = jsonRoute, 
         const target = path.join(dir, file);
         let installed = false;
         try {
-          replaceFile(temp, target);
+          replaceFileSync(temp, target);
           installed = true;
           writeAtomic(path.join(dir, id + ".json"), JSON.stringify({ 言: "附件", ...rest, id, kind, file, bytes }, null, 1));
         } catch (error) {
@@ -266,16 +267,16 @@ module.exports = function createFiles({ filesHome, playable, route = jsonRoute, 
   const handleDelete = route(
     async body => {
       const dir = home(),
-        keep = referenced(),
         kept = [];
       let names;
       const listNames = () => (names ??= fs.readdirSync(dir));
       let removed = 0;
       for (const value of Array.isArray(body.ids) ? body.ids : [body.id]) {
-        if (!ID.test(String(value || ""))) continue;
+        if (!ID.test(String(value || "")) || isReservedWinName(String(value))) continue;
         const id = String(value);
         await withIdLock(id, async () => {
-          if (keep.has(id)) {
+          // 锁内重查引用集合，防止等锁期间对话保存刚引用的附件被误删
+          if (referenced().has(id)) {
             kept.push(id);
             return;
           }
