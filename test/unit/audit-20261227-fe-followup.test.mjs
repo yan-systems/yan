@@ -220,7 +220,7 @@ test("10-state-db & 50-attachments：openIndexedDb 处理 onerror、超时、晚
   const p3 = f.openFileDb();
   assert.notEqual(p3, p2);
   timers[2].fn();
-  await assert.rejects(p3, /对话存储被另一处窗口占着/);
+  await assert.rejects(p3, /附件存储不可用/);
   // 超时后才到达的连接立即关掉
   requests[2].result = { close: () => (closedLate += 1) };
   requests[2].onsuccess();

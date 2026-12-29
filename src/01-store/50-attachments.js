@@ -19,6 +19,7 @@ function openFileDb() {
     },
     {
       errorText: t("附件存储不可用"),
+      timeoutText: t("附件存储不可用"),
       onClose: reset,
       onFail: reset
     }
