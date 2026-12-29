@@ -255,7 +255,9 @@
   background: var(--paper-2);
   color: inherit !important;
   text-decoration: none !important;
-  transition: var(--dur-quick);
+  transition:
+    border-color var(--dur-quick),
+    transform var(--dur-quick);
 }
 .source-card:hover {
   border-color: var(--ink-3);

@@ -71,7 +71,9 @@ html[data-sidebar="collapsed"] .sidebar .wide {
   place-items: center;
   border-radius: var(--radius-m);
   color: var(--ink-3);
-  transition: var(--dur-quick);
+  transition:
+    background-color var(--dur-quick),
+    color var(--dur-quick);
 }
 .icon-btn:hover,
 .icon-btn.active {
@@ -87,13 +89,13 @@ html[data-sidebar="collapsed"] .sidebar .wide {
   top: 2px;
   left: 216px;
   transition:
-    left 0.38s var(--ease-lay),
-    background var(--dur-quick),
+    transform 0.38s var(--ease-lay),
+    background-color var(--dur-quick),
     opacity var(--dur-quick);
 }
-/* 收起时 › 叠在标识上、平时不露；指上这一行，标识淡去、› 浮出，点它即展开。left 5px 时它 30px 宽的中线正对标识 */
+/* 收起时 › 叠在标识上、平时不露；指上这一行，标识淡去、› 浮出，点它即展开。平移 -211px（等效 left: 5px）中线正对标识 */
 .sidebar.collapsed .collapse-btn {
-  left: 5px;
+  transform: translateX(-211px);
   opacity: 0;
 }
 .sidebar.collapsed .brand-row:hover .collapse-btn,
@@ -114,9 +116,7 @@ html[data-sidebar="collapsed"] .sidebar .wide {
   color: var(--ink);
   font-size: var(--fs-mid);
   text-align: left;
-  transition:
-    width 0.38s var(--ease-lay),
-    background var(--dur-quick);
+  transition: background-color var(--dur-quick);
 }
 .rail-btn:hover,
 .rail-btn.active {

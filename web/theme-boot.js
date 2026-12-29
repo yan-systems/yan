@@ -24,9 +24,10 @@ const bridgeGated = () => document.documentElement.dataset.bridge === "waiting";
 (() => {
   // 头一回画好之前不露 index.html 里写死的初稿（见 styles/00-base.css 与 src/99-start.js）
   if (!bridgeGated()) document.documentElement.dataset.booting = "";
+  let settings = {};
   try {
-    const settings = JSON.parse(localStorage.getItem("yan-chat-v1") || "{}").settings || {},
-      html = document.documentElement;
+    settings = JSON.parse(localStorage.getItem("yan-chat-v1") || "{}").settings || {};
+    const html = document.documentElement;
     const theme = settings.theme || "light",
       dark = theme === "dark" || (theme === "system" && matchMedia("(prefers-color-scheme: dark)").matches);
     const inkMotion = settings.inkMotion || "system",
@@ -38,31 +39,13 @@ const bridgeGated = () => document.documentElement.dataset.bridge === "waiting";
     html.dataset.season = md >= 1107 || md < 204 ? "winter" : md < 505 ? "spring" : md < 807 ? "summer" : "autumn";
     html.dataset.inkMotion = motionOff ? "off" : "on";
     if (settings.accent && settings.accent !== "#9b5540") html.style.setProperty("--accent", settings.accent);
-    // 与 support.js 里的 FONT_STACKS 同一份表：--title 是读的字，--body 是界面的字
-    const sans = '"Noto Sans SC","Microsoft YaHei UI",system-ui,sans-serif',
-      serif = '"Noto Serif SC","Songti SC","STSong",serif',
-      latinSans = 'system-ui,"Noto Sans SC","Microsoft YaHei UI",sans-serif',
-      title = {
-        sans,
-        kai: '"Kaiti SC","KaiTi","STKaiti","楷体","AR PL UKai CN",serif',
-        fangsong: '"Fangsong SC","FangSong","STFangsong","仿宋","AR PL UMing CN",serif',
-        latin: 'Georgia,"Palatino Linotype",Palatino,"Times New Roman",' + serif
-      }[settings.font];
-    if (title) html.style.setProperty("--title", title);
-    if (settings.font === "serif") html.style.setProperty("--body", serif);
-    if (settings.font === "latin") html.style.setProperty("--body", latinSans);
-    if (title || settings.font === "serif") html.dataset.font = settings.font;
+    // 字体栈统一定义在 styles/00-base.css 的 :root[data-font="..."]，这里只写属性
+    if (["sans", "serif", "kai", "fangsong", "latin"].includes(settings.font)) html.dataset.font = settings.font;
     // 侧栏上次是收着的就先收着（宽屏才记；见 toggleSidebar），免得开页先展开再缩回去
     if (localStorage.getItem("yan-sidebar") === "collapsed" && innerWidth > 760) html.dataset.sidebar = "collapsed";
   } catch {}
-})();
-// 界面语言：设置里选的为准，没选过的随浏览器（中文系的用中文）。英文表只在要用时载入，赶在 support.js 之前（见 src/00-i18n.js）
-(() => {
-  let language = "";
-  try {
-    language = JSON.parse(localStorage.getItem("yan-chat-v1") || "{}").settings?.language || "";
-  } catch {}
-  if ((language || (/^zh/i.test(navigator.language || "") ? "zh" : "en")) !== "en" || location.protocol === "file:") return;
+  // 界面语言：设置里选的为准，没选过的随浏览器（中文系的用中文）。英文表只在要用时载入，赶在 support.js 之前（见 src/00-i18n.js）
+  if ((settings.language || (/^zh/i.test(navigator.language || "") ? "zh" : "en")) !== "en" || location.protocol === "file:") return;
   document.documentElement.lang = "en";
   document.write('<script src="./i18n/en.js"></script>');
 })();
