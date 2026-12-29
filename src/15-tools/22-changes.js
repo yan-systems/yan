@@ -570,13 +570,14 @@ function deliverableFile(f) {
 function deliverableListed(f) {
   return !f.root && !f.path.split("/").some(part => part.startsWith("."));
 }
-/** @param {Deliverable} f */
-function deliverableMissing(f) {
-  return deliverableListed(f) && archiveEntries !== null && !archiveEntries.some(entry => entry.path === f.path);
+/** @param {Deliverable} f @param {Set<string>|null} [archivePaths] */
+function deliverableMissing(f, archivePaths = null) {
+  if (!deliverableListed(f) || archiveEntries === null) return false;
+  return archivePaths ? !archivePaths.has(f.path) : !archiveEntries.some(entry => entry.path === f.path);
 }
-/** @param {Deliverable} f */
-function deliverableFileHtml(f, extra = false) {
-  const missing = deliverableMissing(f);
+/** @param {Deliverable} f @param {boolean} [extra] @param {Set<string>|null} [archivePaths] */
+function deliverableFileHtml(f, extra = false, archivePaths = null) {
+  const missing = deliverableMissing(f, archivePaths);
   // 点条目即预览（同卷宗点条子、同正文里那个链接），不另设「预览」一枚；条尾只留下载一笔，名字写在 title 与 aria-label 里。
   // 卷宗里已删掉的那件不可点，一句话代替按键
   return `<div class="deliver-file${missing ? " missing" : ""}${extra ? " extra" : ""}" data-deliver="${escapeHtml(deliverableFile(f))}"${
@@ -592,10 +593,10 @@ const DELIVER_FOLD = 5,
   DELIVER_SHOWN = 4;
 /** @type {Set<string>} */
 const deliverOpen = new Set();
-/** @param {Deliverable[]} files */
-function deliverableRowsHtml(files) {
+/** @param {Deliverable[]} files @param {Set<string>|null} [archivePaths] */
+function deliverableRowsHtml(files, archivePaths = null) {
   const fold = files.length > DELIVER_FOLD;
-  return files.map((f, i) => deliverableFileHtml(f, fold && i >= DELIVER_SHOWN)).join("");
+  return files.map((f, i) => deliverableFileHtml(f, fold && i >= DELIVER_SHOWN, archivePaths)).join("");
 }
 function deliverMoreInner(rest, open) {
   return `${open ? t("收起") : t`余 ${rest} 件`}<i aria-hidden="true">▾</i>`;
@@ -624,12 +625,16 @@ function toggleDeliverables(button) {
 }
 // 卷宗目录刷新后，把页面上成品条里各件的在与不在同步一遍（消息本身没变，不必重画整条）
 function syncDeliverables() {
-  for (const bar of document.querySelectorAll(".deliver-bar")) {
+  const bars = document.querySelectorAll(".deliver-bar");
+  if (!bars.length) return;
+  const c = currentConversation(),
+    messageById = c ? new Map(allMessages(c).map(m => [m.id, m])) : null,
+    archivePaths = archiveEntries === null ? null : new Set(archiveEntries.map(entry => entry.path));
+  for (const bar of bars) {
     const article = bar.closest("[data-message]"),
-      c = currentConversation(),
-      message = c && allMessages(c).find(m => m.id === article?.dataset.message);
+      message = messageById?.get(article?.dataset.message);
     if (!message?.deliverables?.length) continue;
-    const html = deliverableRowsHtml(message.deliverables);
+    const html = deliverableRowsHtml(message.deliverables, archivePaths);
     const current = [...bar.querySelectorAll(".deliver-file")].map(node => node.outerHTML).join("");
     if (current !== html)
       bar.querySelectorAll(".deliver-file").forEach(node => node.remove()),
