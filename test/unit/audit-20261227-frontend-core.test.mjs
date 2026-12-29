@@ -120,8 +120,9 @@ test("maybeAutoTitle：换根后旧请求的 finally 不清除新根 titlingIds/
   assert.equal(f.titleRetries.has("same-id"), true);
 
   f.switchStore(newStore);
-  f.titlingIds.clear();
-  f.titleRetries.clear();
+  // 换根清理也要清掉旧根的在途登记，否则新根同 id 的对话永远轮不到拟题
+  assert.equal(f.titlingIds.size, 0);
+  assert.equal(f.titleRetries.size, 0);
   const p2 = f.maybeAutoTitle(newConv, { id: "m" });
   assert.equal(calls, 2);
   assert.equal(f.titlingIds.has("same-id"), true);

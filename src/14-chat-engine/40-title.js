@@ -4,6 +4,11 @@
 // titled 只在标题真正写入后才置真：临时的网络错误不该让这段对话从此再也拟不上题，之后几答收尾时会再试（最多三次）
 const titlingIds = new Set(),
   titleRetries = new Set();
+// 换根后旧根的拟题请求即使还在途，也不该一直占着这两个登记：页面级的登记随换根清空
+onRootReset(() => {
+  titlingIds.clear();
+  titleRetries.clear();
+});
 /** @param {Conversation} conversation 用户亲手改过题（拟题期间也可能改，收尾前得再看一眼） */
 const renamedByHand = conversation => conversation.titleAuto === false;
 /**
