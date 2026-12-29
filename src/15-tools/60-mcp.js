@@ -8,7 +8,10 @@
  */
 /** @type {{ key: string, loading: Promise<void>|null, servers: Record<string, McpServerState>, lazy: string[], overflow: string[], retryAt: number, pendingRegister: boolean }} */
 const mcp = { key: "", loading: null, servers: {}, lazy: [], overflow: [], retryAt: 0, pendingRegister: false };
+const mcpRetryTimers = new Set();
 onRootReset(() => {
+  for (const timer of mcpRetryTimers) clearTimeout(timer);
+  mcpRetryTimers.clear();
   mcp.key = "";
   mcp.loading = null;
   mcp.servers = {};
@@ -102,10 +105,14 @@ function mcpReady(restart = []) {
         registerMcpTools({ plan });
       }
       renderMcpStatus();
-      if (Object.values(mcp.servers).some(state => state.pending))
-        setTimeout(() => {
-          if (mcp.key === key && !mcp.loading && Object.values(mcp.servers).some(state => state.pending)) void mcpReady();
+      if (Object.values(mcp.servers).some(state => state.pending)) {
+        const retry = setTimeout(() => {
+          mcpRetryTimers.delete(retry);
+          if (isRootCurrent(scope) && mcp.key === key && !mcp.loading && Object.values(mcp.servers).some(state => state.pending))
+            void mcpReady();
         }, 1100);
+        mcpRetryTimers.add(retry);
+      }
     });
   mcp.loading = loading;
   return loading;
@@ -411,7 +418,7 @@ async function runMcpTool(step, server, tool, args, ctx) {
       // 游目与别的路做同一件事时要记同一个 kind：跳长参网址与 fetch_page 同类，上传、跑代码各归各的
       stageKind =
         tool === "browser_navigate"
-          ? { kind: "http-get", label: "网址参数或认证字段往外发" }
+          ? { kind: "http-get", label: "网址参数或认证头往外发" }
           : tool === "browser_file_upload"
             ? { kind: "browser-upload", label: "往网页上传本机文件" }
             : /^browser_(evaluate|run_code_unsafe|webmcp_call)$/.test(tool)

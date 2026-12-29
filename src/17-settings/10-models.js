@@ -166,7 +166,7 @@ async function reportReasoningProbe(profile, card, force = false) {
   if (!profile.model) return;
   // 重探不能靠清掉「探过」的标记：reasoningProbed 会把「有档位、没标记」当旧版手填的，重探一回反倒成了手填
   const redo = force && !reasoningManual(profile);
-  const status = () => document.querySelector(`[data-profile-card="${profile.id}"] .profile-status`);
+  const status = () => document.querySelector(`[data-profile-card="${CSS.escape(profile.id)}"] .profile-status`);
   // 状态行上此前的话留着（「可用 · 4 ms」），但上一回探到的档位不留——刷新列表探了一次、再从下拉里选一个又探一次，不能越接越长
   const before = (status()?.textContent || "")
     .split(" · ")
@@ -188,7 +188,7 @@ async function reportReasoningProbe(profile, card, force = false) {
   if (levels === null) el.textContent = before;
   else {
     el.textContent = t`${before ? `${before} · ` : ""}思考档位 ${levels.length ? levels.map(reasoningLabel).join(" / ") : t("此模型不认")}`;
-    const field = document.querySelector(`[data-profile-card="${profile.id}"] [data-field="reasoningLevels"]`);
+    const field = document.querySelector(`[data-profile-card="${CSS.escape(profile.id)}"] [data-field="reasoningLevels"]`);
     if (field) field.value = profile.reasoningLevels || "";
     renderModelTriggers();
   }
@@ -239,7 +239,7 @@ async function handleProfileAction(profile, action, card) {
 function endpointCardRequest(card, endpoint) {
   const profileId = card.dataset.profileCard,
     dutyId = /** @type {DutyId} */ (card.dataset.duty),
-    selector = profileId ? `[data-profile-card="${profileId}"]` : `[data-duty="${dutyId}"]`,
+    selector = profileId ? `[data-profile-card="${CSS.escape(profileId)}"]` : `[data-duty="${CSS.escape(dutyId || "")}"]`,
     live = () => (profileId ? profiles().find(p => p.id === profileId) : dutyOf(dutyId));
   endpoint ??= live();
   const identity = endpoint && JSON.stringify(profileForRequest(endpoint));
@@ -312,7 +312,7 @@ function bindModelSettings() {
     profileOpen.add(p.id);
     saveStore();
     renderSettings();
-    setTimeout(() => document.querySelector(`[data-profile-card="${p.id}"] [data-field="name"]`)?.focus(), 0);
+    setTimeout(() => document.querySelector(`[data-profile-card="${CSS.escape(p.id)}"] [data-field="name"]`)?.focus(), 0);
   });
   document.querySelectorAll("[data-profile-card]").forEach(card => {
     // 配置随时可能被别处换进来（见 01-store/20-config.js 的 adoptConfig）：事件里按 id 现查，不攥着换配置前的那一份——

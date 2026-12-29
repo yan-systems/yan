@@ -1,7 +1,19 @@
 // 后台指令结束即叫醒：挂上就能收尾，不必轮询。只剩等待的，结束时另起一答（两答之间一道细线）；
 // 布置完还在干别的，结果递进这一答，行迹里落一小步「回报」；等待期间刷新页面，重新等上，照样叫醒
-import { mkdirSync } from "node:fs";
-import { connect, check, sleep, PAGE, WORK } from "./lib.mjs";
+import { mkdirSync, readdirSync, readFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { connect, check, sleep, PAGE, WORK, CHATS } from "./lib.mjs";
+const diskConv = id => {
+  if (!id) return null;
+  const code = createHash("sha1").update(id).digest("hex").slice(0, 10),
+    file = readdirSync(CHATS).find(name => name.endsWith(`·${code}.json`));
+  if (!file) return null;
+  try {
+    return JSON.parse(readFileSync(`${CHATS}/${file}`, "utf8")).conversation;
+  } catch {
+    return null;
+  }
+};
 const { send, evalJs, waitFor, shot, close } = await connect();
 mkdirSync(WORK, { recursive: true });
 await send("Page.navigate", { url: PAGE + "preview.html" });
@@ -82,7 +94,18 @@ await shot("bg-busy.png");
 // ---- 等着的时候刷新页面：开页后重新等上，结束照样叫醒（桥接那头只报一回）
 await ask("BGRELOAD");
 await waitFor(`${conv("BGRELOAD")}?.messages[1]?.status === "complete"`, 15000);
-await sleep(600);
+// 等这一答和后台步骤落盘再刷新，免得在 CHAT_DISK_INTERVAL(1200ms) 内离页、暂存事务被取消后只读回空壳
+const bgReloadId = await evalJs(`${conv("BGRELOAD")}?.id || ""`);
+await evalJs(`__yanSave(); true`);
+const bgSavedAt = Date.now();
+while (
+  Date.now() - bgSavedAt < 5000 &&
+  !(
+    diskConv(bgReloadId)?.messages?.[1]?.status === "complete" &&
+    diskConv(bgReloadId)?.messages?.[1]?.steps?.some(s => s.bg?.state === "running")
+  )
+)
+  await sleep(100);
 await send("Page.navigate", { url: PAGE });
 // 刷新后有两路可走：离页松手赶在新页报到之前送到，开页的全库重挂当场接上（本机约四秒）；
 // 没赶上的要等租约过期（LEASE_MS 15 秒）再由心跳把这一段接过来，慢机上这一路能到二十秒开外。

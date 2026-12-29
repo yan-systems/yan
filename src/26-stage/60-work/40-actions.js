@@ -438,6 +438,7 @@ async function workDeletePath(targetPath, isDir) {
     await workRefresh();
     if (activeRemoved && work.active >= 0) workActivate(work.active);
   } catch (error) {
+    if (work.rootRev !== rootRev || work.root !== scope) return;
     toast(t`删除失败：${errorDetail(error, 120)}`);
   }
 }

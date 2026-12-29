@@ -7,7 +7,7 @@ defineTool({
   lookup: true,
   parallel: true,
   async run(step, args, { signal }) {
-    const code = args.code.trim();
+    const code = typeof args?.code === "string" ? args.code.trim() : "";
     step.code = code;
     step.title =
       code

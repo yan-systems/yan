@@ -101,8 +101,8 @@ async function switchStoreRoot(data) {
   if (data.adopted) {
     restorePlace();
     render();
-    void mcpReady();
   }
+  void mcpReady();
   rewatchBackground();
   void reconcileTimers();
   try {

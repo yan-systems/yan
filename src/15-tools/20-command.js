@@ -309,8 +309,12 @@ function watchBackground(conversation, assistant, step) {
         // 桥接断了一下（重启、睡眠醒来）：稍候再等；重启过的，那时会回 lost
         const retry = setTimeout(() => {
           bgRetryTimers.delete(retry);
-          if (bootstrap.store === scope && store.conversations.some(c => c.id === conversation.id) && step.bg?.state === "running")
-            watchBackground(conversation, assistant, step);
+          if (bootstrap.store !== scope) return;
+          const liveConversation = store.conversations.find(c => c.id === conversation.id),
+            liveAssistant = liveConversation?.messages.find(m => m.id === assistant.id),
+            liveStep = liveAssistant && allSteps(liveAssistant).find(s => s.id === step.id);
+          if (liveConversation && liveAssistant && liveStep?.bg?.state === "running")
+            watchBackground(liveConversation, liveAssistant, liveStep);
         }, 10000);
         bgRetryTimers.add(retry);
       }

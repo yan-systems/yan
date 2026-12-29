@@ -364,6 +364,7 @@ function renderHelperPanel(fresh = false) {
   if (isShown("#helperList")) renderHelperList();
   const host = $("#helperPanelBody");
   if (!host) return;
+  const prevScrollHeight = stage.scrollHeight;
   // 各趟按先后：已画的就地更新，续派新起的一趟接在末尾；对不上了（切了分支）就从空白画起。
   // 帮手就是一条回复：与主答的行迹同一支笔（见 paintTimeline）。帮手每 350ms 刷一次，只动变了的部分——
   // 已画出的步骤输出不重起入场动画、用户收起的思绪不被摊开
@@ -386,7 +387,8 @@ function renderHelperPanel(fresh = false) {
     if (!helperSeen.has(step.id)) helperSeen.set(step.id, new Map());
     paintHelperTrail(run.lastElementChild, step, !blank, helperSeen.get(step.id));
   });
-  if (!fresh && helperFollow && status === "running") stage.scrollTop = stage.scrollHeight;
+  // 只有内容真的长高时才贴底：350ms 计秒刷新不能把刚滚进 80px 内的读者拽回纸底
+  if (!fresh && helperFollow && status === "running" && stage.scrollHeight > prevScrollHeight) stage.scrollTop = stage.scrollHeight;
   sampleHelperScroll(stage);
 }
 // 正文里那一步的签；所在的行迹收着、身子还没画（见 paintStack）就先画上
