@@ -56,3 +56,13 @@ test("嵌套、多重星号、普通算式与下划线保持 CommonMark 语义",
   assert.equal(parse("**【`a*b`】**由"), "<p><strong>【<code>a*b</code>】</strong>由</p>");
   assert.equal(parse("**[链接](https://a.example/x*y)**由"), '<p><strong><a href="https://a.example/x*y">链接</a></strong>由</p>');
 });
+
+test("放宽只及 CJK 语境，ASCII 的 CommonMark 强调规则照旧", () => {
+  // 原版 marked 拆出半个强调符重试时不让它另起开符，也不用被放宽出来的开/闭去算「三的倍数」消歧
+  assert.equal(parse("a**(b)**"), "<p>a**(b)**</p>");
+  assert.equal(parse("**.*"), "<p>**.*</p>");
+  assert.equal(parse("**)*"), "<p>**)*</p>");
+  assert.equal(parse("**(*"), "<p>**(*</p>");
+  assert.equal(parse('**"*'), "<p>**&quot;*</p>");
+  assert.equal(parse("~*.*"), "<p>~<em>.</em></p>");
+});
