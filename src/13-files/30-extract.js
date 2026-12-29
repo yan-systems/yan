@@ -367,13 +367,23 @@ const mdImage = (alt, path) =>
       }](${path.replace(/ /g, "%20")})`
     : "";
 // OOXML 的一处图（blip 的 r:embed、旧式 Word 的 imagedata r:id；说明在 docPr / cNvPr 的 descr 上）
+// AlternateContent 等容器可能并列几份图：优先挑浏览器能直画的（png/jpg/svg…），其次再退回 WMF/EMF 或头一份
+const relAttr = (node, name) =>
+  node.getAttribute(`r:${name}`) ||
+  node.getAttributeNS("http://schemas.openxmlformats.org/officeDocument/2006/relationships", name) ||
+  node.getAttributeNS("http://purl.oclc.org/ooxml/officeDocument/relationships", name) ||
+  "";
 const ooxmlImage = (node, images) => {
-  const blip = xmlDeep(node, "blip")[0],
-    legacy = xmlDeep(node, "imagedata")[0];
-  return mdImage(
-    (xmlDeep(node, "docPr")[0] || xmlDeep(node, "cNvPr")[0])?.getAttribute("descr") || legacy?.getAttribute("o:title"),
-    images.get(blip ? blip.getAttribute("r:embed") : legacy?.getAttribute("r:id"))
-  );
+  const candidates = [
+    ...xmlDeep(node, "blip").map(el => ({ path: images.get(relAttr(el, "embed")), title: "" })),
+    ...xmlDeep(node, "imagedata").map(el => ({ path: images.get(relAttr(el, "id")), title: el.getAttribute("o:title") || "" }))
+  ].filter(item => item.path);
+  const picked =
+    candidates.find(item => ZIP_IMAGE_TYPES[fileExtension(item.path)]) ||
+    candidates.find(item => /^(?:wmf|emf)$/.test(fileExtension(item.path))) ||
+    candidates[0];
+  if (!picked) return "";
+  return mdImage((xmlDeep(node, "docPr")[0] || xmlDeep(node, "cNvPr")[0])?.getAttribute("descr") || picked.title, picked.path);
 };
 const ZIP_IMAGE_TYPES = {
   png: "image/png",
@@ -382,9 +392,12 @@ const ZIP_IMAGE_TYPES = {
   gif: "image/gif",
   webp: "image/webp",
   bmp: "image/bmp",
+  avif: "image/avif",
+  ico: "image/x-icon",
   svg: "image/svg+xml"
 };
-// 画好的预览里，照 img 记下的路从原件包里取图换成 data: 地址；取不到的、浏览器画不了的（EMF、WMF、TIFF）留一行字。
+// 画好的预览里，照 img 记下的路从原件包里取图换成 data: 地址；先按文件头认真实格式（兜住扩展名写错的插图），
+// 遇上 WMF / EMF 元文件则本地解码成 BMP 或 SVG（见 31-metafile.js）；仍解不开的（如损坏的或 TIFF）留一行字。
 // bytes 是原件本身（Uint8Array）：抽正文与取图共用同一份，不必编成 data: URL 再解一遍
 async function withZipImages(html, bytes, archive = null) {
   if ((!bytes && !archive) || !html.includes("data-path")) return html;
@@ -398,13 +411,24 @@ async function withZipImages(html, bytes, archive = null) {
     encoded = new Map();
   for (const img of imgs) {
     const path = pathOf(img),
-      type = ZIP_IMAGE_TYPES[fileExtension(path)];
+      ext = fileExtension(path);
     img.removeAttribute("data-path");
     img.removeAttribute("data-file");
-    if (media.has(path) && type) {
-      if (!encoded.has(path)) encoded.set(path, await readFile(new Blob([media.get(path)], { type }), "data"));
-      img.setAttribute("src", encoded.get(path));
-    } else img.replaceWith(t`[图片 ${path.split("/").pop()} 预览不了]`);
+    if (media.has(path)) {
+      if (!encoded.has(path)) {
+        const raw = /** @type {Uint8Array} */ (media.get(path)),
+          sniffed = sniffImageMime(raw),
+          meta = sniffed === "image/x-wmf" ? "wmf" : sniffed === "image/x-emf" ? "emf" : "",
+          type = meta ? "" : sniffed || ZIP_IMAGE_TYPES[ext];
+        encoded.set(path, type ? await readFile(new Blob([raw], { type }), "data") : metafileToDataUrl(raw, meta || ext));
+      }
+      const src = encoded.get(path);
+      if (src) {
+        img.setAttribute("src", src);
+        continue;
+      }
+    }
+    img.replaceWith(t`[图片 ${path.split("/").pop()} 预览不了]`);
   }
   return box.innerHTML;
 }
@@ -871,10 +895,16 @@ function odfMarkdown(contentXml, mark = null, sheet = false) {
     }
     listStyles.set(style.getAttribute("style:name"), byLevel);
   }
-  // 图在 draw:frame 里，路直指包内的 Pictures/…；一个框可并列几份同图（SVG 与 PNG 替身），取头一份
+  // 图在 draw:frame 里，路直指包内的 Pictures/…；一个框可并列几份同图（如 SVM 与 PNG 替身），优先挑浏览器能直画的
   const picture = frame => {
-    const href = xmlKids(frame, "image")[0]?.getAttribute("xlink:href");
-    if (!href || /^[a-z][a-z0-9+.-]*:/i.test(href)) return "";
+    const hrefs = xmlKids(frame, "image")
+        .map(el => el.getAttribute("xlink:href"))
+        .filter(href => href && !/^[a-z][a-z0-9+.-]*:/i.test(href)),
+      href =
+        hrefs.find(item => ZIP_IMAGE_TYPES[fileExtension(item)]) ||
+        hrefs.find(item => /^(?:wmf|emf)$/.test(fileExtension(item))) ||
+        hrefs[0];
+    if (!href) return "";
     return mdImage(xmlKids(frame, "desc")[0]?.textContent || xmlKids(frame, "title")[0]?.textContent, archiveRelative("", href));
   };
   const walk = (node, depth = 0, inheritedListStyle = "") => {
