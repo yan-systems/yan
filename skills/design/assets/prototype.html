@@ -10,13 +10,13 @@
   :root {
     --paper: #fbfaf6; --paper-2: #f3f0e8; --paper-3: #e9e4d8;
     --ink: #292724; --ink-2: #625e57; --ink-3: #8a847a;
-    --line: #ded8ca; --accent: #9b5540;
+    --line: #ded8ca; --accent: #9b5540; --accent-soft: #ead9d2;
     color-scheme: light;
   }
   :root[data-theme="dark"] {
-    --paper: #201f1c; --paper-2: #282622; --paper-3: #32302b;
-    --ink: #e8e3d8; --ink-2: #b9b2a5; --ink-3: #8c8579;
-    --line: #3d3a34; --accent: #c97f66;
+    --paper: #201f1c; --paper-2: #282622; --paper-3: #34312b;
+    --ink: #e8e3d8; --ink-2: #b7b0a4; --ink-3: #8f887e;
+    --line: #403c35; --accent: #c47a5f; --accent-soft: #4b332b;
     color-scheme: dark;
   }
   * { box-sizing: border-box; }
@@ -29,7 +29,7 @@
   .bare .proto-bar { display: none; }
   main { max-width: 860px; margin: 0 auto; padding: 32px 16px; }
   /* 一种状态一块：data-show 写它在哪些状态下出现（空格隔开），不写的常显 */
-  [data-show] { display: none; }
+  [data-show]:not([data-active]) { display: none !important; }
 </style>
 </head>
 <body>
@@ -51,10 +51,14 @@
     params = new URLSearchParams(location.search),
     states = [...new Set([...document.querySelectorAll("[data-show]")].flatMap(el => el.dataset.show.split(/\s+/)))],
     bar = document.getElementById("states");
-  function show(state) {
-    for (const el of document.querySelectorAll("[data-show]")) el.style.display = el.dataset.show.split(/\s+/).includes(state) ? "" : "none";
+  function decodeHash() {
+    const raw = location.hash.slice(1);
+    try { return decodeURIComponent(raw); } catch { return raw; }
+  }
+  function show(state, pushHash = true) {
+    for (const el of document.querySelectorAll("[data-show]")) el.toggleAttribute("data-active", el.dataset.show.split(/\s+/).includes(state));
     for (const button of bar.children) button.setAttribute("aria-pressed", String(button.textContent === state));
-    history.replaceState(null, "", `${location.search}#${encodeURIComponent(state)}`);
+    if (pushHash) try { history.replaceState(null, "", `${location.search}#${encodeURIComponent(state)}`); } catch {}
   }
   for (const state of states) {
     const button = document.createElement("button");
@@ -63,11 +67,16 @@
     button.onclick = () => show(state);
     bar.append(button);
   }
-  root.dataset.theme = params.get("theme") || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+  const askTheme = params.get("theme");
+  root.dataset.theme = askTheme === "dark" || askTheme === "light" ? askTheme : matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
   document.getElementById("theme").onclick = () => (root.dataset.theme = root.dataset.theme === "dark" ? "light" : "dark");
   if (params.has("bare")) root.classList.add("bare");
-  const asked = decodeURIComponent(location.hash.slice(1));
-  if (states.length) show(states.includes(asked) ? asked : states[0]);
+  const syncFromHash = (pushHash = false) => {
+    const asked = decodeHash();
+    if (states.length) show(states.includes(asked) ? asked : states[0], pushHash);
+  };
+  addEventListener("hashchange", () => syncFromHash(false));
+  syncFromHash(true);
 </script>
 </body>
 </html>

@@ -190,7 +190,7 @@ test("仓库里随言带来的技能：名字同目录名，何时用不过长�
   const bundled = path.resolve("skills"),
     { parseSkill } = createSkills({ skillsHome: () => "" });
   const names = fs.readdirSync(bundled).sort();
-  assert.deepEqual(names, ["caelison", "code-review", "deep-research", "design", "learn", "skill-creator"]);
+  assert.deepEqual(names, ["caelison", "code-review", "deep-research", "design", "learn", "skill-creator", "writing-editor"]);
   for (const name of names) {
     const text = fs.readFileSync(path.join(bundled, name, "SKILL.md"), "utf8"),
       { meta, body } = parseSkill(text);

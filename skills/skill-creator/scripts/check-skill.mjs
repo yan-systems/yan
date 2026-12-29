@@ -13,10 +13,18 @@ const SKIP = new Set(["node_modules", ".git", "__pycache__", ".venv"]);
 const TEXT = /\.(md|markdown|txt|py|js|mjs|cjs|ts|json|ya?ml|toml|ini|sh|ps1|bat|cmd|html?|css|csv|xml|xsd)$/i;
 
 const main = path.join(dir, "SKILL.md");
-if (!fs.existsSync(main)) {
+let mainStat;
+try {
+  mainStat = fs.lstatSync(main);
+} catch {
   console.log(`✗ 没有 SKILL.md：${dir}`);
   process.exit(1);
 }
+if (!mainStat.isFile()) {
+  console.log(`✗ SKILL.md 须是普通文件（不能是符号链接或目录）：${main}`);
+  process.exit(1);
+}
+if (mainStat.size > 2 * 1024 * 1024) errors.push(`SKILL.md 有 ${Math.round(mainStat.size / 1024)} KB，言至多读 2 MiB`);
 const text = fs.readFileSync(main, "utf8").replace(/^﻿/, "");
 
 // 头部：与桥接共用同一份简化解析器，拷出这一技能仍可独立检查。
@@ -27,8 +35,13 @@ const { meta, body } = parseSkill(text);
 const folder = path.basename(dir);
 if (!meta.name) warnings.push(`头部没写 name，言会用文件夹名「${folder}」`);
 else {
-  if (meta.name.length > 64 || /[<>:"/\\|?*\x00-\x1f]/.test(meta.name) || /^\.|[. ]$/.test(meta.name))
-    errors.push(`name「${meta.name}」不合用：至多 64 字，不含 < > : " / \\ | ? *，不以点开头、不以点或空格结尾`);
+  if (
+    meta.name.length > 64 ||
+    /[<>:"/\\|?*\x00-\x1f]/.test(meta.name) ||
+    /^\.|[. ]$/.test(meta.name) ||
+    /^(?:con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])(?:\.|$)/i.test(meta.name)
+  )
+    errors.push(`name「${meta.name}」不合用：至多 64 字，不含 < > : " / \\ | ? *，不以点开头、不以点或空格结尾，不能用 Windows 保留名`);
   if (meta.name !== folder) warnings.push(`name「${meta.name}」与文件夹名「${folder}」不同：言以 name 为准，设置里改名时目录不跟着走`);
 }
 
@@ -62,29 +75,47 @@ const files = [];
 })(dir);
 if (files.length > 1000) warnings.push(`共 ${files.length} 件，言只列前 1000 件`);
 
-// 引用：各文本件里提到的相对路径（行内代码与链接；代码块里的是示例，不算）
+// 引用：各文本件里提到的相对路径（行内代码与链接；围栏代码块里的是示例，不算）
+const topDirs = new Set(files.filter(file => file.includes("/")).map(file => file.split("/")[0]));
 const mentioned = new Set(),
   mentionedDirs = new Set(),
-  missing = new Set();
+  missing = new Set(),
+  suspect = new Set();
 const texts = files.filter(file => /\.(md|markdown|txt)$/i.test(file));
 for (const file of texts) {
-  const source = fs.readFileSync(path.join(dir, file), "utf8").replace(/^```[\s\S]*?^```/gm, "");
-  const refs = [...source.matchAll(/`([^`\n]+)`|\]\(([^)\s]+)\)/g)].map(m => (m[1] || m[2]).trim());
-  for (const ref of refs) {
-    if (!ref.includes("/") || /^[a-z]+:|^[/#~]|[<>{}$*\s]/i.test(ref)) continue;
+  const source = fs.readFileSync(path.join(dir, file), "utf8").replace(/^(`{3,}|~{3,})[^\n]*\r?\n[\s\S]*?^\1[ \t]*$/gm, "");
+  const refs = [...source.matchAll(/`([^`\n]+)`|\]\(([^)\s]+)\)/g)].map(m => ({ ref: (m[1] || m[2]).trim(), isLink: !!m[2] }));
+  for (const { ref, isLink } of refs) {
+    if (/^[a-z]+:|^[/#~]|[<>{}$*\s]/i.test(ref)) continue;
     const clean = ref.replace(/^\.\//, "").replace(/[#?].*$/, "");
+    if (!clean) continue;
     if (clean.endsWith("/")) {
-      mentionedDirs.add(clean);
+      if (ref.includes("/")) mentionedDirs.add(clean);
       continue;
     }
     // 引用相对技能目录，或相对引用它的那件
     const candidates = [clean, path.posix.join(path.posix.dirname(file), clean)];
     const hit = candidates.find(candidate => files.includes(candidate));
-    if (hit) mentioned.add(hit);
-    else if (/\.\w{1,5}$/.test(clean) && !fs.existsSync(path.join(dir, clean))) missing.add(`${clean}（${file} 提到）`);
+    if (hit) {
+      mentioned.add(hit);
+      continue;
+    }
+    if ((!isLink && !clean.includes("/")) || !/\.\w{1,5}$/.test(clean)) continue;
+    const inside = candidate => {
+      const target = path.resolve(dir, candidate),
+        rel = path.relative(dir, target);
+      return rel !== ".." && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel) && fs.existsSync(target);
+    };
+    if (candidates.some(inside)) continue;
+    const head = clean.split("/")[0];
+    // Markdown 链接或技能常见子目录视为明确引用，缺件报错；其余行内路径可能是目标项目文件，只提醒
+    if (isLink || ref.startsWith("./") || ["references", "scripts", "assets"].includes(head) || topDirs.has(head))
+      missing.add(`${clean}（${file} 提到）`);
+    else suspect.add(`${clean}（${file} 提到）`);
   }
 }
 for (const ref of missing) errors.push(`引用的文件不在：${ref}`);
+for (const ref of suspect) warnings.push(`技能目录里没见这份路径（若指目标项目文件可忽略）：${ref}`);
 const orphan = files.filter(
   file =>
     file !== "SKILL.md" &&
