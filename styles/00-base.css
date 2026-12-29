@@ -75,7 +75,6 @@ input[type="number"]::-webkit-outer-spin-button {
   --accent-soft: #ead9d2;
   --danger: #a34f45;
   --gold: #a4823a;
-  --gold-soft: #efe4c6;
   /* 黛：记忆五件的专色。记入、忘却、翻记忆、查旧谈、翻旧谈——它们跨出这一段对话，存到别处去了，
      在一串暖调的步骤里用一点冷色标出来，扫一眼就知道这一步动的不是眼前的东西 */
   --keep: #4f6470;
@@ -280,7 +279,6 @@ input[type="number"]::-webkit-outer-spin-button {
   --accent-soft: #4b332b;
   --danger: #d17b6f;
   --gold: #cfae62;
-  --gold-soft: #4a3f27;
   --keep: #8fa6b4;
   --reach: #8fb3a0;
   --rouge: #d07d92;
@@ -291,6 +289,34 @@ input[type="number"]::-webkit-outer-spin-button {
   --code-green: #8fb3a3;
   --code-blue: #9aa3cc;
   --shadow: 0 22px 64px rgba(0, 0, 0, 0.36);
+}
+/* 字体档单一来源（theme-boot.js、12-appearance.js 与字体设置钮只写 data-font）：混排界面黑、读宋；楷与仿宋只换读的字；罗马西文优先、汉字回落 */
+:is(:root, .font-segmented button)[data-font="mixed"] {
+  --body: "Noto Sans SC", "Microsoft YaHei UI", system-ui, sans-serif;
+  --title: "Noto Serif SC", "Songti SC", "STSong", serif;
+}
+:is(:root, .font-segmented button)[data-font="sans"] {
+  --body: "Noto Sans SC", "Microsoft YaHei UI", system-ui, sans-serif;
+  --title: "Noto Sans SC", "Microsoft YaHei UI", system-ui, sans-serif;
+}
+:is(:root, .font-segmented button)[data-font="serif"] {
+  --body: "Noto Serif SC", "Songti SC", "STSong", serif;
+  --title: "Noto Serif SC", "Songti SC", "STSong", serif;
+}
+:is(:root, .font-segmented button)[data-font="kai"] {
+  --body: "Noto Sans SC", "Microsoft YaHei UI", system-ui, sans-serif;
+  --title: "Kaiti SC", "KaiTi", "STKaiti", "楷体", "AR PL UKai CN", serif;
+}
+:is(:root, .font-segmented button)[data-font="fangsong"] {
+  --body: "Noto Sans SC", "Microsoft YaHei UI", system-ui, sans-serif;
+  --title: "Fangsong SC", "FangSong", "STFangsong", "仿宋", "AR PL UMing CN", serif;
+}
+:is(:root, .font-segmented button)[data-font="latin"] {
+  --body: system-ui, "Noto Sans SC", "Microsoft YaHei UI", sans-serif;
+  --title: Georgia, "Palatino Linotype", Palatino, "Times New Roman", "Noto Serif SC", "Songti SC", "STSong", serif;
+}
+.font-segmented button[data-font] {
+  font-family: var(--title);
 }
 /* 时令（设计稿/84 丙）：纸色随季偏一丝——春微青、夏最白、秋微暖、冬微冷；只动 --paper，差在一两分之内，并排看得出、单看不扎眼。
    季节由 theme-boot.js 开页前写在 <html> 上 */

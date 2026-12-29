@@ -360,18 +360,20 @@ function codeBlockHtml(text, lang) {
       .trim()
       .split(/\s+/)[0]
       .toLowerCase(),
-    known = !!(window.hljs && language && hljs.getLanguage(language));
+    safeLang = /^[a-z0-9_+-]+$/.test(language) ? language : "",
+    known = !!(window.hljs && safeLang && hljs.getLanguage(safeLang));
   // 归哪种嵌件就由它画：流式尾段还没写完时画占位（不给占位的照常显示代码）
   const embed = EMBEDS.find(item => item.fence?.(language, text));
   if (embed && !suppressViz) return embed.html(text, language);
   if (embed?.pending) return embed.pending(text, language);
   let html;
   try {
-    html = known ? hljs.highlight(text, { language, ignoreIllegals: true }).value : escapeHtml(text);
+    html = known ? hljs.highlight(text, { language: safeLang, ignoreIllegals: true }).value : escapeHtml(text);
   } catch {
     html = escapeHtml(text);
   }
-  return `<div class="code-block"><div class="code-head"><span class="code-lang">${escapeHtml(language || "text")}</span>${vizTool("data-copy-code", t("复制"), "copy")}</div><pre><code class="hljs${known ? ` language-${escapeHtml(language)}` : ""}">${html}</code></pre></div>\n`;
+  const pending = !window.hljs && safeLang ? ` hl-pending language-${safeLang}` : "";
+  return `<div class="code-block"><div class="code-head"><span class="code-lang">${escapeHtml(language || "text")}</span>${vizTool("data-copy-code", t("复制"), "copy")}</div><pre><code class="hljs${known ? ` language-${safeLang}` : pending}">${html}</code></pre></div>\n`;
 }
 function cssVar(name) {
   return getComputedStyle(document.documentElement).getPropertyValue(name).trim();
@@ -413,7 +415,20 @@ function mendImages(root) {
     if (img.complete && img.naturalWidth === 0) mended();
   }
 }
+async function renderPendingHighlight(root) {
+  if (!root.querySelector?.("code.hl-pending") || !(await ensureLib("hljs"))) return;
+  for (const el of root.querySelectorAll("code.hl-pending")) {
+    el.classList.remove("hl-pending");
+    const match = /\blanguage-([a-z0-9_+-]+)\b/.exec(el.className),
+      language = match?.[1] || "";
+    if (!language || !window.hljs?.getLanguage(language)) continue;
+    try {
+      el.innerHTML = hljs.highlight(el.textContent || "", { language, ignoreIllegals: true }).value;
+    } catch {}
+  }
+}
 defineEmbed({ name: "math", mount: root => void renderPendingMath(root) });
+defineEmbed({ name: "highlight", mount: root => void renderPendingHighlight(root) });
 // 正文里引了工具交回的画面（模型写「![截图](page-1.png)」或「[查看截图](page-1.png)」）：就地画出那幅，点开进图片查看器。
 // 原件本就作附件挂在那一步上（见 mcpResultImages、generate_image），不另存；先认这一答的，再认前几答的（「把刚才那幅再放出来」）。
 // 都不是的：图与链接都是目录里的一件（模型自己存的图表、前几回收进卷宗的图），算路与认件见 15-refs.js
@@ -428,18 +443,28 @@ function renderReplyShots(root) {
     refs = root.querySelectorAll?.(":is(.markdown, .trail-note, .sub-report) :is([data-file], [data-path])") || [];
   if (!refs.length && !remote) return;
   const c = currentConversation(),
-    messages = c ? everyMessage(c) : [];
+    messages = c ? everyMessage(c) : [],
+    indexById = new Map(messages.map((item, i) => [item.id, i])),
+    imagesByIndex = new Map();
+  const findImage = (upTo, name) => {
+    for (let i = upTo; i >= 0; i--) {
+      let byName = imagesByIndex.get(i);
+      if (!byName) {
+        byName = new Map();
+        for (const step of allSteps(messages[i]))
+          for (const item of step.attachments || []) if (item.kind === "image" && item.name) byName.set(item.name, item);
+        imagesByIndex.set(i, byName);
+      }
+      const hit = byName.get(name);
+      if (hit) return hit;
+    }
+    return null;
+  };
   for (const ref of refs) {
     const id = ref.closest("[data-message]")?.getAttribute("data-message"),
       name = ref.getAttribute("data-file"),
-      upTo = messages.findIndex(item => item.id === id),
-      file = (upTo < 0 ? [] : [messages[upTo], ...messages.slice(0, upTo).reverse()])
-        .map(message =>
-          allSteps(message)
-            .flatMap(step => step.attachments || [])
-            .findLast(item => item.kind === "image" && item.name === name)
-        )
-        .find(Boolean),
+      upTo = indexById.has(id) ? indexById.get(id) : -1,
+      file = upTo >= 0 && name ? findImage(upTo, name) : null,
       words = ref.getAttribute("alt") || name || "";
     if (!file) {
       if (ref.tagName === "IMG") drawRefImage(ref, refAnchor(ref), words);

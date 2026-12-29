@@ -378,31 +378,49 @@ function trapModalFocus(event, modal) {
   }
 }
 
-// ---------- 大体积库按需加载：KaTeX / pdf.js 只在真正用到时才拉，首屏只带 marked + purify + hljs（图表与流程图的库在交互预览里按需载） ----------
+// ---------- 大体积库按需加载：KaTeX / highlight.js / pdf.js 只在真正用到时才拉，首屏只带 marked + purify（图表与流程图的库在交互预览里按需载） ----------
 const VENDOR = {
   pdf: { src: "./vendor/pdf.min.js", ready: () => window.pdfjsLib },
-  katex: { src: "./vendor/katex/katex.min.js", ready: () => window.katex }
+  katex: { src: "./vendor/katex/katex.min.js", css: "./vendor/katex/katex.min.css", ready: () => window.katex },
+  hljs: { src: "./vendor/highlight.min.js", ready: () => window.hljs }
 };
 const vendorLoads = new Map();
 function ensureLib(name) {
   const lib = VENDOR[name];
   if (!lib) return Promise.resolve(false);
   if (lib.ready()) return Promise.resolve(true);
-  if (!vendorLoads.has(name))
+  if (!vendorLoads.has(name)) {
+    const loadCss = lib.css
+      ? new Promise(resolve => {
+          const link = document.createElement("link");
+          link.rel = "stylesheet";
+          link.href = lib.css;
+          link.onload = () => resolve(true);
+          link.onerror = () => {
+            link.remove();
+            resolve(false);
+          };
+          document.head.append(link);
+        })
+      : Promise.resolve(true);
+    const loadJs = new Promise(resolve => {
+      const script = document.createElement("script");
+      script.src = lib.src;
+      script.onload = () => resolve(!!lib.ready());
+      script.onerror = () => {
+        script.remove();
+        resolve(false);
+      };
+      document.head.append(script);
+    });
     vendorLoads.set(
       name,
-      new Promise(resolve => {
-        const script = document.createElement("script");
-        script.src = lib.src;
-        script.onload = () => resolve(!!lib.ready());
-        script.onerror = () => {
-          vendorLoads.delete(name);
-          script.remove();
-          resolve(false);
-        };
-        document.head.append(script);
+      Promise.all([loadJs, loadCss]).then(([ok]) => {
+        if (!ok) vendorLoads.delete(name);
+        return ok;
       })
     );
+  }
   return vendorLoads.get(name);
 }
 // 弹层与提示的收场：先淡出再 hidden，别硬切
