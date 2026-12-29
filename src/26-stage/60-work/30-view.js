@@ -144,23 +144,32 @@ function workBranchParts(path, depth) {
   return parts;
 }
 /** @param {WorkRow} row @param {number} [depth] */
-function workRowHtml(row, depth = 0) {
+function workRowMeta(row, depth = 0) {
   const name = escapeHtml(row.name),
     path = escapeHtml(row.path),
     details = [row.path, row.note, row.size == null ? "" : formatFileSize(row.size), row.when].filter(Boolean).join(" · "),
     indent = Math.min(depth, 30) * 14,
     renaming = work.mode === "list" && work.renaming === row.path;
+  return { name, path, details, indent, renaming };
+}
+function workDirHeadHtml(row, depth = 0) {
+  const { name, path, details, indent, renaming } = workRowMeta(row, depth),
+    expanded = work.expanded.has(row.path),
+    nameHtml = renaming
+      ? `<input class="work-rename" type="text" value="${name}" aria-label="${escapeHtml(t("重命名"))}" spellcheck="false" autocomplete="off">`
+      : `<strong>${name}</strong>`;
+  return `<div class="work-row${renaming ? " renaming" : ""}" role="button" tabindex="${renaming ? "-1" : "0"}" data-work-dir="${path}" aria-expanded="${expanded}" style="--work-indent:${indent}px" title="${escapeHtml(details)}"><span class="work-chevron">›</span><span>${caseFigure()}</span>${nameHtml}</div>`;
+}
+function workRowHtml(row, depth = 0) {
+  const { name, path, details, indent, renaming } = workRowMeta(row, depth);
   if (row.dir) {
     const expanded = work.expanded.has(row.path),
       children = expanded
         ? workBranchParts(row.path, depth)
             .map(part => part.html())
             .join("")
-        : "",
-      nameHtml = renaming
-        ? `<input class="work-rename" type="text" value="${name}" aria-label="${escapeHtml(t("重命名"))}" spellcheck="false" autocomplete="off">`
-        : `<strong>${name}</strong>`;
-    return `<div data-work-branch="${path}"><div class="work-row${renaming ? " renaming" : ""}" role="button" tabindex="${renaming ? "-1" : "0"}" data-work-dir="${path}" aria-expanded="${expanded}" style="--work-indent:${indent}px" title="${escapeHtml(details)}"><span class="work-chevron">›</span><span>${caseFigure()}</span>${nameHtml}</div>${expanded ? `<div class="work-children">${children}</div>` : ""}</div>`;
+        : "";
+    return `<div data-work-branch="${path}">${workDirHeadHtml(row, depth)}${expanded ? `<div class="work-children">${children}</div>` : ""}</div>`;
   }
   const nameHtml = renaming
     ? `<input class="work-rename" type="text" value="${name}" aria-label="${escapeHtml(t("重命名"))}" spellcheck="false" autocomplete="off">`
@@ -170,26 +179,31 @@ function workRowHtml(row, depth = 0) {
 /** @param {WorkRow[]} rows @param {number} [depth] @returns {Part[]} */
 function workRowParts(rows, depth = 0) {
   return rows.map((row, index) => {
-    const html = workRowHtml(row, depth),
-      renaming = work.mode === "list" && work.renaming === row.path;
+    const renaming = work.mode === "list" && work.renaming === row.path;
     if (row.dir) {
+      // 目录签名只记自身标题行与展开态；子树仅在新建时拼 HTML，更新时交给 syncList 按层懒对齐，避免深层目录 2^d 重复拼接与解析
+      const headHtml = workDirHeadHtml(row, depth),
+        sig = renaming ? `rename:${row.path}` : headHtml;
       return {
         key: `dir:${row.path}`,
-        sig: renaming ? `rename:${row.path}` : html,
-        html: () => html,
+        sig,
+        always: true,
+        html: () => workRowHtml(row, depth),
         paint: (el, created) => {
           if (created) return;
-          const head = /** @type {HTMLElement|null} */ (el.firstElementChild),
-            expanded = work.expanded.has(row.path),
-            freshHead = elementFrom(html).firstElementChild;
-          if (head && freshHead) {
-            const wasRenaming = head.classList.contains("renaming"),
-              nowRenaming = freshHead.classList.contains("renaming");
-            if (wasRenaming !== nowRenaming) head.replaceWith(freshHead);
-            else if (!nowRenaming) {
-              head.setAttribute("aria-expanded", String(expanded));
-              head.setAttribute("title", freshHead.getAttribute("title") || "");
-              head.setAttribute("style", freshHead.getAttribute("style") || "");
+          const expanded = work.expanded.has(row.path);
+          if (/** @type {any} */ (el)._sig !== sig) {
+            const head = /** @type {HTMLElement|null} */ (el.firstElementChild),
+              freshHead = elementFrom(headHtml);
+            if (head && freshHead) {
+              const wasRenaming = head.classList.contains("renaming"),
+                nowRenaming = freshHead.classList.contains("renaming");
+              if (wasRenaming !== nowRenaming) head.replaceWith(freshHead);
+              else if (!nowRenaming) {
+                head.setAttribute("aria-expanded", String(expanded));
+                head.setAttribute("title", freshHead.getAttribute("title") || "");
+                head.setAttribute("style", freshHead.getAttribute("style") || "");
+              }
             }
           }
           let box = el.children[1];
@@ -206,6 +220,7 @@ function workRowParts(rows, depth = 0) {
         }
       };
     }
+    const html = workRowHtml(row, depth);
     return {
       key: work.mode === "search" ? `search:${index}:${row.path}` : `file:${row.path}`,
       sig: renaming ? `rename:${row.path}` : html,

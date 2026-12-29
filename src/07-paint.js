@@ -183,7 +183,8 @@ function paintBlock(block, message, o) {
     if (after)
       parts.push({
         key: "coda-said",
-        sig: after,
+        sig: "",
+        raw: after,
         html: () => `<div class="markdown"></div>`,
         paint: el => paintMarkdown(el, after, { streaming: false, fresh: [] })
       });
@@ -246,7 +247,8 @@ function thoughtPart(key, text, live, message, first = key === "reasoning") {
     open = (first ? message.firstThoughtOpen : undefined) ?? (message.reasoningTouched ? !!message.reasoningOpen : undefined);
   return {
     key,
-    sig: `${compactTrail()}|${streaming}|${live}|${unread}|${first}|${text}`,
+    sig: `${compactTrail()}|${streaming}|${live}|${unread}|${first}`,
+    raw: text,
     enter: true,
     html: () =>
       `<details class="reasoning"${(open ?? (live && !compactTrail())) ? " open" : ""} data-state="${live ? "live" : "done"}"><summary>${t(`思绪`)}</summary><div class="reasoning-body"></div></details>`,
@@ -310,10 +312,36 @@ function paintMarkdown(el, text, { streaming = false, fresh = [] } = {}) {
   }
   const cut = stableCut(src);
   if (cut > stable.length) {
-    const part = el.querySelector(":scope > .md-stable");
+    const part = el.querySelector(":scope > .md-stable"),
+      prevLast = part.lastElementChild;
     part.insertAdjacentHTML("beforeend", renderMarkdown(src.slice(stable.length, cut)));
     stable = src.slice(0, cut);
-    renderEnhancements(part);
+    if (!prevLast) renderEnhancements(part);
+    else {
+      // 仅扫描本次新增兄弟节点，免掉每段收尾都重扫整块 .md-stable（及重复 img.decode）
+      const firstAdded = () => (prevLast.isConnected ? prevLast.nextElementSibling : part.firstElementChild);
+      const scope = {
+        querySelector: sel => {
+          for (let node = firstAdded(); node; node = node.nextElementSibling) {
+            if (node.matches(sel)) return node;
+            const hit = node.querySelector(sel);
+            if (hit) return hit;
+          }
+          return null;
+        },
+        querySelectorAll: sel => {
+          const out = [];
+          for (let node = firstAdded(); node; node = node.nextElementSibling) {
+            if (node.matches(sel)) out.push(node);
+            out.push(...node.querySelectorAll(sel));
+          }
+          return out;
+        }
+      };
+      renderEnhancements(scope);
+      const shotSel = ".reply-shot, .reply-shots";
+      if ((prevLast.matches(shotSel) || prevLast.querySelector(shotSel)) && scope.querySelector(shotSel)) groupReplyShots(part);
+    }
   }
   el._mdStable = stable;
   // 生成中不起可视化：尾段里没闭合的交互内容先画成占位框
@@ -444,9 +472,13 @@ function stepRuns(steps) {
 }
 /** @param {Step[]} steps */
 function syncStepList(list, steps, seen, animate) {
+  const existing = new Map();
+  for (const child of list.children) if (child.dataset.stepId) existing.set(child.dataset.stepId, child);
   const ids = new Set();
   stepRuns(steps).forEach((item, i) => {
-    const el = Array.isArray(item) ? syncStepRun(list, item, seen, animate) : (syncStep(list, item, seen, animate), stepEl(list, item.id));
+    const el = Array.isArray(item)
+      ? syncStepRun(list, item, seen, animate, existing.get(`run:${item[0].id}`) || null)
+      : syncStep(list, item, seen, animate, existing.get(item.id) || null);
     ids.add(el.dataset.stepId);
     // 一串并起来时它的几步原先各自一行：并成的那行挪到头一步的位置，散的几行由下面拿掉
     if (list.children[i] !== el) list.insertBefore(el, list.children[i] || null);
@@ -458,11 +490,11 @@ function stepEl(list, id) {
   return list.querySelector(`:scope > [data-step-id="${CSS.escape(id)}"]`);
 }
 // 并成的一行：题头同一步的样子（标题前一枚细折角），身子是这一串各步，照常就地更新；开合随人
-/** @param {Element} list @param {Step[]} run @returns {HTMLElement} */
-function syncStepRun(list, run, seen, animate) {
+/** @param {Element} list @param {Step[]} run @param {HTMLElement|null} [current] @returns {HTMLElement} */
+function syncStepRun(list, run, seen, animate, current = undefined) {
   const [first] = run,
     id = `run:${first.id}`;
-  let el = stepEl(list, id);
+  let el = current !== undefined ? current : stepEl(list, id);
   if (!el) {
     list.insertAdjacentHTML(
       "beforeend",
@@ -483,8 +515,10 @@ function syncStepRun(list, run, seen, animate) {
   head.querySelector(".tool-title").title = title;
   head.querySelector(".tool-meta").textContent = count;
   const body = el.querySelector(":scope > .tool-steps"),
+    existing = new Map(),
     ids = new Set(run.map(step => step.id));
-  for (const step of run) syncStep(body, step, seen, false);
+  for (const child of body.children) if (child.dataset.stepId) existing.set(child.dataset.stepId, child);
+  for (const step of run) syncStep(body, step, seen, false, existing.get(step.id) || null);
   for (const child of [...body.children]) if (!ids.has(child.dataset.stepId)) child.remove();
   return el;
 }
@@ -667,7 +701,13 @@ function paintHelperTrail(trail, step, animate, seen) {
     }
   });
   if (report)
-    parts.push({ key: "report", sig: report, html: () => `<div class="sub-report"></div>`, paint: el => paintMarkdown(el, report) });
+    parts.push({
+      key: "report",
+      sig: "",
+      raw: report,
+      html: () => `<div class="sub-report"></div>`,
+      paint: el => paintMarkdown(el, report)
+    });
   // 交了差（或断了）的一趟，末尾同主答一排：复制回报、这一趟耗的墨；做着时不露，同主答。
   // 断着的照主答断了的样子先落一句，那一排是续写——人多半是点开面板看它断在哪，看完就地续上
   if (sub && !live) {
