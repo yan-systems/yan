@@ -236,7 +236,7 @@ function intentIndex(intent) {
       if (!list) children.set(node.in, (list = []));
       list.push(id);
     }
-    const needs = node.needs.filter(k => !isGone(k));
+    const needs = (node.needs || []).filter(k => !isGone(k));
     writtenNeedsMap.set(id, needs);
     for (const need of needs) {
       let list = dependents.get(need);
