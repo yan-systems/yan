@@ -161,12 +161,17 @@ function folderCountNote(files, folders) {
   if (files === undefined || folders === undefined) return "";
   return files || folders ? [t`${files} 件`, folders ? t`${folders} 夹` : ""].filter(Boolean).join(" · ") : t("空");
 }
-// 一个夹：里头共几件（连同更深的层）、有几个子夹、最近一件的日子
-function libraryFolderHtml(dir) {
-  const inside = (archiveEntries || []).filter(file => file.path.startsWith(`${dir.path}/`)),
-    subs = archiveDirs.filter(other => parentDir(other.path) === dir.path).length,
-    latest = inside.reduce((last, file) => (file.modifiedAt > last ? file.modifiedAt : last), ""),
-    note = folderCountNote(inside.length, subs),
+// 一个夹：里头共几件（连同更深的层）、有几个子夹、最近一件的日子；批量渲染时传入预统计结果避免 O(夹×文件)
+function libraryFolderHtml(dir, stats = null) {
+  let count, subs, latest;
+  if (stats) ({ count, subs, latest } = stats);
+  else {
+    const inside = (archiveEntries || []).filter(file => file.path.startsWith(`${dir.path}/`));
+    count = inside.length;
+    subs = archiveDirs.filter(other => parentDir(other.path) === dir.path).length;
+    latest = inside.reduce((last, file) => (file.modifiedAt > last ? file.modifiedAt : last), "");
+  }
+  const note = folderCountNote(count, subs),
     path = escapeHtml(dir.path),
     renaming = libraryRenaming === dir.path;
   return `<div class="strip dir" role="button" tabindex="0" data-library-dir="${path}" data-library-item="${path}" draggable="${!renaming}" title="${t`打开 ${escapeHtml(dir.name)}`}">${fileStripCells(
@@ -233,12 +238,30 @@ function renderLibrary() {
     browsing && libraryDir
       ? `<button type="button" class="strip-back" data-library-dir="${escapeHtml(parentDir(libraryDir))}" title="${t(`回上一层`)}" aria-label="${t(`回上一层`)}">‹</button>`
       : "";
+  const folderStats = folders.length ? new Map() : null;
+  if (folderStats) {
+    const touch = dir => {
+      let row = folderStats.get(dir);
+      if (!row) folderStats.set(dir, (row = { count: 0, subs: 0, latest: "" }));
+      return row;
+    };
+    for (const file of archiveEntries || [])
+      for (let dir = parentDir(file.path); dir; dir = parentDir(dir)) {
+        const row = touch(dir);
+        row.count += 1;
+        if (file.modifiedAt > row.latest) row.latest = file.modifiedAt;
+      }
+    for (const other of archiveDirs) {
+      const dir = parentDir(other.path);
+      if (dir) touch(dir).subs += 1;
+    }
+  }
   libraryRepainting = true;
   $("#libraryGrid").innerHTML =
     folders.length || diskItems.length
-      ? `<div class="strip-cols"><span>${back}</span><span>${t(`名目`)}</span><span>${t(`大小`)}</span><span>${t(`日期`)}</span></div>${folders.map(libraryFolderHtml).join("")}${diskItems
-          .map(file => libraryRowHtml(file, !browsing))
-          .join("")}`
+      ? `<div class="strip-cols"><span>${back}</span><span>${t(`名目`)}</span><span>${t(`大小`)}</span><span>${t(`日期`)}</span></div>${folders
+          .map(dir => libraryFolderHtml(dir, folderStats.get(dir.path) || { count: 0, subs: 0, latest: "" }))
+          .join("")}${diskItems.map(file => libraryRowHtml(file, !browsing)).join("")}`
       : `${back ? `<div class="strip-cols"><span>${back}</span></div>` : ""}<div class="library-empty">${
           browsing && libraryDir
             ? t("此夹尚空") + "<br>" + t("拖入文件即收于此夹")

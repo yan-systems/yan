@@ -85,7 +85,8 @@ function messageStamp(m) {
 // 期间新添的问答不在 source 里，不算，照旧留在分隔之后
 /** @param {Conversation} c @param {Message[]} source @param {string} stamp @param {string} summary */
 async function applyCompaction(c, source, stamp, summary) {
-  const current = source.map(message => c.messages.find(m => m.id === message.id)),
+  const byId = new Map(c.messages.map(m => [m.id, m])),
+    current = source.map(message => byId.get(message.id)),
     last = current.at(-1),
     at = last ? c.messages.indexOf(last) : -1;
   if (at < 0) throw Error("对话在压缩期间已改动");
