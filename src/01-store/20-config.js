@@ -49,6 +49,9 @@ function resetConfigSync() {
   sentConfigs.clear();
   spentHere.clear();
   spentSettled.clear();
+  pendingMemoryWrites.clear();
+  memoryClashes.clear();
+  memoryKept = [];
 }
 onRootReset(resetConfigSync);
 function noteSpend(id, amount) {

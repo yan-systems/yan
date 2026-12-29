@@ -2053,8 +2053,8 @@ var YAN_EN = {
   三档权限: "Three permission levels",
   "**问而后行**：明确只读的指令径行，其余逐条请示。**审而后行**：由桥接代审，寻常改动放行，只拦伤及系统、难以恢复者；设置 → 专司里开了审查，规则标疑的一步交另配的审查模型照你的原话再判，准了照做，驳了把理由交回主模型换路，不弹请示。**径行**：不再审查。输入框旁随时可换。":
     "**Ask first**: recognized read-only commands run without asking; other commands require individual approval. **Auto-review**: the bridge reviews them, letting routine changes through and stopping only what would harm the system or be hard to undo; with review on under Settings → Roles, steps the rules flag go to a separate review model, judged against your own words: approved, they run; rejected, the reason goes back to the main model to try another way, with no prompt. **Full auto**: no review. Switch any time beside the input box.",
-  "问而后行下从严：改动不出工作目录，机密文件不碰，动系统或直接外联的指令拦下，转请你定夺；机密的环境变量也不交给指令。审而后行与径行只守系统本身。总开关在设置 → 工具。":
-    "Ask first is strict: changes stay inside the working folder, secret files are off limits, and commands that touch the system or connect out directly are stopped and passed to you; secret environment variables aren't given to commands either. Auto-review and Full auto only protect the system itself. The master switch is in Settings → Tools.",
+  "问而后行下从严：改动不出工作目录，机密文件不碰，动系统或直接外联的指令拦下，转请你定夺；机密的环境变量也不交给指令。审而后行与径行只守系统本身，审而后行开着沙箱时目录外改动另行送审。存储根里的配置、备份与登录文件无论档位或沙箱开关皆不碰。总开关在设置 → 工具。":
+    "Ask first is strict: changes stay inside the working folder, secret files are off limits, and commands that touch the system or connect out directly are stopped and passed to you; secret environment variables aren't given to commands either. Auto-review and Full auto protect only the system itself, and with the sandbox on Auto-review sends recognized changes outside the folder for review. Settings, backups and sign-in files in the storage root are always off limits regardless of level or sandbox toggle. The master switch is in Settings → Tools.",
   "指令规则是静态筛查。macOS 的问而后行在沙箱开启、系统支持时另限写盘；MCP 服务不受这层指令沙箱约束。":
     "Command rules are static checks. On macOS, Ask first also restricts filesystem writes when the sandbox is enabled and the system supports it. MCP servers are not covered by this command sandbox.",
   "**全盘**允许文件工具以绝对路径访问目录外，**目录内**只及工作目录或卷宗。沙箱开启时，问而后行固定为目录内；其余情况沿用已选范围。这一项不限制指令。":
@@ -2206,10 +2206,10 @@ var YAN_EN = {
   "浏览器不必在此接入：设置 → 游目开着，言自起一个。":
     "There's no need to connect a browser here: with Settings → Browser turned on, Yan starts one itself.",
   交予模型: "Handing it to the model",
-  "接通后卡上显出工具件数。对话中说明所求，模型自会择用相宜的工具，行迹里记下所调何件；工具繁多的服务只给模型一张目录，按需取用。":
-    "Once connected, the card shows how many tools the server has. Say what you need in the conversation and the model picks suitable tools, with each call recorded under Steps; servers with many tools give the model only a list, and it fetches what it needs.",
-  "标为只读的工具径直调用，其余在问而后行下逐次请示。":
-    "Tools marked read-only are called directly; under Ask first the rest ask you each time.",
+  "接通后卡上显出工具件数。对话中说明所求，模型自会择用相宜的工具，行迹里记下所调何件；默认逐件提供，明确设为按需或总工具数超过接口 128 件上限时才改给目录、按需取用。":
+    "Once connected, the card shows how many tools the server has. Say what you need in the conversation and the model picks suitable tools, with each call recorded under Steps; tools are listed individually by default and switch to an on-demand directory only when set to lazy or when the total exceeds the 128-tool cap.",
+  "仅你在设置里列为只读（`readOnlyTools`）或免请示（`autoApprove`）的工具免问，外部服务自报的只读标记不作数（游目除外）；其余在问而后行下逐次请示。":
+    "Only tools you list as read-only (`readOnlyTools`) or approved (`autoApprove`) skip the prompt; a server's own read-only hint does not count (except Browser). Under Ask first, the rest ask you each time.",
   按需翻阅的做法: "Know-how read only when needed",
   "一份 Skill 是一段用到才看的做法：名字、何时用、正文，存作一个目录里的 SKILL.md，旁可附参考与脚本。写法与 Claude Code 通用，现成的 Skill 拷进来即可。":
     "A Skill is know-how read only when it's needed: a name, when to use it, and the body, stored as SKILL.md in a folder, optionally alongside references and scripts. The format is the same as Claude Code's, so existing Skills can simply be copied in.",
@@ -2263,17 +2263,18 @@ var YAN_EN = {
   "默认为 `~/.yan/`：`对话/` 一段一个文件，`卷宗/` 收成品与存入的文件，`附件/` 存附件原件，`配置.json` 记设置、模型（含 API Key）、记忆与草稿。数个浏览器共用这一份。":
     "By default `~/.yan/`: `对话/` holds one file per conversation, `卷宗/` holds outputs and files you saved, `附件/` holds original attachments, and `配置.json` holds settings, models (including API Keys), memory and drafts. Several browsers share this one copy.",
   桥接: "Bridge",
-  "本机桥接只监听 127.0.0.1：转发模型请求，代行指令与文件，守着后台指令。联网检索与读取网页时，拒绝访问本机与内网地址。":
-    "The local bridge listens only on 127.0.0.1: it forwards model requests, runs commands and file operations, and looks after background commands. Web search and page reading refuse local and private network addresses.",
+  "本机桥接只监听 127.0.0.1：转发模型请求，代行指令与文件，守着后台指令。本机与内网地址随权限档位：问而后行不碰，审而后行经审查放行，径行直连；问接口与下载始终放行 127.0.0.1 / localhost。":
+    "The local bridge listens only on 127.0.0.1: it forwards model requests, runs commands and file operations, and looks after background commands. Local and private addresses follow the permission level: Ask first avoids them, Auto-review sends them for review, and Full auto connects directly; API requests and downloads always allow 127.0.0.1 / localhost.",
   迁移: "Moving",
   "设置 → 通用 → 存储位置，填一目录，整份拷至其下，旧处原样保留；那里已有言的数据则直接用它。":
     "Settings → General → Storage location: enter a folder and everything is copied there, leaving the old location as it was; if the folder already has Yan data, that data is used.",
-  "作答、后台指令或环境准备、清空未结束时不能换位置。Windows 的环境不随迁移，到新处可重新准备。":
-    "Wait for replies, background commands and environment setup or clearing to finish before moving. The managed Windows environment isn't copied; you can set it up again in the new location.",
+  "作答、后台指令、环境准备或清空，以及技能或检查点作业未结束时不能换位置。Windows 的环境不随迁移，到新处可重新准备。":
+    "Wait for replies, background commands, environment setup or clearing, and skill or checkpoint jobs to finish before moving. The managed Windows environment isn't copied; you can set it up again in the new location.",
   备份与导出: "Backup and export",
   "设置 → 通用可导出备份（可含附件原件）。导入会合并数据，完成后说明哪些已写入存储目录、暂存在此浏览器或只留在本页。单段对话可在「⋯」里导出，存成 Markdown 落入卷宗。":
     "Export a backup in Settings → General (optionally with original attachments). Import merges data and reports what was saved to the storage folder, saved temporarily in this browser, or left only on this page. Use “⋯” to export a conversation as Markdown to Files.",
-  "备份不含 API Key；MCP 的密钥导入后需重填。": "Backups don't include API Keys; MCP secrets need re-entering after import.",
+  "备份不含 API Key，也排除通用设置、专司配置、卷宗、技能、检查点与游目数据；MCP 去掉 `env` / `headers` 并遮蔽 `url` / `args` 中的常见令牌，导入后密钥需重填。":
+    "Backups exclude API keys, general settings, role configs, Files, skills, checkpoints and browser-panel data; MCP drops `env` / `headers` and masks common tokens in `url` / `args`, so secrets need re-entering after import.",
   键与手势: "Keys and gestures",
   寻常操作的捷径: "Shortcuts for everyday actions",
   "常用的键与手势，汇于一处。": "Common keys and gestures, in one place.",
@@ -2301,8 +2302,8 @@ var YAN_EN = {
   "以目录为案，言起而事行": "Work in a folder: plan, edit, run",
   "这一问将归入「{0}」": 'This message goes into "{0}"',
   "长问慢答，尽付纸墨": "Ask at length, read at leisure",
-  "对话、卷宗、附件与配置同在本机的一个存储目录，言没有自己的服务器；复制即是备份。":
-    "Chats, files, attachments and settings live in one folder on this machine; Yan has no server of its own. Copy the folder to back it up.",
+  "对话、卷宗、附件与配置同在本机的一个存储目录，言没有自己的服务器；退出后整份复制即是完整备份。":
+    "Chats, files, attachments and settings live in one folder on this machine; Yan has no server of its own. Quit and copy the whole folder for a full backup.",
   "尚未接入模型。OpenAI 兼容与 Anthropic 接口皆可，配置只存于本机、不经云端。":
     "No model yet. Any OpenAI-compatible or Anthropic API works; settings stay on this machine.",
   "前往设置 →": "Open settings →",
@@ -2343,6 +2344,10 @@ var YAN_EN = {
   "我说「打开浏览器」即指这个": 'Used when you say "open the browser"',
   "音{0}": "Vol {0}",
   "这份 ipynb 不是有效的 JSON，抽不出正文": "This ipynb is not valid JSON; cannot extract text",
-  输出: "Output"
+  输出: "Output",
+  用户: "User",
+  助手: "Assistant",
+  "{0} 个 MCP 服务未导入（{1}），请手动补配": "{0} MCP {0|server was|servers were} skipped ({1}); please add them manually",
+  授权页已在浏览器中打开: "The sign-in page has been opened in your browser"
 };
 if (typeof module === "object") module.exports = YAN_EN;

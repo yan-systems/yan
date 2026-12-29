@@ -25,6 +25,7 @@ const ready =
 if (!ready) {
   console.log(`装一次类型检查要用的 typescript@${TYPESCRIPT} 与 @types/node@22（之后可离线跑）`);
   const npm = process.platform === "win32" ? "npm.cmd" : "npm";
+  // @types/node@22 刻意对齐 package.json 的 engines 下限（>=22.2），以免误用仅 Node 24 才有的 API
   const install = spawnSync(npm, ["i", "--no-save", "--no-package-lock", `typescript@${TYPESCRIPT}`, "@types/node@22"], {
     cwd: ROOT,
     stdio: "inherit",

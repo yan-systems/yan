@@ -10,23 +10,27 @@
 function createSseParser({ limit, onEvent, onError, defaultEvent = "", flushTrailing = true }) {
   let buffer = "",
     carry = "",
+    scanFrom = 0,
     stopped = false;
   const fail = message => {
     stopped = true;
     buffer = "";
     carry = "";
+    scanFrom = 0;
     onError(message);
   };
   const drain = () => {
     let start = 0,
+      search = scanFrom,
       index;
-    while (!stopped && (index = buffer.indexOf("\n\n", start)) >= 0) {
+    while (!stopped && (index = buffer.indexOf("\n\n", search)) >= 0) {
       if (index - start > limit) {
         fail(`单个事件超过大小限制（${limit / 1024 / 1024} MB）`);
         return;
       }
       const block = buffer.slice(start, index);
       start = index + 2;
+      search = start;
       let event = defaultEvent;
       const dataLines = [];
       for (const line of block.split("\n")) {
@@ -37,6 +41,8 @@ function createSseParser({ limit, onEvent, onError, defaultEvent = "", flushTrai
     }
     if (stopped) return;
     buffer = buffer.slice(start);
+    // 下一块只可能与当前末尾的 1 个字符拼成新的 \n\n；记住游标避免超大事件分块推入时平方级重扫
+    scanFrom = Math.max(0, buffer.length - 1);
     // 末尾单个换行可能是分隔空行的开头；若下块没接上换行，下一次会把它算进事件。
     if (buffer.length - (buffer.endsWith("\n") ? 1 : 0) > limit) fail(`单个事件超过大小限制（${limit / 1024 / 1024} MB）`);
   };
@@ -61,6 +67,7 @@ function createSseParser({ limit, onEvent, onError, defaultEvent = "", flushTrai
       stopped = true;
       buffer = "";
       carry = "";
+      scanFrom = 0;
     }
   };
 }

@@ -83,9 +83,36 @@ const open = async () => {
 };
 await send("Page.navigate", { url: PAGE });
 await open();
+const savesBefore = await evalJs(`performance.getEntriesByType("resource").filter(e => e.name.endsWith("/api/chats/save")).length`);
 await evalJs(`__yanSave(); true`);
 let t = Date.now();
 while (Date.now() - t < 10000 && !(pieces().length && onDisk()?.messages?.[1]?.cold)) await sleep(150);
+// 等浏览器收到本次 /api/chats/save 回执且暂存表清净再重开，避免离页暂存把仍标着 warm 的思绪写回 IndexedDB
+// （spillCoveredBy 无法核验磁盘行迹分片，不会自动清掉带完整思绪的暂存）
+await waitFor(
+  `performance.getEntriesByType("resource").filter(e => e.name.endsWith("/api/chats/save")).length > ${savesBefore}`,
+  10000
+).catch(() => {});
+await waitFor(
+  `(async () => {
+    const db = await new Promise((resolve, reject) => {
+      const req = indexedDB.open("yan-chat-state-v1", 2);
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    });
+    try {
+      const rows = await new Promise((resolve, reject) => {
+        const req = db.transaction("conversations", "readonly").objectStore("conversations").getAll();
+        req.onsuccess = () => resolve(req.result || []);
+        req.onerror = () => reject(req.error);
+      });
+      return !rows.some(r => (Array.isArray(r.id) ? r.id[1] : r.id) === ${JSON.stringify(ID)});
+    } finally {
+      db.close();
+    }
+  })()`,
+  5000
+).catch(() => {});
 const saved = onDisk()?.messages?.[1];
 check(
   "a settled long reply moves its thoughts and helper run out of the chat file",

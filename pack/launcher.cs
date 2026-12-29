@@ -37,6 +37,34 @@ class Launcher
         else MessageBox.Show(message, "言", MessageBoxButtons.OK, icon);
     }
 
+    static string QuoteArg(string arg)
+    {
+        if (arg == null) return "\"\"";
+        if (arg.Length > 0 && arg.IndexOfAny(new char[] { ' ', '\t', '\n', '\v', '"' }) < 0) return arg;
+        StringBuilder sb = new StringBuilder();
+        sb.Append('"');
+        int backslashes = 0;
+        for (int i = 0; i < arg.Length; i++)
+        {
+            char ch = arg[i];
+            if (ch == '\\') backslashes++;
+            else if (ch == '"')
+            {
+                sb.Append('\\', backslashes * 2 + 1);
+                sb.Append('"');
+                backslashes = 0;
+            }
+            else
+            {
+                if (backslashes > 0) { sb.Append('\\', backslashes); backslashes = 0; }
+                sb.Append(ch);
+            }
+        }
+        if (backslashes > 0) sb.Append('\\', backslashes * 2);
+        sb.Append('"');
+        return sb.ToString();
+    }
+
     static int Main(string[] args)
     {
         bool noOpen = Array.IndexOf(args, "--no-open") >= 0;
@@ -44,7 +72,9 @@ class Launcher
         string bundled = Path.Combine(root, "node");
         bool own = File.Exists(Path.Combine(bundled, "node.exe"));
         ProcessStartInfo start = new ProcessStartInfo(own ? Path.Combine(bundled, "node.exe") : "node");
-        start.Arguments = "server.js --open --exit-with-page " + string.Join(" ", args);
+        string[] quoted = new string[args.Length];
+        for (int i = 0; i < args.Length; i++) quoted[i] = QuoteArg(args[i]);
+        start.Arguments = quoted.Length > 0 ? "server.js --open --exit-with-page " + string.Join(" ", quoted) : "server.js --open --exit-with-page";
         start.WorkingDirectory = root;
         start.UseShellExecute = false;
         start.CreateNoWindow = true;

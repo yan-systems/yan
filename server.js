@@ -195,6 +195,7 @@ const STORE = require("./server/store.js")({
   beforeMove: () => {
     if (SKILLS.busy()) throw Error("有技能作业还在跑，等它结束再换");
     if (CHECKPOINTS.busy()) throw Error("有检查点作业还在跑，等它结束再换");
+    if (STAGE.busy()) throw Error("游目正在安装依赖，等它结束再换");
     USAGE.flush();
     // 游目这类 MCP 服务的 cwd、浏览器配置目录、下载目录都在准备那一刻按旧根拼死，连接复用也不看根。
     // 拷贝前先收掉：进程放开 profile，下一次取工具清单按新根重新 prepare；否则浏览器照旧写旧根，
@@ -283,7 +284,7 @@ const MCP = require("./server/mcp/index.js")({
   prepare: config => STAGE_LIB.prepareMcp(config, { root: STORE.paths().root, bridgePort: PORT, offscreen: hideFromTaskbar })
 });
 // 看台：替页面问出模型所用浏览器的调试地址，其余页面直连（见 server/stage.js）
-const STAGE = STAGE_LIB({ root: () => STORE.paths().root });
+const STAGE = STAGE_LIB({ root: () => STORE.paths().root, route: STORE.scopedRoute });
 // 总线：长请求的响应从页面的一条事件流回去，不再一个请求占一条浏览器连接（见 server/bus.js）
 const BUS = require("./server/bus.js")({ dispatch });
 // 模型转发：测试连接、列模型、对话；各家接口的差异都在 server/model/ 的登记表里（ChatGPT 订阅的登录凭证随存储根）
@@ -295,12 +296,14 @@ const UPDATE = require("./server/update.js").routes({
   version: APP_VERSION,
   port: PORT,
   storeRoot: () => STORE.paths().root,
+  route: STORE.scopedRoute,
   busy: () => {
     if (CHATS.working()) return "有对话正在作答，等答完再更新";
     if (WORK.backgroundRunning()) return "有后台指令在跑，等它结束再更新";
     if (ENV.busy()) return "环境正在准备或清空，等它结束再更新";
     if (SKILLS.busy()) return "有技能作业还在跑，等它结束再更新";
     if (CHECKPOINTS.busy()) return "有检查点作业还在跑，等它结束再更新";
+    if (STAGE.busy()) return "游目正在安装依赖，等它结束再更新";
     return "";
   }
 });
@@ -537,7 +540,8 @@ server.listen(PORT, HOST, () => {
   if (exitWithPage) {
     idle.touch();
     setInterval(() => {
-      if (!idle.idle() || WORK.backgroundRunning() || CHATS.working() || ENV.busy() || SKILLS.busy() || CHECKPOINTS.busy()) return;
+      if (!idle.idle() || WORK.backgroundRunning() || CHATS.working() || ENV.busy() || SKILLS.busy() || CHECKPOINTS.busy() || STAGE.busy())
+        return;
       USAGE.flush();
       console.log(`${stamp()} 页面都已关闭，桥接退出`);
       process.exit(0);

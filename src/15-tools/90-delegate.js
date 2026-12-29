@@ -543,7 +543,34 @@ async function runDelegate(step, args, ctx, profile, past, progress, resume = fa
     await warmConversation(conversation);
     box.controller.signal.throwIfAborted();
     const lead = past ? settledDigest(past.sub) : "";
-    history.push(...(past ? helperHistory(conversation, past) : []), {
+    let priorHistory = past ? helperHistory(conversation, past) : [];
+    const windowLimit = Number(profile.contextWindow) || 0;
+    if (windowLimit > 0 && priorHistory.length > 2 && estimateTokens(priorHistory) > windowLimit * 0.5) {
+      const older = priorHistory.slice(0, -2),
+        latest = priorHistory.slice(-2);
+      overrides.onFold?.(true);
+      try {
+        const note = await summarize(
+          profile,
+          prompt("assistant.fold", {
+            task: task.slice(0, 4000),
+            transcript: foldTranscript(older, windowLimit * 0.5)
+          }),
+          AbortSignal.any([box.controller.signal, AbortSignal.timeout(300000)]),
+          effort,
+          conversation.id
+        );
+        box.controller.signal.throwIfAborted();
+        priorHistory = [...summaryMessages({ summary: note }), ...latest];
+        overrides.folds = (overrides.folds || 0) + 1;
+      } catch (error) {
+        if (box.controller.signal.aborted || error?.name === "AbortError") throw error;
+        console.warn("帮手前文撮要失败", error);
+      } finally {
+        overrides.onFold?.(false);
+      }
+    }
+    history.push(...priorHistory, {
       role: "user",
       content: `${ledgerNote(conversation, "sub", profile, ledger)}${lead ? `${lead}\n\n` : ""}${task}`
     });

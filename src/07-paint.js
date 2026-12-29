@@ -414,6 +414,7 @@ function stepSeen(id) {
   return seen;
 }
 const knownStepIds = new Map();
+onRootReset(() => knownStepIds.clear());
 // 一列步骤按 id 对齐：新的接在后头，变了的就地换，撤下的（没递出去的补言）拿掉。
 // 连着的同类只读步骤（三步起）并成一行「读取 · src/app.js 等 7 件」，点开再列——通读时十几行一模一样的读取，
 // 把要人看的改动与运行挤到后头。改、写、运行、差遣照旧一行一件；没做完、失败的不并，单独露出来。

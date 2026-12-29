@@ -27,7 +27,7 @@ function editorText(buffer, decoded) {
 const fingerprint = buffer => crypto.createHash("sha1").update(buffer).digest("hex").slice(0, 16);
 
 module.exports = function createFiles(work) {
-  const { failed, resolveWorkdir, targetOf, missingHint, shownPath, strictBox, lockFile, storeRoot } = work;
+  const { failed, resolveWorkdir, targetOf, missingHint, shownPath, strictBox, lockFile, storeRoot = () => "" } = work;
   // 锁按实际目标认。排队期间链接或父目录改了，旧的门禁与锁不再代表当前目标。
   async function lockTarget(workdir, body, file, signal) {
     const original = await canonicalPath(file);
@@ -344,6 +344,7 @@ module.exports = function createFiles(work) {
       url = downloadUrl(body.url),
       target = await downloadTarget(workdir, body, url);
     const started = Date.now(),
+      boundStore = storeRoot(),
       { response } = await fetchPublicResponse(url.href, {
         timeout: 120000,
         signal,
@@ -362,6 +363,7 @@ module.exports = function createFiles(work) {
     }
     const { buffer, truncated } = await readLimitedBytes(response, DOWNLOAD_LIMIT);
     if (truncated) throw Error(`文件超过 ${DOWNLOAD_LIMIT / 1048576} MB`);
+    if (storeRoot() !== boundStore) throw Error("存储位置已变化，请刷新页面后重试");
     const { release } = await lockTarget(workdir, body, target, signal);
     try {
       await fs.promises.mkdir(path.dirname(target), { recursive: true });

@@ -25,7 +25,7 @@ function page({
       envPoll=setTimeout(()=>{},60_000);
       bridge=call; askConfirm=confirm; toast=message=>toasts.push(message);
       renderEnvStatus=()=>{};
-      syncChatsWithDisk=async()=>{}; readChatSpills=async()=>true; reconcileTimers=async()=>{}; flushConversations=()=>{}; adoptConfig=render=rewatchBackground=()=>{};
+      syncChatsWithDisk=async()=>{}; readChatSpills=async()=>true; reconcileTimers=async()=>{}; flushConversations=()=>{}; adoptConfig=render=rewatchBackground=mcpReady=()=>{};
       const old=document.querySelector;
       document.querySelector=()=>({addEventListener:(name, handler)=>{
         if(name==='click') click=handler;
