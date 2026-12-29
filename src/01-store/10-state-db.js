@@ -163,10 +163,7 @@ function writeMeta({ disk = true, text, hash: givenHash } = {}) {
         base: configBaseHash,
         dirty: metaDirty
       });
-      localStorage.setItem(
-        STORAGE_KEY,
-        `${metaText.length > 2 ? `${metaText.slice(0, -1)},` : "{"}"${STORAGE_META_KEY}":${metaTail}}`
-      );
+      localStorage.setItem(STORAGE_KEY, `${metaText.length > 2 ? `${metaText.slice(0, -1)},` : "{"}"${STORAGE_META_KEY}":${metaTail}}`);
       metaLocalKey = localKey;
       metaSaveWarned = false;
     } catch {
