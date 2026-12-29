@@ -198,7 +198,7 @@ module.exports = function createModel({ home, route = jsonRoute }) {
     const { data, truncated, parseError } = await readLimitedJson(response, { limit: LIST_LIMIT });
     if (truncated) throw Error(`模型列表过大（超过 ${LIST_LIMIT / 1024 / 1024} MB），不再往下读`);
     if (parseError) throw Error("模型列表返回的不是有效 JSON");
-    const list = Array.isArray(data.data) ? data.data : Array.isArray(data.models) ? data.models : null;
+    const list = Array.isArray(data?.data) ? data.data : Array.isArray(data?.models) ? data.models : null;
     return catalogModelIds(list, cap, kind);
   }
 

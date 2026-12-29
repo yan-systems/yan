@@ -19,6 +19,7 @@ const {
 } = require("./paths.js");
 const { assertNotStorePath: assertNotStore } = require("./store-guard.js");
 const { stripIllegalNameChars } = require("../fs-names.js");
+const { replaceFileAsync } = require("../atomic.js");
 
 module.exports = function createArchive({
   archiveHome,
@@ -172,6 +173,7 @@ module.exports = function createArchive({
   // 问这一处是什么（目录 / 文件 / 没有），不列不读；单件与工作区改动面共用判据。
   async function statArchivePath(raw) {
     const target = resolveFile(raw);
+    await assertNotStorePath(target);
     try {
       const stat = await fs.promises.stat(target);
       return {
@@ -308,6 +310,7 @@ module.exports = function createArchive({
     let temp = "";
     try {
       let root, dir, name;
+      const boundStore = storeRoot ? storeRoot() : "";
       const received = await receiveUpload(req, ARCHIVE_FILE_LIMIT, async head => {
         root = await archiveRoot(head?.root, { create: true });
         // 点开头的（.gitignore、标题是「.NET 8」的导出）列卷宗时当隐藏项跳过，收进来就再也看不见、删不掉：复用 cleanName 去掉非法字符与首尾点空格
@@ -323,10 +326,11 @@ module.exports = function createArchive({
         throw error.tooLarge ? Error(`单个文件不超过 ${ARCHIVE_FILE_LIMIT / 1048576} MB`) : error;
       });
       temp = received.file;
+      if (storeRoot && storeRoot() !== boundStore) throw Error("存储位置已变化，请刷新页面后重试");
       const target = await placeFree(dir, name, async to => {
         await assertNotStorePath(to);
         if (fs.existsSync(to)) throw Object.assign(Error("同名已在"), { code: "EEXIST" });
-        await fs.promises.rename(temp, to);
+        await replaceFileAsync(temp, to);
       }).catch(error => {
         throw Error(describeFsError(error, name));
       });
@@ -387,15 +391,27 @@ module.exports = function createArchive({
       name = renaming ? cleanName(body.name, body.workspace === true) : path.basename(from);
     const wanted = path.join(dir, name);
     if (wanted === from) return describeItem(root, from);
-    // 只在 Windows 走仅改大小写的特例；其他平台仍走一般同名检查。
-    const sameFile = process.platform === "win32" && wanted.toLowerCase() === from.toLowerCase();
+    // Windows 与 macOS 默认大小写不敏感；macOS 另核同一 dev/ino，兼容大小写敏感 APFS 卷
+    const sameFile =
+      wanted.toLowerCase() === from.toLowerCase() &&
+      (process.platform === "win32" ||
+        (process.platform === "darwin" &&
+          (() => {
+            try {
+              const a = fs.lstatSync(from),
+                b = fs.lstatSync(wanted);
+              return a.dev === b.dev && a.ino === b.ino;
+            } catch {
+              return false;
+            }
+          })()));
     const to = await placeFree(
       dir,
       name,
       async to => {
         await assertNotStorePath(to);
         if (!sameFile && fs.existsSync(to)) throw Object.assign(Error(), { code: "EEXIST" });
-        await fs.promises.rename(from, to);
+        await replaceFileAsync(from, to);
       },
       renaming
     ).catch(error => {

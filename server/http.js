@@ -161,8 +161,6 @@ async function receiveUpload(req, limit, place) {
     throw error;
   }
 }
-// 临时文件换成正本（重试策略见 server/atomic.js）
-const replaceFile = replaceFileSync;
 // 临时文件名里那一小串：进程号、时刻加几位随机，同一刻几处同写也不撞；不作机密
 function uniqueStamp() {
   return `${process.pid}.${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
@@ -179,7 +177,7 @@ function writeAtomic(file, data, durable = false, mode = 0) {
       flush: durable,
       ...(mode ? { mode } : {})
     });
-    replaceFile(temp, file);
+    replaceFileSync(temp, file);
   } catch (error) {
     try {
       fs.rmSync(temp, { force: true });
@@ -409,7 +407,6 @@ module.exports = {
   errorText,
   uniqueStamp,
   writeAtomic,
-  replaceFile,
   receiveUpload,
   fileMime,
   sendFile,
