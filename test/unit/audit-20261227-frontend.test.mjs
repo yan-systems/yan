@@ -51,3 +51,67 @@ test("定期整理：模型卡与专司卡共用 API_LABELS 与 apiProtocolHint"
   assert.equal(apiProtocolHint("anthropic"), "Messages API");
   assert.equal(apiProtocolHint("openai"), "chat/completions");
 });
+
+test("游目：stageMarkDo 等 disposeBrowserContext 落定后再移出 helperCtxs", async () => {
+  let releaseDispose = () => {};
+  let disposeCalled = false;
+  let sender = async () => ({});
+  const app = load([
+    "stage",
+    "stageMarkDo",
+    `setup: fn => {
+      stageInsideUrl = () => "edge://favorites";
+      stageRenderMarkBtn = () => {};
+      stageSend = (...args) => fn(...args);
+    }`
+  ]);
+  app.setup((...args) => sender(...args));
+
+  const disposeReady = new Promise(resolve => {
+    releaseDispose = resolve;
+  });
+  const ws = {};
+  app.stage.ws = ws;
+  sender = async method => {
+    if (method === "Target.createBrowserContext") return { browserContextId: "ctx-1" };
+    if (method === "Target.createTarget") return { targetId: "fav-1" };
+    if (method === "Target.attachToTarget") return { sessionId: "sess-1" };
+    if (method === "Runtime.evaluate") return { result: { value: [{ id: "1" }, { id: "2" }] } };
+    if (method === "Target.disposeBrowserContext") {
+      disposeCalled = true;
+      await disposeReady;
+      return {};
+    }
+    throw Error(`unexpected method: ${method}`);
+  };
+  await app.stageMarkDo('bm("getTree")');
+  assert.equal(disposeCalled, true);
+  assert.equal(app.stage.helperCtxs.has("ctx-1"), true);
+  releaseDispose();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(app.stage.helperCtxs.has("ctx-1"), false);
+
+  // 断连重连换了 ws 后，旧 dispose 回调不得清掉新连接里的同 id 上下文
+  let releaseDispose2 = () => {};
+  const disposeReady2 = new Promise(resolve => {
+    releaseDispose2 = resolve;
+  });
+  const ws2 = {};
+  sender = async method => {
+    if (method === "Target.createBrowserContext") return { browserContextId: "ctx-2" };
+    if (method === "Target.createTarget") return { targetId: "fav-2" };
+    if (method === "Target.attachToTarget") return { sessionId: "sess-2" };
+    if (method === "Runtime.evaluate") return { result: { value: [{ id: "1" }, { id: "2" }] } };
+    if (method === "Target.disposeBrowserContext") {
+      await disposeReady2;
+      return {};
+    }
+    throw Error(`unexpected method: ${method}`);
+  };
+  await app.stageMarkDo('bm("getTree")');
+  app.stage.ws = ws2;
+  app.stage.helperCtxs.add("ctx-2");
+  releaseDispose2();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(app.stage.helperCtxs.has("ctx-2"), true);
+});
