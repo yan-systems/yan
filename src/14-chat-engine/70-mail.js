@@ -7,6 +7,7 @@
 // relay 是那一项的画法（谁回来了），不给就按帮手画
 /** @type {Map<string, Array<{ report: string, step: Step, profile: Profile|null, relay?: any }>>} */
 const mailbags = new Map();
+onRootReset(() => mailbags.clear());
 // 挂这一项的步骤还在眼前这一条路上吗（按 id 认：别处写过这段，store 里已换了对象，旧闭包仍指向同一步）。
 // 撤约在途或已撤的定时不往本页送，即使人又切回旧版。
 /** @param {Conversation} conversation @param {string} [stepId] */

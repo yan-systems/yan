@@ -8,6 +8,10 @@
 const checkpointing = new Map();
 /** @type {Set<string>} 正在退回的对话：退完之前不开新的一答，不然刚写下的又被退掉（见 prepareTurn、wakeWithReports） */
 const rewinding = new Set();
+onRootReset(() => {
+  rewinding.clear();
+  checkpointing.clear();
+});
 const REWIND_SHOWN = 12;
 // 两处目录相交：同一处，或一处就在另一处里头（Windows 路径不分大小写，反斜杠与正斜杠同看）。
 // 退回按整片目录恢复（见 server/checkpoints.js），同目录、上层、下层的另一段对话在写，都会被它盖掉

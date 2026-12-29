@@ -511,7 +511,7 @@ function catchUpConversation(item, { quiet = false, localHash } = {}) {
     theirJson = chatJson(theirs),
     stamp = chatStamps.get(c.id) || 0,
     clean = chatHashes.get(c.id) === (localHash ?? hashText(chatJson(c))) && chatDiskStamps.get(c.id) === stamp && !busyHere(c.id),
-    base = chatBases.has(c.id) ? JSON.parse(chatBases.get(c.id)) : null,
+    base = clean ? null : chatBases.has(c.id) ? JSON.parse(chatBases.get(c.id)) : null,
     next = clean ? theirs : mergeConversation(c, theirs, base);
   carryWarm(c, next);
   store.conversations[index] = next;
@@ -544,7 +544,7 @@ let mergeNoticed = false;
 // 共同起点上没改的字段取对方，只有一边改了的取改动；同一字段都改了时本机胜出。
 // 按 id 合并消息和分支，避免「改标题」把另一处的置顶覆盖掉。
 function mergeConversation(c, theirs, base = null, live = busyHere(c.id)) {
-  const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+  const same = sameJson;
   const merge = (ours, other, old) => {
     if (same(ours, other)) return ours;
     if (same(ours, old)) return other;
@@ -819,11 +819,31 @@ async function readChatSpills() {
   const scope = bootstrap.store,
     dir = chatsDir();
   try {
-    const records = await stateStoreRequest(CHATS_STORE_NAME, "readwrite", table => {
-      const request = table.getAll();
-      request.onsuccess = () => migrateChatSpillKeys(table, request.result, dir);
-      return request;
-    });
+    // 利用 IndexedDB 键序（Array > String）：先以 readonly 探测是否残留旧版字符串键；
+    // 无旧键时仅按当前根 [dir, ...] 区间只读读取，避免每次以 readwrite 拉起全部存储根的暂存
+    let probed = false,
+      legacyKey;
+    if (typeof IDBKeyRange === "function") {
+      try {
+        legacyKey = await stateStoreRequest(CHATS_STORE_NAME, "readonly", table => {
+          if (typeof table.getKey !== "function") return null;
+          probed = true;
+          return table.getKey(IDBKeyRange.bound("", "\uffff\uffff\uffff\uffff"));
+        });
+      } catch {
+        probed = false;
+      }
+    }
+    const records =
+      probed && legacyKey === undefined
+        ? await stateStoreRequest(CHATS_STORE_NAME, "readonly", table =>
+            table.getAll(IDBKeyRange.bound([dir, ""], [dir, "\uffff\uffff\uffff\uffff"]))
+          )
+        : await stateStoreRequest(CHATS_STORE_NAME, "readwrite", table => {
+            const request = table.getAll();
+            request.onsuccess = () => migrateChatSpillKeys(table, request.result, dir);
+            return request;
+          });
     if (bootstrap.store !== scope || chatsDir() !== dir) return false;
     const known = new Set(store.conversations.map(c => c.id)),
       spills = new Map();

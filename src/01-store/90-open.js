@@ -28,9 +28,6 @@ async function switchStoreRoot(data) {
   resetRootScope();
   // 复制迁移保留打开的旁注及草稿；续写时直接归新根，不必等面板重画。
   if (!data.adopted) sideDraftScope = bootstrap.store;
-  chatgptAccount = null;
-  alignAttachmentCache();
-  attachmentHolds.clear();
   bootstrap.work = {
     ...bootstrap.work,
     home: data.work || bootstrap.work?.home,
@@ -39,7 +36,6 @@ async function switchStoreRoot(data) {
     files: data.files
   };
   resetArchiveState();
-  usageDays = null;
   chatsBroken = chatsLoaded = chatSaveWarned = false;
   chatsSkipped = 0;
   chatsSyncing = null;
@@ -59,13 +55,6 @@ async function switchStoreRoot(data) {
     state.clear();
   // 拷贝时磁盘见过的时刻作废，三方合并的旧正文不作废：否则 B 里复制来的旧题会覆盖 A 尚未落盘的新题。
   if (data.adopted) for (const state of [dirtyChatIds, chatHashes, chatStamps, chatBases]) state.clear();
-  resetChatLeases();
-  mailbags.clear();
-  ledgers.clear();
-  ledgersCut.clear();
-  rewinding.clear();
-  checkpointing.clear();
-  resetEnvStatus();
   skillSet = skillEditing = skillViewing = null;
   skillFolds.clear();
   void refreshSkills();

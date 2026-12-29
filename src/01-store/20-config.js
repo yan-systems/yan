@@ -64,17 +64,17 @@ function unsettledSpend(id) {
 function settleSpend(spent) {
   for (const [id, amount] of Object.entries(spent || {})) spentSettled.set(id, Math.max(spentSettled.get(id) || 0, Number(amount) || 0));
 }
-function rememberConfigBase(meta, savedAt) {
+function rememberConfigBase(meta, savedAt, current = JSON.stringify(metaOf()), currentHash = undefined) {
   configBase = meta;
   configBaseHash = hashText(meta);
   // 这次认下的基准就是本页此刻的配置时，没有未确认的改动了；合并后仍多出来的仍算改过（随后会写回）
-  metaDirty = JSON.stringify(metaOf()) !== String(meta);
+  metaDirty = current !== String(meta);
   configSyncedAt = savedAt;
   try {
     localStorage.setItem(CONFIG_BASE_KEY, JSON.stringify({ root: bootstrap.store?.root || "", savedAt, meta }));
   } catch {}
   // 正文旁记的基准指纹与 dirty 跟着更新：不然关了页面再开，会拿旧指针去对新的基准
-  writeMeta({ disk: false });
+  writeMeta({ disk: false, text: current, hash: currentHash });
 }
 // 取回记着的基准：必须是同一个存储根的
 function restoreConfigBase() {
@@ -270,7 +270,7 @@ function reconcileConfig(config, savedAt) {
 /** @param {MemoryItem[]} [base] @param {MemoryItem[]} [mine] @param {MemoryItem[]} [theirs] @param {Set<string>|null} [keep] 人在设置页正编着的那一类 */
 function mergeMemoryItems(base, mine, theirs, keep = null) {
   const index = list => new Map((Array.isArray(list) ? list : []).filter(item => item?.category).map(item => [item.category, item])),
-    same = (a, b) => JSON.stringify(a) === JSON.stringify(b),
+    same = sameJson,
     B = index(base),
     M = index(mine),
     T = index(theirs),
@@ -374,7 +374,7 @@ const FORBIDDEN_PROTO_KEYS = new Set(["__proto__", "constructor", "prototype"]);
 // 三方合并：base 是上次对齐时的那份。同一样东西，自己没动过的取对方的，自己动过的取自己的；
 // 模型、卷宗按 id 逐件比，记忆按类名比，设置与草稿按键逐项比；用量取对方的、加上这边还没确认写下的（unsettled，缺省按基准相减），不互相抹掉
 function mergeConfig3(base, mine, theirs, unsettled = null, keepMemory = null) {
-  const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+  const same = sameJson;
   const keyed = (b, m, t, pick = (bv, mv, tv) => (same(mv, bv) ? tv : mv)) => {
     b ||= {};
     m ||= {};
@@ -494,10 +494,10 @@ function adoptConfig(config, savedAt, base = "", { preserveEditor = true } = {})
   syncMainDraftInput();
   if (!profiles().some(p => p.id === store.settings.activeProfileId)) store.settings.activeProfileId = profiles()[0]?.id || "";
   metaRevision = Math.max(metaRevision, savedAt);
-  const adopted = JSON.stringify(metaOf());
-  rememberConfigBase(base || adopted, savedAt);
-  metaHash = hashText(adopted);
-  writeMeta({ disk: false });
+  const adopted = JSON.stringify(metaOf()),
+    adoptedHash = hashText(adopted);
+  metaHash = adoptedHash;
+  rememberConfigBase(base || adopted, savedAt, adopted, adoptedHash);
   applyAppearance();
   if (trailChanged) refreshTrailAppearance();
   renderHeader();

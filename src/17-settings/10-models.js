@@ -85,6 +85,9 @@ function profileCardHtml(p) {
 // 不用 label 包：label 里的按钮会被点标签文字连带按下
 /** @type {{ signedIn: boolean, email: string, pending: boolean, error: string } | null} 还没问过是 null */
 let chatgptAccount = null;
+onRootReset(() => {
+  chatgptAccount = null;
+});
 function chatgptAccountHtml() {
   const a = chatgptAccount,
     text = !a ? "…" : a.signedIn ? t`已登录${a.email ? ` · ${a.email}` : ""}` : a.pending ? t("等待浏览器授权…") : t("未登录");

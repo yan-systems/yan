@@ -310,3 +310,41 @@ function normalizeMemory(memory) {
   }
   return { items: [...byName.values()] };
 }
+const JSON_OMIT = Symbol();
+// 结构化 JSON 等价比较（带 === 快路径），替代三方合并里递归调用 JSON.stringify 的 O(depth × size) 分配
+function sameJson(a, b) {
+  if (a === b) return true;
+  if ((a && typeof a === "object" && typeof a.toJSON === "function") || (b && typeof b === "object" && typeof b.toJSON === "function"))
+    return JSON.stringify(a) === JSON.stringify(b);
+  if (a === null || b === null || typeof a !== "object" || typeof b !== "object") {
+    const norm = v =>
+      v === undefined || typeof v === "function" || typeof v === "symbol"
+        ? JSON_OMIT
+        : typeof v === "number" && !Number.isFinite(v)
+          ? null
+          : v;
+    return norm(a) === norm(b);
+  }
+  const aArr = Array.isArray(a),
+    bArr = Array.isArray(b);
+  if (aArr !== bArr) return false;
+  if (aArr) {
+    if (a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i++) {
+      const av = a[i] === undefined || typeof a[i] === "function" || typeof a[i] === "symbol" ? null : a[i],
+        bv = b[i] === undefined || typeof b[i] === "function" || typeof b[i] === "symbol" ? null : b[i];
+      if (!sameJson(av, bv)) return false;
+    }
+    return true;
+  }
+  const omitted = v => v === undefined || typeof v === "function" || typeof v === "symbol";
+  let aCount = 0;
+  for (const key in a) {
+    if (!Object.hasOwn(a, key) || omitted(a[key])) continue;
+    aCount += 1;
+    if (!Object.hasOwn(b, key) || omitted(b[key]) || !sameJson(a[key], b[key])) return false;
+  }
+  let bCount = 0;
+  for (const key in b) if (Object.hasOwn(b, key) && !omitted(b[key])) bCount += 1;
+  return aCount === bCount;
+}

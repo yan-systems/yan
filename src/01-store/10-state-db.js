@@ -141,9 +141,10 @@ let metaHash = "",
   // 自上次确认落盘以来配置改过没有：与正文一起记进 localStorage，另开一页时才分得清
   // 「本页的编辑」与「别页替换进来的正文」（见 20-config.js 的 restoreConfigBase 与 reconcileConfig）
   metaDirty = false;
-/** @param {{ disk?: boolean }} [options] disk: 配置变了就排一次写 配置.json（从磁盘刚取回的就不必再写回去） */
-function writeMeta({ disk = true } = {}) {
-  const hash = hashText(JSON.stringify(metaOf())),
+/** @param {{ disk?: boolean, text?: string, hash?: string }} [options] disk: 配置变了就排一次写 配置.json（从磁盘刚取回的就不必再写回去）；可传入已序列化/已哈希的 metaOf() 结果 */
+function writeMeta({ disk = true, text, hash: givenHash } = {}) {
+  const metaText = text ?? JSON.stringify(metaOf()),
+    hash = givenHash ?? hashText(metaText),
     changed = hash !== metaHash;
   if (changed) {
     metaHash = hash;
@@ -155,18 +156,16 @@ function writeMeta({ disk = true } = {}) {
     localKey = `${hash}|${JSON.stringify(pendingDeletes)}|${configBaseHash}|${metaDirty ? 1 : 0}`;
   if (localKey !== metaLocalKey)
     try {
+      const metaTail = JSON.stringify({
+        revision: metaRevision || nextMetaRevision(),
+        split: true,
+        pendingDeletes,
+        base: configBaseHash,
+        dirty: metaDirty
+      });
       localStorage.setItem(
         STORAGE_KEY,
-        JSON.stringify({
-          ...metaOf(),
-          [STORAGE_META_KEY]: {
-            revision: metaRevision || nextMetaRevision(),
-            split: true,
-            pendingDeletes,
-            base: configBaseHash,
-            dirty: metaDirty
-          }
-        })
+        `${metaText.length > 2 ? `${metaText.slice(0, -1)},` : "{"}"${STORAGE_META_KEY}":${metaTail}}`
       );
       metaLocalKey = localKey;
       metaSaveWarned = false;
