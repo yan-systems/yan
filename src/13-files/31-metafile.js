@@ -191,11 +191,34 @@ function sniffImageMime(bytes) {
     bytes[11] === 0x50
   )
     return "image/webp";
-  if (bytes[0] === 0x42 && bytes[1] === 0x4d && bytes.length >= 14) return "image/bmp";
+  if (bytes[0] === 0x42 && bytes[1] === 0x4d) {
+    // 真 BMP 还要看 DIB 头与像素数据偏移：光凭「BM」开头的文字会被当成位图画成破图（长度不足 18 的更不用说）
+    const dib = bytes.length >= 18 ? bytes[14] | (bytes[15] << 8) | (bytes[16] << 16) | (bytes[17] << 24) : 0,
+      off = bytes.length >= 14 ? bytes[10] | (bytes[11] << 8) | (bytes[12] << 16) | (bytes[13] << 24) : 0;
+    if ([12, 40, 52, 56, 108, 124].includes(dib) && 14 + dib <= bytes.length && off >= 14 + dib && off <= bytes.length) return "image/bmp";
+  }
   if (bytes[0] === 0x00 && bytes[1] === 0x00 && bytes[2] === 0x01 && bytes[3] === 0x00) return "image/x-icon";
   if (bytes.length >= 12 && bytes[4] === 0x66 && bytes[5] === 0x74 && bytes[6] === 0x79 && bytes[7] === 0x70) {
     const brand = String.fromCharCode(bytes[8], bytes[9], bytes[10], bytes[11]);
     if (brand === "avif" || brand === "avis") return "image/avif";
+  }
+  // WMF / EMF 元文件浏览器画不了，认出来交给 metafileToDataUrl 解码（见 30-extract.js 的 withZipImages）；扩展名写错也走同一路
+  if (bytes.length >= 40 && bytes[0] === 0xd7 && bytes[1] === 0xcd && bytes[2] === 0xc6 && bytes[3] === 0x9a) return "image/x-wmf";
+  if (
+    bytes.length >= 88 &&
+    bytes[0] === 1 &&
+    bytes[1] === 0 &&
+    bytes[2] === 0 &&
+    bytes[3] === 0 &&
+    bytes[40] === 0x20 &&
+    bytes[41] === 0x45 &&
+    bytes[42] === 0x4d &&
+    bytes[43] === 0x46
+  )
+    return "image/x-emf";
+  if (bytes.length >= 18 && (bytes[0] === 1 || bytes[0] === 2) && bytes[1] === 0 && bytes[2] === 9 && bytes[3] === 0) {
+    // 不带 Aldus 头的标准 WMF：类型 1/2、头长 9 字、版本 0x0100 或 0x0300
+    if (bytes[4] === 0 && (bytes[5] === 1 || bytes[5] === 3)) return "image/x-wmf";
   }
   const head = new TextDecoder("utf-8", { fatal: false }).decode(bytes.subarray(0, Math.min(bytes.length, 512))).trimStart();
   if (/^(?:<\?xml[^>]*\?>\s*)?(?:<!--[\s\S]*?-->\s*)*<svg[\s>]/i.test(head)) return "image/svg+xml";
@@ -329,6 +352,8 @@ function createMetaSvgContext(initialBox, { deviceBox = false, dpi = 0 } = {}) {
     hatchDefs = new Set(),
     /** @type {(any | null)[]} */
     objects = [];
+  // 下一个可能空着的槽（只往前扫；删掉更小的槽时退回来）。WMF 的建对象是顺序来的，不能每建一件都从 0 找空位
+  let firstFree = 0;
   const cloneState = s => ({
     ...s,
     xform: s.xform ? { ...s.xform } : null,
@@ -487,9 +512,10 @@ function createMetaSvgContext(initialBox, { deviceBox = false, dpi = 0 } = {}) {
     mapPoint,
     notePoint,
     allocObject(obj) {
-      let slot = objects.indexOf(null);
-      if (slot < 0) slot = objects.length;
+      while (firstFree < objects.length && objects[firstFree] != null) firstFree++;
+      const slot = firstFree;
       objects[slot] = obj;
+      firstFree += 1;
       return slot;
     },
     selectObject(index, obj = objects[index]) {
@@ -499,7 +525,10 @@ function createMetaSvgContext(initialBox, { deviceBox = false, dpi = 0 } = {}) {
       else if (obj.kind === "font") state.font = { ...obj };
     },
     deleteObject(index) {
-      if (index >= 0 && index < objects.length) objects[index] = null;
+      if (index >= 0 && index < objects.length) {
+        objects[index] = null;
+        if (index < firstFree) firstFree = index;
+      }
     },
     saveDC() {
       if (stack.length < 64) stack.push(cloneState(state));

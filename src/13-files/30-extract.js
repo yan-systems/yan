@@ -418,8 +418,10 @@ async function withZipImages(html, bytes, archive = null) {
     if (media.has(path)) {
       if (!encoded.has(path)) {
         const raw = /** @type {Uint8Array} */ (media.get(path)),
-          type = sniffImageMime(raw) || ZIP_IMAGE_TYPES[ext];
-        encoded.set(path, type ? await readFile(new Blob([raw], { type }), "data") : metafileToDataUrl(raw, ext));
+          sniffed = sniffImageMime(raw),
+          meta = sniffed === "image/x-wmf" ? "wmf" : sniffed === "image/x-emf" ? "emf" : "",
+          type = meta ? "" : sniffed || ZIP_IMAGE_TYPES[ext];
+        encoded.set(path, type ? await readFile(new Blob([raw], { type }), "data") : metafileToDataUrl(raw, meta || ext));
       }
       const src = encoded.get(path);
       if (src) {

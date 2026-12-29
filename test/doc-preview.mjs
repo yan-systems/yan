@@ -122,11 +122,14 @@ const WMF_DEMO = (() => {
 writeFileSync(
   `${ARCHIVE}/图元与加粗.docx`,
   zip({
-    "word/_rels/document.xml.rels": rels({ rId1: ["image", "media/image1.wmf"] }),
+    "word/_rels/document.xml.rels": rels({ rId1: ["image", "media/image1.wmf"], rId2: ["image", "media/image2.png"] }),
     "word/media/image1.wmf": WMF_DEMO,
+    // 扩展名写错成 .png 的同一份 WMF：按文件头认出来仍走本地图元解码，不当 PNG 画成破图
+    "word/media/image2.png": WMF_DEMO,
     "word/document.xml": `<w:document ${W} ${R} xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"><w:body>
       <w:p>${run("【转换结果分析】", "<w:b/>")}${run("由逻辑转换仪生成的真值表可见。")}</w:p>
       <w:p><w:r><w:drawing><wp:inline><wp:docPr id="1" name="图 1" descr="图元公式"/><a:graphic><a:graphicData><a:blip r:embed="rId1"/></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>
+      <w:p><w:r><w:drawing><wp:inline><wp:docPr id="2" name="图 2" descr="换名的图元"/><a:graphic><a:graphicData><a:blip r:embed="rId2"/></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>
       <w:sectPr/></w:body></w:document>`
   })
 );
@@ -342,9 +345,11 @@ check(
   metaBold.bold === "【转换结果分析】" &&
     !metaBold.rawStars &&
     !metaBold.fallback &&
-    metaBold.img.length === 1 &&
+    metaBold.img.length === 2 &&
     metaBold.img[0].startsWith("图元公式|data:image/svg+xml;|") &&
-    Number(metaBold.img[0].split("|")[2]) > 0,
+    Number(metaBold.img[0].split("|")[2]) > 0 &&
+    metaBold.img[1].startsWith("换名的图元|data:image/svg+xml;|") &&
+    Number(metaBold.img[1].split("|")[2]) > 0,
   JSON.stringify(metaBold)
 );
 await closeViewer();

@@ -87,7 +87,18 @@ test("sniffImageMime 按文件头认格式，兜住扩展名写错的插图", ()
   assert.equal(f.sniffImageMime(new Uint8Array([0xff, 0xd8, 0xff, 0xe0])), "image/jpeg");
   assert.equal(f.sniffImageMime(new Uint8Array(Buffer.from("GIF89a"))), "image/gif");
   assert.equal(f.sniffImageMime(new Uint8Array(Buffer.from("RIFF\x00\x00\x00\x00WEBP"))), "image/webp");
-  assert.equal(f.sniffImageMime(new Uint8Array(Buffer.from("BM\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00"))), "image/bmp");
+  const bmp = Buffer.alloc(54);
+  bmp.write("BM", 0, "ascii");
+  bmp.writeUInt32LE(54, 2);
+  bmp.writeUInt32LE(54, 10);
+  bmp.writeUInt32LE(40, 14);
+  bmp.writeInt32LE(1, 18);
+  bmp.writeInt32LE(1, 22);
+  bmp.writeUInt16LE(1, 26);
+  bmp.writeUInt16LE(24, 28);
+  assert.equal(f.sniffImageMime(new Uint8Array(bmp)), "image/bmp");
+  // 光以「BM」开头的文字不是位图（DIB 头与像素偏移对不上）
+  assert.equal(f.sniffImageMime(new Uint8Array(Buffer.from("BM this is only text, not a bitmap"))), "");
   assert.equal(f.sniffImageMime(new Uint8Array([0, 0, 1, 0])), "image/x-icon");
   assert.equal(f.sniffImageMime(new Uint8Array(Buffer.from("\x00\x00\x00\x1cftypavif"))), "image/avif");
   assert.equal(
@@ -95,6 +106,10 @@ test("sniffImageMime 按文件头认格式，兜住扩展名写错的插图", ()
     "image/svg+xml"
   );
   assert.equal(f.sniffImageMime(new Uint8Array([1, 0, 0, 0])), "");
+  // WMF / EMF 按文件头认出来（扩展名写错也照样走本地解码）
+  assert.equal(f.sniffImageMime(buildWmf([])), "image/x-wmf");
+  assert.equal(f.sniffImageMime(buildWmf([], { placeable: false })), "image/x-wmf");
+  assert.equal(f.sniffImageMime(buildEmf([])), "image/x-emf");
 });
 
 test("WMF 单幅内嵌 DIB 直出合法 BMP data: 地址", () => {
@@ -352,4 +367,26 @@ test("ooxmlImage 在并列候选中优先选浏览器可直画格式，否则仍
     f.ooxmlImage(makeNode([ref({}, { "http://purl.oclc.org/ooxml/officeDocument/relationships|embed": "rId2" })], [], "严格"), images),
     "![严格](word/media/image2.png)"
   );
+});
+
+test("大量 WMF 对象依次建出来是线性的，不会每件都从头找空槽", () => {
+  const pen = Buffer.alloc(10);
+  pen.writeUInt16LE(1, 0); // PS_SOLID
+  pen.writeInt16LE(1, 2); // width
+  pen.writeUInt32LE(0, 6); // color
+  const n = 160000; // 旧写法从零找空槽是平方级，16 万件约三秒；线性后几十毫秒
+  const records = [];
+  for (let i = 0; i < n; i++) records.push(wmfRecord(0x02fa, pen));
+  const rect = Buffer.alloc(8);
+  rect.writeInt16LE(100, 0);
+  rect.writeInt16LE(200, 2);
+  rect.writeInt16LE(10, 4);
+  rect.writeInt16LE(10, 6);
+  records.push(wmfRecord(0x041b, rect));
+  const wmf = buildWmf(records),
+    started = Date.now(),
+    url = f.metafileToDataUrl(wmf, "wmf"),
+    took = Date.now() - started;
+  assert.ok(url && url.startsWith("data:image/svg+xml;base64,"));
+  assert.ok(took < 1500, `WMF 对象分配耗时 ${took}ms（疑似平方级）`);
 });
