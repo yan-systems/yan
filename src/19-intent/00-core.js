@@ -256,7 +256,7 @@ function intentIndex(intent) {
         list.push(parent);
       }
   }
-  const roots = ids.filter(id => !intent.nodes[id].keep && !isGone(id) && !(dependents.get(id)?.length));
+  const roots = ids.filter(id => !intent.nodes[id].keep && !isGone(id) && !dependents.get(id)?.length);
   return { isGone, children, writtenNeeds: writtenNeedsMap, tops, dependents, roots };
 }
 /** 根：没弃、也没有谁以它为前提的——一件活最终要立住的结论（模块里的总有模块等着，根只在全局）；守不算 @param {Intent} intent */
@@ -686,8 +686,7 @@ function normalizeIntentOps(intent, raw, workdir = "") {
       node = trial.nodes[id];
     if (!node || op.remove) continue;
     const deps = trialIndex.dependents.get(id) || [];
-    if (op.root && deps.length)
-      problems.push(t`${id} 是 ${deps.join("、")} 的前提，不是根：根是没有谁以它为前提的`);
+    if (op.root && deps.length) problems.push(t`${id} 是 ${deps.join("、")} 的前提，不是根：根是没有谁以它为前提的`);
     if (op.state !== "done" || node.keep) continue;
     const written = trialIndex.writtenNeeds.get(id) || [],
       stuck = [

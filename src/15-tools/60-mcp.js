@@ -49,9 +49,7 @@ function mcpBaseSnapshot() {
   if (configBase === cachedMcpBaseRaw) return cachedMcpBase;
   cachedMcpBaseRaw = configBase;
   const settings = JSON.parse(configBase).settings;
-  cachedMcpBase = settings
-    ? { mcpServers: JSON.stringify(settings.mcpServers || {}), stage: JSON.stringify(settings.stage || {}) }
-    : null;
+  cachedMcpBase = settings ? { mcpServers: JSON.stringify(settings.mcpServers || {}), stage: JSON.stringify(settings.stage || {}) } : null;
   return cachedMcpBase;
 }
 // 配置变了（或还没拉过）就去桥接那头拉一遍；发请求前先等它，头一问就带得上。restart 里的服务断开重连
