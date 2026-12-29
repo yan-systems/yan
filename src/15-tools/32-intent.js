@@ -31,10 +31,10 @@ defineTool({
     let batch = args.nodes;
     const outcome = await changeIntent(conversation, signal, async intent => {
       batch = prior ? intentRetryBatch(intent, prior, args.nodes) : args.nodes;
-      const { ops, problems, tidied } = normalizeIntentOps(intent, batch, workdir);
+      const { ops, problems, tidied, trial } = normalizeIntentOps(intent, batch, workdir);
       if (problems.length) return { problems, ops, tidied };
-      // 标成立、标假定的各项：先取一回所挂凭据此刻的指纹记下
-      const sealing = intentSealing(intent, ops),
+      // 标成立、标假定的各项：先取一回所挂凭据此刻的指纹记下；复用 normalize 已折出的 trial，免掉一次重复 structuredClone
+      const sealing = intentSealing(intent, ops, trial),
         prints = await intentPrints(conversation, sealing, signal);
       return {
         problems,
