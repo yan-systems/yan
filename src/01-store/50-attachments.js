@@ -95,6 +95,13 @@ function alignAttachmentCache() {
   attachmentCacheSize = 0;
   attachmentCacheScope = bootstrap.store;
 }
+onRootReset(() => {
+  attachmentCache.clear();
+  thumbCache.clear();
+  attachmentCacheSize = 0;
+  attachmentCacheScope = bootstrap.store;
+  attachmentHolds.clear();
+});
 // 最近读过的几件留在内存里：每发一问都要把历史里的附件翻一遍，不必回回经桥接取整份原件
 function cacheAttachment(record) {
   alignAttachmentCache();

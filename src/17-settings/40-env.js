@@ -12,6 +12,7 @@ function resetEnvStatus() {
   envPoll = 0;
   renderEnvStatus();
 }
+onRootReset(resetEnvStatus);
 function updateEnvStatus(status) {
   if (status) envStatus = status;
   renderEnvStatus();

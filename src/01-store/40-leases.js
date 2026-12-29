@@ -36,6 +36,7 @@ function resetChatLeases() {
   leaseReleased.clear();
   leasePosting = leaseFollowing = null;
 }
+onRootReset(resetChatLeases);
 function syncLeases() {
   if (!chatsOnline()) return Promise.resolve(false);
   // 认领本身会报上全部持有的对话；它回话前还没有生成任务，不能以「没在跑」把这段报没了。

@@ -414,6 +414,10 @@ const LEDGER_PATH = ".yan/记忆.md";
 const ledgers = new Map();
 /** @type {Set<string>} 上回附上去的目录记忆被截过的对话：截过就不算读过全文，改它得先读 */
 const ledgersCut = new Set();
+onRootReset(() => {
+  ledgers.clear();
+  ledgersCut.clear();
+});
 /** 每一问附多少目录记忆（token） @param {Profile|null} profile */
 function ledgerBudget(profile) {
   return Math.floor(inlineTextBudget(profile || activeProfile()) / 2);

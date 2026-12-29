@@ -12,6 +12,9 @@ let usageDays = null,
   usageYear = new Date().getFullYear(),
   /** @type {UsageKind|""} */
   usageKind = "";
+onRootReset(() => {
+  usageDays = null;
+});
 /** @type {Array<[UsageKind, () => string, string]>} */
 const USAGE_KINDS = [
   ["main", () => t("主答"), "var(--ink)"],
