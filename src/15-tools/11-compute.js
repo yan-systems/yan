@@ -55,7 +55,7 @@ function computeInSandbox(code, timeoutMs, signal) {
       fn(value);
     };
     const onMessage = event => {
-      if (event.source !== iframe.contentWindow || event.data?.id !== id) return;
+      if (event.origin !== "null" || event.source !== iframe.contentWindow || event.data?.id !== id) return;
       if (event.data.type === "yan-preview-ready")
         iframe.contentWindow.postMessage({ type: "yan-compute", id, code, timeout: timeoutMs }, "*");
       else if (event.data.type === "yan-compute-result") finish(resolve, event.data);

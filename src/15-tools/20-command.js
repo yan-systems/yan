@@ -178,10 +178,15 @@ function releaseForeground(conversationId, scope) {
 // 页面刷新后重新等上（rewatchBackground）；桥接那头只报一回，几处页面同等着也不会叫醒两次
 // 后台结束回报确认：只有确认写进对话目录（chatBases）后才通知桥接丢掉留存正文，与 timer-ack 同一套口径
 const pendingBgAcks = new Map(),
-  ackingBgAcks = new Map();
+  ackingBgAcks = new Map(),
+  bgRetryTimers = new Set();
 onRootReset(() => {
   pendingBgAcks.clear();
   ackingBgAcks.clear();
+  for (const timer of bgRetryTimers) clearTimeout(timer);
+  bgRetryTimers.clear();
+  for (const controller of bgWatches.values()) controller.abort();
+  bgWatches.clear();
 });
 onChatPersisted(flushBackgroundAcks);
 function trackBgAck(delivery, item) {
@@ -302,10 +307,12 @@ function watchBackground(conversation, assistant, step) {
       error => {
         if (error.name === "AbortError") return;
         // 桥接断了一下（重启、睡眠醒来）：稍候再等；重启过的，那时会回 lost
-        setTimeout(() => {
+        const retry = setTimeout(() => {
+          bgRetryTimers.delete(retry);
           if (bootstrap.store === scope && store.conversations.some(c => c.id === conversation.id) && step.bg?.state === "running")
             watchBackground(conversation, assistant, step);
         }, 10000);
+        bgRetryTimers.add(retry);
       }
     )
     .finally(() => {

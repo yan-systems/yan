@@ -17,7 +17,22 @@ function defineEmbed(embed) {
   EMBEDS.push(embed);
 }
 // ---------- Markdown：marked 解析、DOMPurify 净化、highlight.js 代码高亮、KaTeX 公式 ----------
-const PURIFY_OPTIONS = { ADD_ATTR: ["target"], FORBID_TAGS: ["style", "form", "iframe", "object", "embed"] };
+const PURIFY_OPTIONS = {
+  ALLOW_DATA_ATTR: false,
+  ADD_ATTR: [
+    "target",
+    "data-tex",
+    "data-display",
+    "data-copy-code",
+    "data-viz-pending",
+    "data-lines",
+    "data-html-app",
+    "data-app-restart",
+    "data-app-download",
+    "data-work-expand"
+  ],
+  FORBID_TAGS: ["style", "form", "iframe", "object", "embed"]
+};
 function setupMarkdown() {
   if (!window.marked) return;
   const inlineMath = {
@@ -93,6 +108,10 @@ function setupMarkdown() {
     extensions: [blockMath, inlineMath, windowsPath]
   });
   if (window.DOMPurify) {
+    // PURIFY_OPTIONS 关掉了 ALLOW_DATA_ATTR，不把 data-file / data-path / data-remote 放进 ADD_ATTR（以免原文伪造）；
+    // 钩子里认出的本地路径与外链先记在 WeakMap，等 DOMPurify 净化掉不可信属性后再在 afterSanitizeAttributes 写回
+    /** @type {WeakMap<Element, { file?: string, path?: string, remote?: string }>} */
+    const pendingAttrs = new WeakMap();
     // 模型写「下载《x.docx》」时常把链接指向 sandbox:/、file:/// 或一个裸文件名——页面上没有这样的路。
     // 把文件名记在 data-file、原路记在 data-path 上，去掉 href；点击时先按原路取件，取不到再按这段对话的落脚处找同名件；找到即打开预览（见 13-files/15-refs.js）。
     DOMPurify.addHook("uponSanitizeAttribute", (node, data) => {
@@ -100,8 +119,7 @@ function setupMarkdown() {
       // 链接不要求扩展名也说不出个所以然的留着原样（页内锚点、邮件、网址）
       const name = localFileName(data.attrValue);
       if (!name) return;
-      node.setAttribute("data-file", name);
-      node.setAttribute("data-path", data.attrValue);
+      pendingAttrs.set(node, { file: name, path: data.attrValue });
       data.keepAttr = false;
     });
     // 正文里的一幅图，从不交给浏览器自己去取：模型写的路（相对、Windows 绝对、sandbox:/、认不出名字的）都记下来，由页面按这段对话的落脚处认，
@@ -109,6 +127,7 @@ function setupMarkdown() {
     // 这一步落在 beforeSanitizeAttributes，比逐属性那道钩子早：marked 会把带反斜杠的路编成 C:%5C…，DOMPurify 见协议不合法就把 src 整个丢掉，
     // 逐属性那道钩子根本收不到，Windows 绝对路径的图便只剩一个没有 src 的 img。srcset 也一样——浏览器会从它去取，一并收下
     DOMPurify.addHook("beforeSanitizeAttributes", node => {
+      pendingAttrs.delete(node);
       if (node.tagName === "SOURCE") {
         node.removeAttribute("src");
         node.removeAttribute("srcset");
@@ -140,17 +159,23 @@ function setupMarkdown() {
         return;
       }
       if (/^https?:\/\//i.test(value)) {
-        node.setAttribute("data-remote", value);
+        pendingAttrs.set(node, { remote: value });
         return;
       }
       // 图不要求扩展名：模型把要画的图写成「![图](chart)」时，照原样留着页面就去取本页的 /chart，落成破图。
       // 名字认不出的（空、./、#、以 / 收尾）也记下原路，走同一套兜底，不留 src。
       // 名字从原值取（localFileName 自己会解转义）：先解一遍再给它，plot%231.png 会被当成带片段的 plot
       const name = localFileName(value, true);
-      if (name) node.setAttribute("data-file", name);
-      node.setAttribute("data-path", value);
+      pendingAttrs.set(node, name ? { file: name, path: value } : { path: value });
     });
     DOMPurify.addHook("afterSanitizeAttributes", node => {
+      const attrs = pendingAttrs.get(node);
+      if (attrs) {
+        pendingAttrs.delete(node);
+        if (attrs.remote) node.setAttribute("data-remote", attrs.remote);
+        if (attrs.file) node.setAttribute("data-file", attrs.file);
+        if (attrs.path !== undefined) node.setAttribute("data-path", attrs.path);
+      }
       if (node.tagName === "A" && node.hasAttribute("href")) {
         node.setAttribute("target", "_blank");
         node.setAttribute("rel", "noopener noreferrer");

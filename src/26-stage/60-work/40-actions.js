@@ -726,8 +726,15 @@ function bindWork() {
     event.returnValue = "";
   });
   box.addEventListener("click", event => {
-    const target = /** @type {HTMLElement} */ (event.target),
-      newKind = /** @type {HTMLElement|null} */ (target.closest("[data-work-new]"));
+    const target = /** @type {HTMLElement} */ (event.target);
+    // 预览正文容器里的点击（含 Markdown/DOCX HTML）不冒泡触发工作区操作；仅放行程序画出的过期草稿对比按钮
+    if (target.closest("#fileViewerStage")) {
+      const stale = /** @type {HTMLElement|null} */ (target.closest("[data-work-stale]"));
+      if (stale?.closest(".change-diff > .work-table-actions") && workDrafts.has(work.tabs[work.active]?.path))
+        return void workStaleAction(/** @type {"edit"|"load"} */ (stale.dataset.workStale));
+      return;
+    }
+    const newKind = /** @type {HTMLElement|null} */ (target.closest("[data-work-new]"));
     if (newKind) return workStartCreate(workTargetCreateDir(), /** @type {"file"|"dir"} */ (newKind.dataset.workNew));
     if (target.closest("[data-work-refresh]")) return void workRefresh(true);
     const mode = /** @type {HTMLElement|null} */ (target.closest("[data-work-mode]"));
@@ -789,8 +796,9 @@ function bindWork() {
     if (file) return void workOpenPath(file.dataset.workFile, file, event.detail > 1);
   });
   box.addEventListener("dblclick", event => {
-    const target = /** @type {HTMLElement} */ (event.target),
-      file = /** @type {HTMLElement|null} */ (target.closest("[data-work-file]")),
+    const target = /** @type {HTMLElement} */ (event.target);
+    if (target.closest("#fileViewerStage")) return;
+    const file = /** @type {HTMLElement|null} */ (target.closest("[data-work-file]")),
       tab = /** @type {HTMLElement|null} */ (target.closest("[data-work-tab]"));
     if (file) workOpenPath(file.dataset.workFile, file, true);
     else if (tab) workPinTab(Number(tab.dataset.workTab));

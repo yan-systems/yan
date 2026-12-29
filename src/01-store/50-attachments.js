@@ -118,7 +118,7 @@ async function putAttachment(record, body = null, files = "", { onlyIfMissing = 
     if (scope !== bootstrap.store) throw new DOMException("存储位置已变化", "AbortError");
     return "disk";
   } catch (error) {
-    if (files && attachmentStoreMoved(error)) throw error;
+    if (attachmentStoreMoved(error)) throw error;
   }
   const data = record.data ?? (body ? await readFile(body, record.kind === "text" ? "text" : "data") : undefined),
     rawData = record.rawData ?? (body && record.kind === "text" ? await readFile(body, "data") : undefined);

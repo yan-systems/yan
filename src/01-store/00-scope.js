@@ -18,7 +18,14 @@ function resetRootScope() {
   rootScopeController = new AbortController();
   rootScopeRef = bootstrap.store;
   prev.abort(new DOMException("存储位置已变化", "AbortError"));
-  for (const hook of rootResetHooks) hook();
+  // 单个钩子抛错不能挡住其余领域的换根清理
+  for (const hook of rootResetHooks) {
+    try {
+      hook();
+    } catch (error) {
+      console.warn("换根清理钩子失败：", error);
+    }
+  }
 }
 // 兜住直接改写 bootstrap.store 的路径（如单测）：首次见到根只记下身份，之后引用变了才自动触发取消与清理
 function syncRootScope() {

@@ -472,7 +472,7 @@ function bindMcpEvents() {
     try {
       const name = form.querySelector('[data-f="name"]').value.trim();
       if (!name) throw Error(t("请填名称"));
-      if (name !== before && mcpUserConfigs()[name]) throw Error(t`已有名为「${name}」的服务`);
+      if (name !== before && Object.hasOwn(mcpUserConfigs(), name)) throw Error(t`已有名为「${name}」的服务`);
       const config = mcpUnmask(name, mcpFormConfig(form, mcpUserConfigs()[before]), mcpUserConfigs()[before]);
       // 改了名的留在原来的位置
       const servers = before
