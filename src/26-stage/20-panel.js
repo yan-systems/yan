@@ -212,7 +212,8 @@ function stageRenderMarkBtn() {
 // 在浏览器的收藏页里跑一段：body 里可用 bm(方法, ...参数)，跑完递回整棵收藏树
 /** @param {string} body */
 async function stageMarkDo(body) {
-  if (!stage.ws) throw Error(t("游目未连上"));
+  const ws = stage.ws;
+  if (!ws) throw Error(t("游目未连上"));
   const { browserContextId } = await stageSend("Target.createBrowserContext", { disposeOnDetach: true });
   stage.helperCtxs.add(browserContextId);
   try {
@@ -236,8 +237,12 @@ async function stageMarkDo(body) {
     stage.markTreeAt = Date.now();
     stageRenderMarkBtn();
   } finally {
-    stage.helperCtxs.delete(browserContextId);
-    void stageSend("Target.disposeBrowserContext", { browserContextId }).catch(() => {});
+    // 等浏览器把临时上下文和它的页彻底销毁后再移出屏蔽集，避免晚到的 targetInfoChanged 漏成标签并切走当前页
+    void stageSend("Target.disposeBrowserContext", { browserContextId })
+      .catch(() => {})
+      .finally(() => {
+        if (stage.ws === ws) stage.helperCtxs.delete(browserContextId);
+      });
   }
 }
 // 收藏签：头一行是这一页（收 / 已收可改可移除）；底下按夹分层，指着一条露「改 · 删」，改就地展开；签底「新夹」「整理…」（浏览器自己的收藏页）
