@@ -1579,7 +1579,16 @@ function pipesToShell(/** @type {string} */ text) {
 const HIDDEN = HIDDEN_COMMAND,
   SUDO_WORD = /(^|[\s;&|()<>])sudo(?=$|[\s;&|()<>])/i,
   HIDDEN_WHY = "不用编码或拼接的指令，直接写出来";
+const SCAN_CACHE = new WeakMap();
+function cachedOf(scanned, slot, compute) {
+  let entry = SCAN_CACHE.get(scanned);
+  if (!entry) SCAN_CACHE.set(scanned, (entry = Object.create(null)));
+  return slot in entry ? entry[slot] : (entry[slot] = compute());
+}
 function hasHiddenCommand(scanned, dotComments = false) {
+  return cachedOf(scanned, dotComments ? "hc1" : "hc0", () => hasHiddenCommandRaw(scanned, dotComments));
+}
+function hasHiddenCommandRaw(scanned, dotComments = false) {
   const spacing = /<#[\s\S]*?#>|(?:[^\S\r\n]|\x60\r?\n)+/y,
     name = /(?:Invoke-Expression|"Invoke-Expression"|'Invoke-Expression')(?![\w.-])/iy;
   let commentEnd = 0;
@@ -2188,19 +2197,21 @@ function guardWord(scanned, start, end) {
   return out;
 }
 function guardWords(scanned) {
-  const { syntax, quotes } = scanned,
-    words = [];
-  for (let i = 0; i < syntax.length; ) {
-    while (i < syntax.length && /[\s;|&<>()]/.test(syntax[i])) i++;
-    if (i >= syntax.length) break;
-    const start = i;
-    while (i < syntax.length && !/[\s;|&<>()]/.test(syntax[i])) {
-      if (quotes.has(i)) i = quotes.get(i) + 1;
-      else i++;
+  return cachedOf(scanned, "gw", () => {
+    const { syntax, quotes } = scanned,
+      words = [];
+    for (let i = 0; i < syntax.length; ) {
+      while (i < syntax.length && /[\s;|&<>()]/.test(syntax[i])) i++;
+      if (i >= syntax.length) break;
+      const start = i;
+      while (i < syntax.length && !/[\s;|&<>()]/.test(syntax[i])) {
+        if (quotes.has(i)) i = quotes.get(i) + 1;
+        else i++;
+      }
+      if (i > start) words.push(guardWord(scanned, start, i));
     }
-    if (i > start) words.push(guardWord(scanned, start, i));
-  }
-  return words;
+    return words;
+  });
 }
 function guardJoined(scanned) {
   return guardWords(scanned).join(" ");
@@ -2628,6 +2639,11 @@ function homeWordSpans(scanned) {
  *   调用方各有各的意图（外联分类要把 xargs 后面的程序认成指令、递归删那边要保住花括号变量），合到一处时都并进这个对象。
  */
 function commandInvocations(scanned, { keepHomeWords = false, parseXargs = false } = {}) {
+  return cachedOf(scanned, `ci${(keepHomeWords ? 1 : 0) | (parseXargs ? 2 : 0)}`, () =>
+    commandInvocationsRaw(scanned, { keepHomeWords, parseXargs })
+  );
+}
+function commandInvocationsRaw(scanned, { keepHomeWords = false, parseXargs = false } = {}) {
   // 只在取删除操作数时把花括号变量当一个词；另留执行范围的扫描，不抹掉内层指令。
   const words = keepHomeWords ? homeWordSpans(scanned) : scanned.quotes,
     argScan = words === scanned.quotes ? scanned : { ...scanned, quotes: words };
@@ -2693,14 +2709,7 @@ function commandInvocations(scanned, { keepHomeWords = false, parseXargs = false
           if (!starts.get(bodyAt + 1) && bodyAt + 1 <= quoteEnd) {
             // 双引号正文已被外层 Shell 解码过一轮（\$ \" \\ \` 与换行续行），
             // 内层要扫的是解码后的文本，原样截取会二次解释这些转义
-            const raw = scanned.text.slice(bodyAt + 1, quoteEnd),
-              // 双引号内按外层 Shell 的顺序从左到右解码一遍：\\ → \，
-              // \$ \" \` 还原，\<换行> 两个字符一起删掉（POSIX 续行）；
-              // 分遍替换会让已配对的 \\ 后半再吃掉换行，顺序换不得
-              body =
-                scanned.text[bodyAt] === "'"
-                  ? raw
-                  : raw.replace(/\\\\|\\([$`"])|\\\n/g, m => (m === "\\\\" ? "\\" : m[1] === "\n" ? "" : m[1])),
+            const body = decodeQuotedScript(scanned, bodyAt, quoteEnd),
               inner = shellText(body, bodyShell);
             for (const call of commandInvocations(inner, { keepHomeWords, parseXargs })) calls.push({ ...call, scan: inner });
           }
@@ -3397,6 +3406,11 @@ function blankInterpreterCode(scanned, calls, chars) {
 // 同一份扫描同时给出写标记与路径文本；-o 的实际参数只拆一次，不因写动词表或参数引号而漏过。
 /** @param {ReturnType<typeof shellText>} scanned */
 function scanWrites(scanned, strictWin = false, depth = 0) {
+  return depth === 0
+    ? cachedOf(scanned, strictWin ? "sw1" : "sw0", () => scanWritesRaw(scanned, strictWin, depth))
+    : scanWritesRaw(scanned, strictWin, depth);
+}
+function scanWritesRaw(scanned, strictWin = false, depth = 0) {
   const innerPaths = [];
   // 枚举是线性的，不做原文预筛：引号拼接与转义能把 g'c'c、-''o 藏出字面匹配
   const calls = commandInvocations(scanned);
@@ -3784,10 +3798,7 @@ function gitEscapeWhy(text, workdir, win, scanned = null) {
   // 按 win 选 path 的那一套：跨平台校验（Windows 上测 Linux、macOS 上测 Windows）都不能拿宿主的 path 去解析
   const api = win ? path.win32 : path.posix,
     root = win ? api.normalize(workdir).toLowerCase() : api.normalize(workdir).replace(/(?<=.)[\\/]+$/, ""),
-    inside = target => {
-      const relative = api.relative(root, target);
-      return !relative || (relative !== ".." && !relative.startsWith(`..${api.sep}`) && !api.isAbsolute(relative));
-    };
+    inside = target => insideUnder(api, root, target);
   const scan = scanned || shellText(String(text || ""), win ? "powershell" : "posix");
   /** 当前目录；cd 到静态看不出的地方（不带参数回家目录、带 shell 展开）后记那个写法，按出去了算 */
   let here = workdir,
@@ -5164,10 +5175,8 @@ function screenStoreCommand(command, root, workdir, { scan = null } = {}) {
     text = normalizeText(raw),
     decoded = normalizeText(decodedText),
     base = rootPath,
-    nearIn = value =>
-      value.includes(base) ||
-      /(^|[\s"'\\/])\.yan(?:[\\/]|["'\s]|$)/.test(value) ||
-      insideUnder(P, rootPath, normalizeLower(P.resolve(cleanWorkdir), P));
+    inRootWorkdir = insideUnder(P, rootPath, normalizeLower(P.resolve(cleanWorkdir), P)),
+    nearIn = value => value.includes(base) || /(^|[\s"'\\/])\.yan(?:[\\/]|["'\s]|$)/.test(value) || inRootWorkdir;
   const named = STORE_SECRETS.some(name => {
     const needle = name.toLowerCase();
     return text.includes(needle) || decoded.includes(needle);
