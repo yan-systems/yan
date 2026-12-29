@@ -388,8 +388,7 @@ function renderHelperPanel(fresh = false) {
     paintHelperTrail(run.lastElementChild, step, !blank, helperSeen.get(step.id));
   });
   // 只有内容真的长高时才贴底：350ms 计秒刷新不能把刚滚进 80px 内的读者拽回纸底
-  if (!fresh && helperFollow && status === "running" && stage.scrollHeight > prevScrollHeight)
-    stage.scrollTop = stage.scrollHeight;
+  if (!fresh && helperFollow && status === "running" && stage.scrollHeight > prevScrollHeight) stage.scrollTop = stage.scrollHeight;
   sampleHelperScroll(stage);
 }
 // 正文里那一步的签；所在的行迹收着、身子还没画（见 paintStack）就先画上

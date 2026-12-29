@@ -100,7 +100,10 @@ await evalJs(`__yanSave(); true`);
 const bgSavedAt = Date.now();
 while (
   Date.now() - bgSavedAt < 5000 &&
-  !(diskConv(bgReloadId)?.messages?.[1]?.status === "complete" && diskConv(bgReloadId)?.messages?.[1]?.steps?.some(s => s.bg?.state === "running"))
+  !(
+    diskConv(bgReloadId)?.messages?.[1]?.status === "complete" &&
+    diskConv(bgReloadId)?.messages?.[1]?.steps?.some(s => s.bg?.state === "running")
+  )
 )
   await sleep(100);
 await send("Page.navigate", { url: PAGE });
