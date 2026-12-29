@@ -41,3 +41,21 @@ test("日期写本地的年月日与星期", () => {
     day = `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
   assert.ok(system(chat, "main").includes(`今日${day}，周${"日一二三四五六"[date.getDay()]}。`));
 });
+
+test("行·旁注用工作目录版工具说明，不误用言的卷宗 brief", () => {
+  const sideTools = Object.fromEntries(
+    f.toolDefinitions(work, { lookup: true }).map(tool => [tool.function.name, tool.function.description])
+  );
+  assert.ok(sideTools.run_command.includes("在工作目录执行"));
+  assert.ok(!sideTools.run_command.includes("卷宗"));
+  assert.ok(!sideTools.list_files.includes("卷宗"));
+  const chatTools = Object.fromEntries(f.toolDefinitions(chat).map(tool => [tool.function.name, tool.function.description]));
+  assert.ok(chatTools.run_command.includes("卷宗"));
+});
+
+test("delegate 排除清单按当前已提供的 mainOnly 工具动态生成", () => {
+  const desc = f.toolDefinitions(work).find(tool => tool.function.name === "delegate").function.description;
+  assert.ok(!desc.includes("{{excluded}}"));
+  assert.ok(desc.includes("ask_user") && desc.includes("update_intent") && desc.includes("delegate、helper 除外"));
+  assert.ok(!desc.includes("generate_image"));
+});
