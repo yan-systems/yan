@@ -179,6 +179,28 @@ test("游目自己的浏览器：几项选择拼成整条，家当都在存储�
   assert.equal(browserOf(builtinConfig({}, root).args, home).dir, path.join(home, "浏览器"));
 });
 
+test("游目默认用自带内核：没选过浏览器时也走 chromium，并指到内核目录", () => {
+  const root = mkdtempSync(path.join(tmpdir(), "yan-root-")),
+    home = path.join(root, "游目"),
+    fallback = builtinConfig({}, root);
+  assert.equal(fallback.args[fallback.args.indexOf("--browser") + 1], "chromium");
+  assert.equal(fallback.env.PLAYWRIGHT_BROWSERS_PATH, path.join(home, "内核"));
+});
+
+test("游目设置：没选过浏览器时默认自带内核，设置行落在它上面", () => {
+  const f = load([
+    `setup: () => {
+       store.settings.stage = { enabled: true };
+       stageLoadHome = () => {};
+     }`,
+    "cfg: () => stageBuiltinConfig()",
+    "html: () => stageSettingsHtml()"
+  ]);
+  f.setup();
+  assert.equal(f.cfg().stage.browser, "chromium");
+  assert.match(f.html(), /data-stage-opt="browser" data-value="chromium" class="active"/);
+});
+
 test("下载目录里 Playwright 自己起名的过程文件放过一天就清，下载来的不动", () => {
   const dir = mkdtempSync(path.join(tmpdir(), "yan-out-")),
     old = new Date(Date.now() - 2 * 86400000),

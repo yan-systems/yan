@@ -6,7 +6,7 @@ When the model uses a browser-type MCP (such as playwright) to go online or test
 
 ## Setup
 
-The browser isn't set up in MCP but in **Settings → Browser**: turn on the browser panel, choose Edge, Chrome, or **Bundled Chromium**, and click **Install** on the **Driver** row. Yan starts a Playwright MCP server of its own, named 游目, which isn't listed in the MCP tab but can still be chosen in presets.
+The browser isn't set up in MCP but in **Settings → Browser**: turn on the browser panel. **Bundled Chromium** is the default — a standalone Chromium, the same on every machine; you can also choose Edge or Chrome to start a separate instance of what's installed. Click **Install** on the **Driver** row, and with Bundled Chromium also on the **Engine** row. Yan starts a Playwright MCP server of its own, named 游目, which isn't listed in the MCP tab but can still be chosen in presets.
 
 **On macOS, we recommend Bundled Chromium for the browser panel.** In end-to-end tests on an Apple silicon Mac, [headless Edge failed to produce rendering frames while Chrome worked in the same environment](https://github.com/yan-systems/yan/pull/109). This finding is specific to headless mode. The headless fallback for automatic search and page reading is separate from the panel and still tries locally installed Edge first; choosing Bundled Chromium does not change that.
 
