@@ -1,7 +1,19 @@
 // The real browser renders historical interruption differently from an actionable tail.
-import { connect, check, sleep, PAGE } from "./lib.mjs";
+import { readdirSync, readFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { connect, check, sleep, PAGE, CHATS } from "./lib.mjs";
 
 const { send, evalJs, waitFor, close } = await connect();
+const diskConv = id => {
+  const code = createHash("sha1").update(id).digest("hex").slice(0, 10),
+    file = readdirSync(CHATS).find(name => name.endsWith(`·${code}.json`));
+  if (!file) return null;
+  try {
+    return JSON.parse(readFileSync(`${CHATS}/${file}`, "utf8")).conversation;
+  } catch {
+    return null;
+  }
+};
 const T = "2026-01-01T00:00:00.000Z";
 const old = {
   id: "old",
@@ -86,6 +98,13 @@ try {
     "historical partial content and interruption metadata remain intact",
     await evalJs(`(m=>m.content==="Already written." && m.interruptedAt===${JSON.stringify(T)})(${state("current-chat")}.messages[1])`)
   );
+  await evalJs(`__yanSave(); true`);
+  let t = Date.now();
+  while (
+    Date.now() - t < 10000 &&
+    !(diskConv("current-chat")?.messages?.length === 4 && diskConv("current-chat")?.messages?.at(-1)?.status === "complete")
+  )
+    await sleep(100);
   await send("Page.reload", {});
   await waitFor(`!!${card("current")}`);
   got = await details("current");
