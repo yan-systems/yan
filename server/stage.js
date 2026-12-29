@@ -256,7 +256,7 @@ function savedName(name) {
  */
 function builtinConfig(stage, root) {
   const at = stageHome(root),
-    browser = BROWSERS.includes(String(stage?.browser)) ? String(stage.browser) : "msedge";
+    browser = BROWSERS.includes(String(stage?.browser)) ? String(stage.browser) : "chromium";
   return {
     command: process.execPath,
     args: [at.cli, "--browser", browser, "--user-data-dir", at.profile, "--output-dir", at.output],

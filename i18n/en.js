@@ -2227,8 +2227,8 @@ var YAN_EN = {
   "执事上网、测它做的网页时所用的浏览器，不另开一扇窗，画面收在言的右侧，看得见，也接得过手。":
     "The browser the agent uses to go online and test the pages it builds doesn't open a window of its own: it's shown on the right side of Yan, where you can watch it and take over.",
   开启: "Turning it on",
-  "设置 → 游目：打开游目，择一浏览器——Edge、Chrome 借本机所装另起一份，不扰日常浏览；本机皆无则选「自带内核」。首回在「驱动」一行点「安装」。登录、收藏与下载都存于存储位置的 `游目/` 目录，执事要看网页时自会把浏览器请起来。":
-    "Settings → Browser: turn it on and pick a browser. Edge and Chrome start a separate instance of the one installed on this machine, leaving your everyday browsing alone; if neither is installed, choose “Bundled Chromium”. The first time, click “Install” on the Driver row. Logins, bookmarks and downloads are kept in `游目/` in your storage location, and the browser starts by itself when the agent needs a web page.",
+  "设置 → 游目：打开游目，浏览器默认「自带内核」——独立的 Chromium，各机一个样；也可择 Edge、Chrome，借本机所装另起一份，不扰日常浏览。首回在「驱动」一行点「安装」，用自带内核的再在「内核」一行点「安装」。登录、收藏与下载都存于存储位置的 `游目/` 目录，执事要看网页时自会把浏览器请起来。":
+    "Settings → Browser: turn it on. Bundled Chromium is the default — a standalone Chromium, the same on every machine; you can also pick Edge or Chrome, which start a separate instance of the one installed on this machine and leave your everyday browsing alone. The first time, click “Install” on the Driver row, and with Bundled Chromium also on the Engine row. Logins, bookmarks and downloads are kept in `游目/` in your storage location, and the browser starts by itself when the agent needs a web page.",
   观与操: "Watching and taking over",
   "正文右上自页顶垂下一幅立轴，点之即开游目：画面可点、可滚、可打字，标签与浏览器同步，执事换到哪一页便跟到哪一页；网页弹的提示框、要选文件的窗也画在画面上，可直接作答。执事在网页上点哪儿、键入何处，那里落一笔朱。":
     "A hanging scroll drops from the top of the page at the top right of the chat; click it to open the browser. You can click, scroll and type in it; tabs stay in sync with the browser and follow whatever page the agent switches to. Dialogs a page pops up and file pickers are drawn in the view too, and you can answer them directly. Wherever the agent clicks or types, a red mark appears.",

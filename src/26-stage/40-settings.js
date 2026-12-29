@@ -9,7 +9,7 @@ function stageBuiltinConfig() {
   const s = store.settings.stage;
   if (!s?.enabled) return null;
   return {
-    stage: { browser: s.browser || "msedge" },
+    stage: { browser: s.browser || "chromium" },
     note: t("我说「打开浏览器」即指这个"),
     timeout: 60
   };
@@ -34,8 +34,8 @@ function stageSettingsHtml() {
   const s = store.settings.stage || {},
     at = stageHomeState,
     on = !!s.enabled,
-    browser = s.browser || "msedge",
-    browserLabel = STAGE_BROWSERS.find(([value]) => value === browser)?.[1] || "Edge",
+    browser = s.browser || "chromium",
+    browserLabel = STAGE_BROWSERS.find(([value]) => value === browser)?.[1] || t("自带内核"),
     // 选了本机没装的 Edge / Chrome
     missing = !!at && browser !== "chromium" && !at.browsers[browser],
     code = (/** @type {string} */ text) => `<code title="${escapeHtml(text)}">${escapeHtml(text)}</code>`,
@@ -128,7 +128,8 @@ async function stageInstall(what) {
     toast(what === "deps" ? t("驱动已安装") : t("内核已安装"));
     if (store.settings.stage?.enabled) stageSetOptions({});
     // 用自带内核的：新驱动要的内核版本常跟着变，旧的起不来——接着装上对应的那一版
-    if (what === "deps" && store.settings.stage?.browser === "chromium" && !stageHomeState?.browsers.chromium) next = "chromium";
+    if (what === "deps" && (store.settings.stage?.browser || "chromium") === "chromium" && !stageHomeState?.browsers.chromium)
+      next = "chromium";
   } catch (error) {
     toast(String(/** @type {any} */ (error).message || error).slice(0, 160), 6000);
   } finally {
