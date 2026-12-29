@@ -60,9 +60,9 @@ function load(t) {
       "node:fs",
       {
         ...fs,
-        createReadStream(p, ...args) {
+        createWriteStream(p, ...args) {
           if (path.basename(p) === "update.zip") hooks.stage();
-          return fs.createReadStream(p, ...args);
+          return fs.createWriteStream(p, ...args);
         }
       }
     ],

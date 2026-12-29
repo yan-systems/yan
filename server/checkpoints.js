@@ -252,8 +252,8 @@ module.exports = function createCheckpoints({ home, skip = () => [], deleted = (
     return hash;
   }
   // 一件文件：边读边算哈希边写进临时文件，读完按哈希归位（已有同样内容的就扔掉这份）
-  async function storeFile(store, abs) {
-    fs.mkdirSync(store.objects, { recursive: true });
+  async function storeFile(store, abs, ensureObjects = true) {
+    if (ensureObjects) fs.mkdirSync(store.objects, { recursive: true });
     const temp = path.join(store.objects, `.in-${process.pid}-${crypto.randomBytes(4).toString("hex")}`),
       hash = crypto.createHash("sha1");
     try {
@@ -300,10 +300,6 @@ module.exports = function createCheckpoints({ home, skip = () => [], deleted = (
     try {
       rootReal = physicalPath(rootAbs);
     } catch {}
-    const realOf = abs => {
-      const rel = path.relative(rootAbs, path.resolve(abs));
-      return rel ? path.join(rootReal, rel) : rootReal;
-    };
     const skipped = skip().map(dir => {
       try {
         return physicalPath(dir);
@@ -311,16 +307,15 @@ module.exports = function createCheckpoints({ home, skip = () => [], deleted = (
         return path.resolve(dir);
       }
     });
-    const isSkipped = abs => {
-      const literal = path.resolve(abs),
-        real = realOf(abs);
+    const isSkipped = (abs, real) => {
+      const literal = path.resolve(abs);
       return skipped.some(dir => same(dir, real) || same(dir, literal));
     };
     /** @param {boolean} sealed 这一层整棵被忽略、只为收图进来：除它以外一律记「不明」 */
-    const down = async (abs, rel, rules, sealed) => {
+    const down = async (abs, rel, real, rules, sealed) => {
       // 浏览的起点自己就是跳过的一处（工作目录选成了存储根本身）：整棵都不记——不这么判，
       // 「检查点/」「对话/」会被自己照进快照，退回时把它们当作新增删掉
-      if (isSkipped(abs)) return [];
+      if (isSkipped(abs, real)) return [];
       const own = rulesFor(abs, rel, rules, legacyGlobstar),
         entries = (await fs.promises.readdir(abs, { withFileTypes: true })).sort((a, b) =>
           a.name < b.name ? -1 : a.name > b.name ? 1 : 0
@@ -328,8 +323,9 @@ module.exports = function createCheckpoints({ home, skip = () => [], deleted = (
         items = [];
       for (const entry of entries) {
         const full = path.join(abs, entry.name),
+          fullReal = path.join(real, entry.name),
           sub = rel ? `${rel}/${entry.name}` : entry.name;
-        if (entry.isSymbolicLink() || isSkipped(full)) {
+        if (entry.isSymbolicLink() || isSkipped(full, fullReal)) {
           if (isIntent(sub)) items.push(["x", entry.name]);
           continue;
         }
@@ -351,7 +347,7 @@ module.exports = function createCheckpoints({ home, skip = () => [], deleted = (
           }
           let inner;
           try {
-            inner = await down(full, sub, own, reenter);
+            inner = await down(full, sub, fullReal, own, reenter);
           } catch {
             onUnreadable(sub);
             items.push(["x", entry.name]);
@@ -371,7 +367,7 @@ module.exports = function createCheckpoints({ home, skip = () => [], deleted = (
       }
       return items;
     };
-    return down(root, "", [], false);
+    return down(rootAbs, "", rootReal, [], false);
   }
   function readIndex(file) {
     const raw = readJsonFile(file, null),
@@ -391,7 +387,8 @@ module.exports = function createCheckpoints({ home, skip = () => [], deleted = (
         index = readIndex(store.index),
         next = Object.create(null);
       let files = 0,
-        read = 0;
+        read = 0,
+        objectsReady = false;
       const tree = await walk(store.full, async (abs, rel, name) => {
         let stat;
         try {
@@ -406,7 +403,8 @@ module.exports = function createCheckpoints({ home, skip = () => [], deleted = (
               ? seen[2]
               : "";
           if (!hash) {
-            hash = await storeFile(store, abs);
+            hash = await storeFile(store, abs, !objectsReady);
+            objectsReady = true;
             read += 1;
           }
           next[rel] = [stat.size, stat.mtimeMs, hash, stat.ctimeMs];
@@ -671,21 +669,61 @@ module.exports = function createCheckpoints({ home, skip = () => [], deleted = (
       const failed = [];
       let restored = 0,
         removed = 0;
-      // 先验要恢复的对象，再动工作目录；坏对象不能让本来还在的新增文件先消失。
+      // 先把对象单遍流式验算并落进临时文件，再动工作目录：既省去第二遍读盘与 SHA-1，
+      // 又能保证坏对象不会让本来还在的新增文件先消失。父目录暂被新增文件占用时退回只验哈希。
+      const stagedTemps = new Map();
+      const dropStaged = () => {
+        for (const temp of stagedTemps.values()) fs.rmSync(temp, { force: true });
+        stagedTemps.clear();
+      };
+      const stageObject = async (parent, change) => {
+        const temp = path.join(parent, `.yan-restore-${process.pid}-${crypto.randomBytes(8).toString("hex")}.tmp`),
+          hash = crypto.createHash("sha1");
+        try {
+          await pipeline(
+            fs.createReadStream(objectFile(store, change.hash)),
+            new Transform({
+              transform(chunk, _encoding, done) {
+                hash.update(chunk);
+                done(null, chunk);
+              }
+            }),
+            fs.createWriteStream(temp, { flags: "wx", mode: 0o600 })
+          );
+          if (hash.digest("hex") !== change.hash) throw Error("检查点文件对象内容与编号不符");
+          return temp;
+        } catch (error) {
+          fs.rmSync(temp, { force: true });
+          throw error;
+        }
+      };
       for (const change of changes) {
         if (!change.hash) continue;
         try {
-          if ((await fileHash(objectFile(store, change.hash))) !== change.hash) throw Error("检查点文件对象内容与编号不符");
+          const rel = change.path.replace(/\/$/, "");
+          let parent = "";
+          try {
+            parent = realParent(store.full, rel);
+          } catch {}
+          if (parent && fs.lstatSync(parent, { throwIfNoEntry: false })?.isDirectory()) {
+            stagedTemps.set(change, await stageObject(parent, change));
+          } else if ((await fileHash(objectFile(store, change.hash))) !== change.hash) {
+            throw Error("检查点文件对象内容与编号不符");
+          }
         } catch (error) {
           failed.push(`${change.path}：${errorText(error, 80)}`);
         }
       }
-      if (failed.length) return { restored, removed, failed };
+      if (failed.length) {
+        dropStaged();
+        return { restored, removed, failed };
+      }
       // 先删后补：文件被换成同名的夹（或反过来）时，占着那条路的先让开
       for (const change of [...changes.filter(c => c.kind === "added"), ...changes.filter(c => c.kind !== "added")]) {
         const rel = change.path.replace(/\/$/, ""),
           target = path.join(store.full, ...rel.split("/"));
-        let temp = "";
+        let temp = stagedTemps.get(change) || "";
+        stagedTemps.delete(change);
         try {
           if (change.kind === "added") {
             if (!assertRealParents(store.full, rel)) {
@@ -716,19 +754,7 @@ module.exports = function createCheckpoints({ home, skip = () => [], deleted = (
           } else {
             const parent = realParent(store.full, rel),
               stat = fs.lstatSync(target, { throwIfNoEntry: false });
-            temp = path.join(parent, `.yan-restore-${process.pid}-${crypto.randomBytes(8).toString("hex")}.tmp`);
-            const hash = crypto.createHash("sha1");
-            await pipeline(
-              fs.createReadStream(objectFile(store, change.hash)),
-              new Transform({
-                transform(chunk, _encoding, done) {
-                  hash.update(chunk);
-                  done(null, chunk);
-                }
-              }),
-              fs.createWriteStream(temp, { flags: "wx", mode: 0o600 })
-            );
-            if (hash.digest("hex") !== change.hash) throw Error("检查点文件对象内容与编号不符");
+            if (!temp) temp = await stageObject(parent, change);
             // 临时件已备好、原件还没让位：这一刻再核一次它，确认之后被改过就停，不覆盖
             if (!(await unchangedSince(target, change.was, change.hash, change.wasMode))) throw Error("确认之后这一件又改过，未覆盖");
             if (process.platform !== "win32") {

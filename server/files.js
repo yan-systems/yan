@@ -268,28 +268,33 @@ module.exports = function createFiles({ filesHome, playable, route = jsonRoute, 
     async body => {
       const dir = home(),
         kept = [];
-      let names;
+      let names,
+        removed = 0;
       const listNames = () => (names ??= fs.readdirSync(dir));
-      let removed = 0;
-      for (const value of Array.isArray(body.ids) ? body.ids : [body.id]) {
-        if (!ID.test(String(value || "")) || isReservedWinName(String(value))) continue;
-        const id = String(value);
-        await withIdLock(id, async () => {
-          // 锁内重查引用集合，防止等锁期间对话保存刚引用的附件被误删
-          if (referenced().has(id)) {
-            kept.push(id);
-            return;
-          }
-          // 锁内可能已有并发写入落了新原件，清掉旧缓存列表重列
+      // 去重排序后一次性拿齐锁：既防等锁期间并发保存刚引用的附件被误删，又把全库扫描从 N 次降为 1 次
+      const ids = [
+        ...new Set((Array.isArray(body.ids) ? body.ids : [body.id]).map(String).filter(id => ID.test(id) && !isReservedWinName(id)))
+      ].sort();
+      const withLocks = async (list, index, task) =>
+        index >= list.length ? task() : withIdLock(list[index], () => withLocks(list, index + 1, task));
+      if (ids.length)
+        await withLocks(ids, 0, async () => {
+          const refs = referenced();
+          // 锁内可能已有并发写入落了新原件，进临界区后清掉旧缓存列表
           names = undefined;
-          const raw = rawFileOf(dir, id, readMeta(dir, id), listNames);
-          if (raw) fs.rmSync(path.join(dir, raw), { force: true });
-          if (fs.existsSync(path.join(dir, `${id}.json`))) {
-            fs.rmSync(path.join(dir, `${id}.json`), { force: true });
-            removed += 1;
+          for (const id of ids) {
+            if (refs.has(id)) {
+              kept.push(id);
+              continue;
+            }
+            const raw = rawFileOf(dir, id, readMeta(dir, id), listNames);
+            if (raw) fs.rmSync(path.join(dir, raw), { force: true });
+            if (fs.existsSync(path.join(dir, `${id}.json`))) {
+              fs.rmSync(path.join(dir, `${id}.json`), { force: true });
+              removed += 1;
+            }
           }
         });
-      }
       return { removed, ...(kept.length ? { kept } : {}) };
     },
     error => `附件未能删除：${errorText(error, 200)}`

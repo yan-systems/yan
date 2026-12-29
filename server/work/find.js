@@ -105,9 +105,10 @@ module.exports = function createFind(work) {
         signal?.throwIfAborted();
         const entries = await fs.promises.readdir(dir, { withFileTypes: true }).catch(() => []);
         entries.sort((a, b) => a.name.localeCompare(b.name));
+        const pendingFiles = [];
         for (const entry of entries) {
           signal?.throwIfAborted();
-          if (out.length >= WORK_LIST_LIMIT) break;
+          if (out.length + pendingFiles.length >= WORK_LIST_LIMIT) break;
           const full = path.join(dir, entry.name),
             rel = path.relative(base, full).split(path.sep).join("/"),
             workRel = relPath(workdir, full);
@@ -121,13 +122,20 @@ module.exports = function createFind(work) {
             const skipped = WORK_SKIP.has(entry.name);
             if (!filter) out.push({ rel: `${rel}/`, line: `${rel}/${skipped && d < depth ? "\t未展开" : ""}` });
             if (!skipped) next.push(full);
-          } else if (!filter || filter.test(rel)) {
-            const size = await fs.promises
-              .stat(full)
-              .then(s => s.size)
-              .catch(() => 0);
-            out.push({ rel, line: `${rel}\t${size}` });
-          }
+          } else if (!filter || filter.test(rel)) pendingFiles.push({ full, rel });
+        }
+        for (let i = 0; i < pendingFiles.length; i += 16) {
+          signal?.throwIfAborted();
+          const batch = pendingFiles.slice(i, i + 16);
+          const sizes = await Promise.all(
+            batch.map(item =>
+              fs.promises
+                .stat(item.full)
+                .then(s => s.size)
+                .catch(() => 0)
+            )
+          );
+          batch.forEach((item, j) => out.push({ rel: item.rel, line: `${item.rel}\t${sizes[j]}` }));
         }
       }
       level = next;
@@ -261,6 +269,7 @@ module.exports = function createFind(work) {
         else unread += 1;
         return;
       }
+      if (isLiteral && !regex.test(decoded.text)) return;
       const lines = decoded.text.split(/\r?\n/);
       for (const i of matchLines(regex, lines, rel, limit - matches.length, isLiteral)) {
         filesHit.add(rel);

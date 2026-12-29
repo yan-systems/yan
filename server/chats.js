@@ -103,12 +103,17 @@ module.exports = function createChats({ chatsHome, route = jsonRoute, onDelete =
       if (!keep && skipped) continue;
       const dir = path.join(root, code);
       try {
-        for (const name of fs.readdirSync(dir)) {
+        const entries = fs.readdirSync(dir);
+        let remaining = entries.length;
+        for (const name of entries) {
           if (keep?.has(name.replace(/\.json$/, ""))) continue;
           const file = path.join(dir, name);
-          if (fs.statSync(file).mtimeMs < cutoff) fs.rmSync(file, { force: true });
+          if (fs.statSync(file).mtimeMs < cutoff) {
+            fs.rmSync(file, { force: true });
+            remaining -= 1;
+          }
         }
-        if (!fs.readdirSync(dir).length) fs.rmdirSync(dir);
+        if (!remaining) fs.rmdirSync(dir);
       } catch {}
     }
   }
@@ -153,10 +158,10 @@ module.exports = function createChats({ chatsHome, route = jsonRoute, onDelete =
     }
   }
   // 通常取最大保存时间（没有就是 0）；若只问有没有晚于 after 的版本，找到一份便够，没找到且有读不出的则不能下结论。
-  function savedAtOf(home, id, after = undefined) {
+  function savedAtOf(home, id, after = undefined, files = filesFor(home, id)) {
     let latest = 0,
       unreadable;
-    for (const name of filesFor(home, id))
+    for (const name of files)
       try {
         const match = /^\uFEFF?\{"言":"对话","version":\d+,"savedAt":(\d+)/.exec(conversationHead(path.join(home, name)));
         latest = Math.max(latest, match ? Number(match[1]) : readConversationFile(home, name).savedAt);
@@ -270,18 +275,21 @@ module.exports = function createChats({ chatsHome, route = jsonRoute, onDelete =
         name = fileNameFor(id, conversation.title);
       // 页面带着它上次与目录对齐时的时间戳（base）来写：目录里那份比它新，说明别处写过、这边手上的是旧的，
       // 整份写下去就把别处写的盖掉了。不写，把那份交回去，由页面并起来再写。不带 base 的（导入、测试）照写
-      if (body.base !== undefined && savedAtOf(home, id, Number(body.base) || 0) > (Number(body.base) || 0)) {
-        const current = filesFor(home, id)
-          .map(name => {
-            try {
-              return readConversationFile(home, name);
-            } catch {
-              return null;
-            }
-          })
-          .filter(Boolean)
-          .sort((a, b) => b.savedAt - a.savedAt)[0];
-        if (current) return sendJson(res, 409, { error: "这段对话已在别处更新", item: current });
+      if (body.base !== undefined) {
+        const existingFiles = filesFor(home, id);
+        if (savedAtOf(home, id, Number(body.base) || 0, existingFiles) > (Number(body.base) || 0)) {
+          const current = existingFiles
+            .map(name => {
+              try {
+                return readConversationFile(home, name);
+              } catch {
+                return null;
+              }
+            })
+            .filter(Boolean)
+            .sort((a, b) => b.savedAt - a.savedAt)[0];
+          if (current) return sendJson(res, 409, { error: "这段对话已在别处更新", item: current });
+        }
       }
       // 删了以后又存：保存时刻晚于墓碑才撤墓碑；不晚于墓碑的是迟到的旧保存，不写
       const tombstones = readTombstones(home);
@@ -312,14 +320,15 @@ module.exports = function createChats({ chatsHome, route = jsonRoute, onDelete =
       const home = ensureDir(body.root);
       // 补删按原删除时刻（at）裁定：磁盘版本若更晚就原样保留，不动文件、行迹、墓碑，也不触发检查点清理。
       // 与 handleSave 一样，只把晚于删除的保存认作新版本。
-      const at = Math.min(Number(body.at) || Date.now(), Date.now());
-      if (savedAtOf(home, id, at) > at) return { removed: 0, kept: true };
+      const at = Math.min(Number(body.at) || Date.now(), Date.now()),
+        existingFiles = filesFor(home, id);
+      if (savedAtOf(home, id, at, existingFiles) > at) return { removed: 0, kept: true };
       // 先提交删除记录，才破坏正文与行迹。记录写失败时原件必须原样留着。
       const tombstones = readTombstones(home);
       const prevAt = Object.hasOwn(tombstones, id) ? Number(tombstones[id]) || 0 : 0;
       writeTombstones(home, { ...tombstones, [id]: Math.max(at, prevAt) });
       let removed = 0;
-      for (const name of filesFor(home, id)) {
+      for (const name of existingFiles) {
         fs.rmSync(path.join(home, name), { force: true });
         removed += 1;
       }
@@ -456,7 +465,18 @@ module.exports = function createChats({ chatsHome, route = jsonRoute, onDelete =
         if (!item || typeof item !== "object") continue;
         for (const list of [item.attachments, item.cold?.files])
           if (Array.isArray(list)) for (const attachment of list) if (attachment?.id) ids.add(String(attachment.id));
-        for (const child of Object.values(item)) if (child && typeof child === "object") pending.push(child);
+        if (Array.isArray(item)) {
+          for (let i = 0; i < item.length; i++) {
+            const child = item[i];
+            if (child && typeof child === "object") pending.push(child);
+          }
+        } else {
+          for (const key in item) {
+            if (!Object.hasOwn(item, key)) continue;
+            const child = item[key];
+            if (child && typeof child === "object") pending.push(child);
+          }
+        }
       }
     }
     return ids;

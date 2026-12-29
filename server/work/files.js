@@ -32,7 +32,7 @@ module.exports = function createFiles(work) {
   // 锁按实际目标认。排队期间链接或父目录改了，旧的门禁与锁不再代表当前目标。
   async function lockTarget(workdir, body, file, signal) {
     const original = await canonicalPath(file);
-    const release = await lockFile(original, signal);
+    const release = await lockFile(original, signal, { canonical: true });
     const verify = async () => {
       signal.throwIfAborted();
       const checked = await targetOf(workdir, { ...body, path: file }, { write: true });
@@ -234,8 +234,12 @@ module.exports = function createFiles(work) {
         crlf = source.includes("\r\n") && !oldText.includes("\r\n") && (!oldText.includes("\n") || !source.includes(oldText));
       const needle = crlf ? oldText.replace(/\r?\n/g, "\r\n") : oldText,
         replacement = crlf ? newText.replace(/\r?\n/g, "\r\n") : newText;
-      let count = 0;
-      for (let at = source.indexOf(needle); at >= 0; at = source.indexOf(needle, at + needle.length)) count += 1;
+      let count = 0,
+        firstAt = -1;
+      for (let at = source.indexOf(needle); at >= 0; at = source.indexOf(needle, at + needle.length)) {
+        if (firstAt < 0) firstAt = at;
+        count += 1;
+      }
       if (!count) {
         // 多半是手里的原文旧了（指令或别处改过这个文件）：把文件里最像的位置附近几行附上，不必先从头读文件
         const near = nearestPassage(source, oldText);
@@ -272,7 +276,8 @@ module.exports = function createFiles(work) {
         const now = await fs.promises.readFile(file).catch(() => null);
         return { stale: true, path: shownPath(workdir, file), sig: now ? fingerprint(now) : "", missing: !now };
       }
-      const line = source.slice(0, source.indexOf(needle)).split(/\r?\n/).length;
+      let line = 1;
+      for (let at = source.indexOf("\n"); at >= 0 && at < firstAt; at = source.indexOf("\n", at + 1)) line += 1;
       // 读过之后被别人改过、要改的这段原文却还对得上：照改（原文比对已兜住这一处），捎回改前的指纹，页面据此说是谁动过、别处的现状它没看过
       return {
         path: shownPath(workdir, file),

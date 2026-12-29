@@ -29,6 +29,7 @@ Remove-Item Env:YAN_COMMAND
 $__yanOk = $true
 . $__yan
 if ($LASTEXITCODE) { exit $LASTEXITCODE } elseif (-not $__yanOk -and -not ($Error.Count -and "$($Error[0].FullyQualifiedErrorId)" -like 'NativeCommandError*')) { exit 1 }`;
+const ENCODED_PS_WRAPPER = process.platform === "win32" ? encodePowerShell(POWERSHELL_WRAPPER) : "";
 const WORK_OUTPUT_LIMIT = 20000;
 // 交给模型的输出：stderr 里 PowerShell 的 CLIXML 还原成字，终端的颜色控制符（pytest、PowerShell 7 的报错都会带）去掉，过长的留尾
 const ANSI = /\x1b\[[0-9;?]*[A-Za-z]/g;
@@ -108,7 +109,7 @@ module.exports = function createShell({ toolEnv }) {
     const win = process.platform === "win32",
       macBox = MAC_SEATBELT && boxed && seatbelt && process.platform === "darwin";
     const args = win
-      ? ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand", encodePowerShell(POWERSHELL_WRAPPER)]
+      ? ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand", ENCODED_PS_WRAPPER]
       : macBox
         ? ["-p", macSeatbeltProfile(cwd), "/bin/sh", "-c", command]
         : ["-c", command];
@@ -391,8 +392,11 @@ module.exports = function createShell({ toolEnv }) {
   async function backgroundReport(job, waitMs, res, watchSeq = 0, delivery = "") {
     const start = Date.now(),
       until = start + waitMs;
-    while (!res?.destroyed && Date.now() < until && job.exitCode === null && Date.now() - Math.max(job.grew, start) < 1500)
-      await new Promise(resolve => setTimeout(resolve, 200));
+    while (!res?.destroyed && Date.now() < until && job.exitCode === null && Date.now() - Math.max(job.grew, start) < 1500) {
+      let timer;
+      await Promise.race([job.ended, new Promise(resolve => (timer = setTimeout(resolve, 200)))]);
+      clearTimeout(timer);
+    }
     if (res && job.reporting && !res.destroyed) {
       let close;
       const closed = new Promise(resolve => (close = resolve));

@@ -139,10 +139,7 @@ module.exports = function createWork({
     try {
       if (!fs.existsSync(renamed) && fs.existsSync(legacy)) {
         try {
-          await fs.promises.link(legacy, renamed).catch(error => {
-            if (!["EPERM", "ENOTSUP", "EOPNOTSUPP", "EXDEV", "ENOSYS"].includes(error.code)) throw error;
-            return fs.promises.copyFile(legacy, renamed, fs.constants.COPYFILE_EXCL);
-          });
+          await createArchive.linkNoOverwrite(legacy, renamed);
           await fs.promises.unlink(legacy);
         } catch {}
       }

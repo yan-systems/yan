@@ -19,35 +19,35 @@ const CONTENT_DECODERS = new Map([
 ]);
 // 超出 Unicode 范围的实体（&#99999999;）fromCodePoint 会抛错，整页就读不成：换成替换符
 const codePoint = n => (n >= 0 && n <= 0x10ffff ? String.fromCodePoint(n) : "�");
+const HTML_ENTITIES = Object.assign(Object.create(null), {
+  amp: "&",
+  lt: "<",
+  gt: ">",
+  quot: '"',
+  apos: "'",
+  nbsp: " ",
+  ensp: " ",
+  emsp: " ",
+  thinsp: " ",
+  hellip: "…",
+  mdash: "—",
+  ndash: "–",
+  middot: "·",
+  laquo: "«",
+  raquo: "»",
+  ldquo: "“",
+  rdquo: "”",
+  lsquo: "‘",
+  rsquo: "’",
+  copy: "©"
+});
 function decodeEntities(value) {
   return String(value)
     .replace(/&#(\d+);/g, (_, n) => codePoint(Number(n)))
     .replace(/&#x([0-9a-f]+);/gi, (_, h) => codePoint(parseInt(h, 16)))
     .replace(
       /&(amp|lt|gt|quot|apos|nbsp|ensp|emsp|thinsp|hellip|mdash|ndash|middot|laquo|raquo|ldquo|rdquo|lsquo|rsquo|copy);/g,
-      (_, e) =>
-        ({
-          amp: "&",
-          lt: "<",
-          gt: ">",
-          quot: '"',
-          apos: "'",
-          nbsp: " ",
-          ensp: " ",
-          emsp: " ",
-          thinsp: " ",
-          hellip: "…",
-          mdash: "—",
-          ndash: "–",
-          middot: "·",
-          laquo: "«",
-          raquo: "»",
-          ldquo: "“",
-          rdquo: "”",
-          lsquo: "‘",
-          rsquo: "’",
-          copy: "©"
-        })[e]
+      (_, e) => HTML_ENTITIES[e]
     );
 }
 function stripTags(value) {
@@ -64,18 +64,15 @@ function readTagName(source, start) {
   while (end < source.length && /[a-z0-9]/i.test(source[end])) end++;
   return { name: source.slice(start, end).toLowerCase(), end };
 }
-function findCloseTag(lower, name, from) {
-  const needle = `</${name}`;
-  let at = from;
-  while ((at = lower.indexOf(needle, at)) >= 0) {
-    const after = lower[at + needle.length];
-    if (!after || after === ">" || /\s/.test(after)) {
-      const gt = lower.indexOf(">", at + needle.length);
-      return { start: at, end: gt >= 0 ? gt + 1 : lower.length };
-    }
-    at += needle.length;
-  }
-  return null;
+const CLOSE_TAG_RES = new Map();
+function findCloseTag(html, name, from) {
+  let re = CLOSE_TAG_RES.get(name);
+  if (!re) CLOSE_TAG_RES.set(name, (re = new RegExp(`</${name}(?=[\\s>]|$)`, "gi")));
+  re.lastIndex = from;
+  const match = re.exec(html);
+  if (!match) return null;
+  const gt = html.indexOf(">", match.index + name.length + 2);
+  return { start: match.index, end: gt >= 0 ? gt + 1 : html.length };
 }
 function stripCommentsLinear(html) {
   let out = "",
@@ -90,7 +87,6 @@ function stripCommentsLinear(html) {
   }
 }
 function replaceTagBlocks(html, tagSet, replacer) {
-  const lower = html.toLowerCase();
   let out = "",
     at = 0;
   while (at < html.length) {
@@ -101,7 +97,7 @@ function replaceTagBlocks(html, tagSet, replacer) {
       at = lt + 1;
       continue;
     }
-    const { name, end } = readTagName(lower, lt + 1);
+    const { name, end } = readTagName(html, lt + 1);
     const next = html[end];
     if (!name || !tagSet.has(name) || (next && next !== ">" && next !== "/" && !/\s/.test(next))) {
       out += html.slice(at, lt + 1);
@@ -115,7 +111,7 @@ function replaceTagBlocks(html, tagSet, replacer) {
       at = gt + 1;
       continue;
     }
-    const close = findCloseTag(lower, name, gt + 1);
+    const close = findCloseTag(html, name, gt + 1);
     if (!close) return out + html.slice(at, lt) + replacer(name, html.slice(gt + 1));
     out += html.slice(at, lt) + replacer(name, html.slice(gt + 1, close.start));
     at = close.end;
@@ -123,12 +119,11 @@ function replaceTagBlocks(html, tagSet, replacer) {
   return out;
 }
 function firstTagBlock(html, tagSet) {
-  const lower = html.toLowerCase();
   let at = 0;
   while (at < html.length) {
     const lt = html.indexOf("<", at);
     if (lt < 0) return "";
-    const { name, end } = readTagName(lower, lt + 1);
+    const { name, end } = readTagName(html, lt + 1);
     const next = html[end];
     if (!name || !tagSet.has(name) || (next && next !== ">" && next !== "/" && !/\s/.test(next))) {
       at = lt + 1;
@@ -136,7 +131,7 @@ function firstTagBlock(html, tagSet) {
     }
     const gt = html.indexOf(">", end);
     if (gt < 0) return "";
-    const close = findCloseTag(lower, name, gt + 1);
+    const close = findCloseTag(html, name, gt + 1);
     return close ? html.slice(gt + 1, close.start) : html.slice(gt + 1);
   }
   return "";

@@ -211,7 +211,7 @@ module.exports = function createStore({
   // 把 from 目录里的东西逐层拷进 to：已有的同名文件不覆盖（新根里的为准），返回拷了几个文件、哪些正被占用没拷。skip 里的名字（只看顶层）不拷。
   // 不用 fs.cpSync：Node 22 在 Windows 上拿它拷中文路径会把目录名拷成乱码、进程随之崩掉。
   // 只允许游目被占用的文件跳过：核心数据复制失败时不提交迁移。
-  function copyInto(from, to, skip = new Set()) {
+  function copyInto(from, to, skip = new Set(), fresh = false) {
     const busy = [],
       links = [];
     if (!from || !fs.existsSync(from) || keyOfPath(path.resolve(from)) === keyOfPath(path.resolve(to))) return { count: 0, busy, links };
@@ -224,9 +224,9 @@ module.exports = function createStore({
         const a = path.join(source, entry.name),
           b = path.join(target, entry.name);
         if (entry.isDirectory()) walk(a, b, false);
-        else if (entry.isFile() && !fs.existsSync(b))
+        else if (entry.isFile() && (fresh || !fs.existsSync(b)))
           try {
-            fs.copyFileSync(a, b);
+            fs.copyFileSync(a, b, fresh ? fs.constants.COPYFILE_EXCL : 0);
             count += 1;
           } catch (error) {
             const relative = path.relative(from, a);
@@ -291,7 +291,7 @@ module.exports = function createStore({
           const stage = fs.mkdtempSync(path.join(path.dirname(next), ".yan-move-"));
           try {
             // 环境不拷：虚拟环境里记着绝对路径，搬过去就坏了；到新处重新准备
-            ({ busy: locked, links: skippedLinks } = copyInto(root, stage, new Set(["位置.json", "环境"])));
+            ({ busy: locked, links: skippedLinks } = copyInto(root, stage, new Set(["位置.json", "环境"]), true));
             if (fs.existsSync(next)) fs.rmdirSync(next);
             fs.renameSync(stage, next);
             copiedRoot = next;
