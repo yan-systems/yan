@@ -42,6 +42,16 @@ function mcpConfigs() {
 function mcpActiveConfigs() {
   return Object.fromEntries(Object.entries(mcpConfigs()).filter(([, config]) => !config.disabled));
 }
+let cachedMcpBaseRaw = "",
+  cachedMcpBase = null;
+function mcpBaseSnapshot() {
+  if (!configBase) return null;
+  if (configBase === cachedMcpBaseRaw) return cachedMcpBase;
+  cachedMcpBaseRaw = configBase;
+  const settings = JSON.parse(configBase).settings;
+  cachedMcpBase = settings ? { mcpServers: JSON.stringify(settings.mcpServers || {}), stage: JSON.stringify(settings.stage || {}) } : null;
+  return cachedMcpBase;
+}
 // 配置变了（或还没拉过）就去桥接那头拉一遍；发请求前先等它，头一问就带得上。restart 里的服务断开重连
 function mcpReady(restart = []) {
   const servers = mcpActiveConfigs(),
@@ -62,12 +72,12 @@ function mcpReady(restart = []) {
   // 修改设置后先确认正本写入，再让共享服务池按新清单连接；未改设置的查询不额外写盘。
   const scope = bootstrap.store;
   const list = () => storeBridge("/api/mcp/list", { servers, restart, partial: true }, AbortSignal.timeout(90000));
-  const base = configBase ? JSON.parse(configBase).settings : null;
+  const base = mcpBaseSnapshot();
   const needsSave =
     bootstrap.store?.root &&
     (!base ||
-      JSON.stringify(base.mcpServers || {}) !== JSON.stringify(store.settings.mcpServers || {}) ||
-      JSON.stringify(base.stage || {}) !== JSON.stringify(store.settings.stage || {}));
+      base.mcpServers !== JSON.stringify(store.settings.mcpServers || {}) ||
+      base.stage !== JSON.stringify(store.settings.stage || {}));
   const pending = needsSave
     ? flushConfig().then(saved => {
         if (!isRootCurrent(scope) || !saved || key !== JSON.stringify(mcpActiveConfigs()))
@@ -163,20 +173,23 @@ function planMcpRegister() {
   );
   lazy.push(...overflow);
   /** @type {Map<string, string|undefined>} 名字 → 身份：装进去的每一件 */
-  const tools = new Map();
+  const tools = new Map(),
+    /** @type {Tool[]} 构造好的内联工具，供 registerMcpTools 直接复用 */
+    entries = [];
   for (const { server, specs } of inline) {
     if (overflow.includes(server)) continue;
     for (const spec of specs) {
       const tool = mcpInlineTool(server, spec);
       // 极少见的剩余哈希撞名也不覆盖已登记的工具；执行时另核对本答拿到的身份。
-      if (!tools.has(tool.name)) tools.set(tool.name, tool.mcpIdentity);
+      if (!tools.has(tool.name)) {
+        tools.set(tool.name, tool.mcpIdentity);
+        entries.push(tool);
+      }
     }
   }
-  if (lazy.length) {
-    const identity = mcpLazyIdentity(lazy);
-    MCP_LAZY_TOOLS.forEach(tool => tools.set(tool.name, identity));
-  }
-  return { inline, lazy, overflow, tools };
+  const lazyIdentity = lazy.length ? mcpLazyIdentity(lazy) : "";
+  if (lazy.length) MCP_LAZY_TOOLS.forEach(tool => tools.set(tool.name, lazyIdentity));
+  return { inline, lazy, overflow, tools, entries, lazyIdentity };
 }
 // 现在装安不安全：已登记的每一件 MCP 工具，新表里都还在、身份也一样。
 // 有一件要删或要换身份就不安全——进行中的那一答还拿着旧的那份（见 00-registry.js 的 toolAccessDenied），
@@ -196,18 +209,8 @@ function registerMcpTools({ plan = planMcpRegister() } = {}) {
   for (const [name, tool] of TOOLS) if (tool.mcp) TOOLS.delete(name);
   mcp.lazy = plan.lazy;
   mcp.overflow = plan.overflow;
-  for (const { server, specs } of plan.inline) {
-    if (plan.overflow.includes(server)) continue;
-    for (const spec of specs) {
-      const tool = mcpInlineTool(server, spec);
-      if (TOOLS.has(tool.name)) continue;
-      defineTool(tool);
-    }
-  }
-  if (mcp.lazy.length) {
-    const identity = mcpLazyIdentity(mcp.lazy);
-    MCP_LAZY_TOOLS.forEach(tool => defineTool({ ...tool, mcpIdentity: identity }));
-  }
+  for (const tool of plan.entries) defineTool(tool);
+  if (mcp.lazy.length) MCP_LAZY_TOOLS.forEach(tool => defineTool({ ...tool, mcpIdentity: plan.lazyIdentity }));
   // 整张表重建后再同步，免得仍可用的工具闪成「跳过」。
   if (pendingApprovals.size) renderApprovalBar();
   // 接没接浏览器类的服务，定顶栏那枚看台小屏挂不挂

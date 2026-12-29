@@ -207,9 +207,61 @@ function intentDependents(intent, id) {
     ...(parent && intent.nodes[parent] && intentTops(intent, parent).includes(id) ? [parent] : [])
   ];
 }
+/**
+ * 一次扫出 live 节点的邻接索引（子项、写明前提、收口项、反向依赖与根），把图遍历与判定从 O(V³) 降到 O(V+E)
+ * @param {Intent} intent
+ */
+function intentIndex(intent) {
+  const gone = new Map();
+  const isGone = id => {
+    if (gone.has(id)) return gone.get(id);
+    const hit = intentGone(intent, id);
+    gone.set(id, hit);
+    return hit;
+  };
+  /** @type {Map<string, string[]>} */
+  const children = new Map(),
+    /** @type {Map<string, string[]>} */
+    writtenNeedsMap = new Map(),
+    /** @type {Map<string, string[]>} */
+    tops = new Map(),
+    /** @type {Map<string, string[]>} */
+    dependents = new Map();
+  const ids = Object.keys(intent.nodes);
+  for (const id of ids) {
+    if (isGone(id)) continue;
+    const node = intent.nodes[id];
+    if (!node.keep && node.in) {
+      let list = children.get(node.in);
+      if (!list) children.set(node.in, (list = []));
+      list.push(id);
+    }
+    const needs = (node.needs || []).filter(k => !isGone(k));
+    writtenNeedsMap.set(id, needs);
+    for (const need of needs) {
+      let list = dependents.get(need);
+      if (!list) dependents.set(need, (list = []));
+      list.push(id);
+    }
+  }
+  for (const [parent, kids] of children) {
+    const neededBySibling = new Set();
+    for (const other of kids) for (const need of writtenNeedsMap.get(other) || []) neededBySibling.add(need);
+    const head = kids.filter(k => !neededBySibling.has(k));
+    tops.set(parent, head);
+    if (intent.nodes[parent])
+      for (const k of head) {
+        let list = dependents.get(k);
+        if (!list) dependents.set(k, (list = []));
+        list.push(parent);
+      }
+  }
+  const roots = ids.filter(id => !intent.nodes[id].keep && !isGone(id) && !dependents.get(id)?.length);
+  return { isGone, children, writtenNeeds: writtenNeedsMap, tops, dependents, roots };
+}
 /** 根：没弃、也没有谁以它为前提的——一件活最终要立住的结论（模块里的总有模块等着，根只在全局）；守不算 @param {Intent} intent */
 function intentRoots(intent) {
-  return Object.keys(intent.nodes).filter(id => !intent.nodes[id].keep && !intentGone(intent, id) && !intentDependents(intent, id).length);
+  return intentIndex(intent).roots;
 }
 /**
  * 了结的各项：立住了的根走得到、没立住的根走不到的。属模块的守随模块了结，全局的守不了结。
@@ -219,16 +271,18 @@ function intentRoots(intent) {
  * @returns {Set<string>}
  */
 function intentClosed(intent, before) {
+  const index = intentIndex(intent);
   const walk = (start, into) => {
     if (into.has(start) || !Object.hasOwn(intent.nodes, start)) return into;
     into.add(start);
-    for (const need of liveNeeds(intent, start)) walk(need, into);
+    for (const need of index.writtenNeeds.get(start) || []) walk(need, into);
+    for (const need of index.tops.get(start) || []) walk(need, into);
     return into;
   };
   const opened = new Set(),
     settled = new Set();
   const holds = intentEvaluator(intent, {}, new Set(), true);
-  for (const id of intentRoots(intent)) walk(id, holds(id) ? settled : opened);
+  for (const id of index.roots) walk(id, holds(id) ? settled : opened);
   const closed = new Set([...settled].filter(id => !opened.has(id)));
   for (const id of Object.keys(intent.nodes)) if (intent.nodes[id].keep && closed.has(intent.nodes[id].in)) closed.add(id);
   return before ? new Set([...closed].filter(id => before.has(id))) : closed;
@@ -471,7 +525,7 @@ function intentRetryBatch(intent, prior, items) {
  * @param {Intent} intent 此刻的图
  * @param {any} raw 模型给的 nodes
  * @param {string|null} [workdir] 凭据里的路径据此写成相对的
- * @returns {{ ops: IntentOp[], problems: string[], tidied: [string, string][] }} tidied：照规矩改写过的名字（原样 → 改后），回给模型时说一声
+ * @returns {{ ops: IntentOp[], problems: string[], tidied: [string, string][], trial?: Intent }} tidied：照规矩改写过的名字（原样 → 改后），回给模型时说一声
  */
 function normalizeIntentOps(intent, raw, workdir = "") {
   const problems = [],
@@ -624,19 +678,20 @@ function normalizeIntentOps(intent, raw, workdir = "") {
     problems.push(
       t`一张图是几项结论连成的，只有一项不必立：一答之内做得完的活用不着图。真是跨多答的长活，把它要先立住的几项一并写上（needs 或 in）`
     );
+  // 前提照这一批改完的算；此刻取不到指纹，凭据变没变不在此判。邻接索引与求值器只建一次
+  const trialIndex = intentIndex(trial),
+    holds = intentEvaluator(trial);
   for (const op of ops) {
     const id = intentOpId(op),
       node = trial.nodes[id];
     if (!node || op.remove) continue;
-    if (op.root && intentDependents(trial, id).length)
-      problems.push(t`${id} 是 ${intentDependents(trial, id).join("、")} 的前提，不是根：根是没有谁以它为前提的`);
+    const deps = trialIndex.dependents.get(id) || [];
+    if (op.root && deps.length) problems.push(t`${id} 是 ${deps.join("、")} 的前提，不是根：根是没有谁以它为前提的`);
     if (op.state !== "done" || node.keep) continue;
-    // 前提照这一批改完的算；此刻取不到指纹，凭据变没变不在此判
-    const holds = intentEvaluator(trial),
-      written = writtenNeeds(trial, id),
+    const written = trialIndex.writtenNeeds.get(id) || [],
       stuck = [
         ...(node.any && written.length && written.some(holds) ? [] : written.filter(k => !holds(k))),
-        ...intentTops(trial, id).filter(k => !holds(k))
+        ...(trialIndex.tops.get(id) || []).filter(k => !holds(k))
       ];
     if (stuck.length)
       problems.push(
@@ -654,7 +709,7 @@ function normalizeIntentOps(intent, raw, workdir = "") {
   const live = alive(trial).length;
   if (live > INTENT_LIMIT && live > alive(intent).length)
     problems.push(t`图里的项不宜多于 ${INTENT_LIMIT} 项（此刻 ${live}）：一项是值得单独判的结论，不是每一步动作；细的并进上一级`);
-  return { ops, problems, tidied: [...tidied] };
+  return { ops, problems, tidied: [...tidied], trial };
 }
 /**
  * 这一批里要重记凭据的：标成立、标假定的；守改了钩子的也算——钩子挂的测试不记指纹，撤了钩子它就转收尾重查，得先记下一笔「过」才比得出
@@ -662,9 +717,9 @@ function normalizeIntentOps(intent, raw, workdir = "") {
  */
 const intentReseals = (op, node) =>
   !!node && !op.remove && (SEALED.has(op.state || "") || (op.on !== undefined && !!node.keep && SEALED.has(node.state)));
-/** 这一批要重记凭据的各项挂的凭据：写之前取一回指纹记下 @param {Intent} intent @param {IntentOp[]} ops */
-function intentSealing(intent, ops) {
-  const trial = applyIntentOps(intent, ops);
+/** 这一批要重记凭据的各项挂的凭据：写之前取一回指纹记下 @param {Intent} intent @param {IntentOp[]} ops @param {Intent|null} [prepared] */
+function intentSealing(intent, ops, prepared = null) {
+  const trial = prepared || applyIntentOps(intent, ops);
   return [
     ...new Set(
       ops.flatMap(op => {
