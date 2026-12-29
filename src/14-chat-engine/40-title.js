@@ -4,6 +4,11 @@
 // titled 只在标题真正写入后才置真：临时的网络错误不该让这段对话从此再也拟不上题，之后几答收尾时会再试（最多三次）
 const titlingIds = new Set(),
   titleRetries = new Set();
+// 换根后旧根的拟题请求即使还在途，也不该一直占着这两个登记：页面级的登记随换根清空
+onRootReset(() => {
+  titlingIds.clear();
+  titleRetries.clear();
+});
 /** @param {Conversation} conversation 用户亲手改过题（拟题期间也可能改，收尾前得再看一眼） */
 const renamedByHand = conversation => conversation.titleAuto === false;
 /**
@@ -23,6 +28,7 @@ async function maybeAutoTitle(conversation, profile) {
   const first = conversation.messages.find(isHumanQuestion),
     reply = conversation.messages.find(m => m.role === "assistant" && m.status === "complete");
   if (!first) return;
+  const scope = bootstrap.store;
   titlingIds.add(conversation.id);
   conversation.titleTries = (conversation.titleTries || 0) + 1;
   try {
@@ -32,7 +38,6 @@ async function maybeAutoTitle(conversation, profile) {
       ask = t`用户：${user.slice(0, 1200)}` + (reply ? t`\n\n助手：${String(reply.content).slice(0, 1200)}` : "");
     // 题目只有几个字，可它是与一答并行发出的：接口忙、模型慢起（会思考的先想再写）时三十秒常常不够，三次都超时就再也拟不上题。
     // 超时给到两分钟；输出上限不能只按题目本身算——会思考的模型把思考也计在 max_tokens 里；开了思考档位的降到最低一档，拟题用不着深想
-    const scope = bootstrap.store;
     const response = await requestChat(profile, [{ role: "user", content: ask }], AbortSignal.timeout(120000), {
       maxTokens: 4000,
       systemPrompt: instruction,
@@ -49,7 +54,7 @@ async function maybeAutoTitle(conversation, profile) {
         .map(line => line.trim())
         .find(Boolean)
         ?.replace(/^[\s"'“”‘’《》「」【】#*]+|[\s"'“”‘’《》「」【】。！？!?.、,，]+$/g, "") || "";
-    if (scope !== bootstrap.store || !title || renamedByHand(conversation)) return;
+    if (!isRootCurrent(scope) || !title || renamedByHand(conversation)) return;
     // 拟题的这一会儿里首问变了：拟的是旧内容的题，不写，按新的再拟（同步可能原地改同一个 id）。
     const currentFirst = conversation.messages.find(isHumanQuestion);
     if (
@@ -71,9 +76,13 @@ async function maybeAutoTitle(conversation, profile) {
     }
   } catch {
   } finally {
-    titlingIds.delete(conversation.id);
-    const retry = titleRetries.delete(conversation.id);
-    if (retry && !conversation.titled && !renamedByHand(conversation) && store.settings.autoTitle)
-      setTimeout(() => void maybeAutoTitle(conversation, profile), 0);
+    if (isRootCurrent(scope)) {
+      titlingIds.delete(conversation.id);
+      const retry = titleRetries.delete(conversation.id);
+      if (retry && !conversation.titled && !renamedByHand(conversation) && store.settings.autoTitle)
+        setTimeout(() => {
+          if (isRootCurrent(scope)) void maybeAutoTitle(conversation, profile);
+        }, 0);
+    }
   }
 }

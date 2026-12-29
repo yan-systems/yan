@@ -5,6 +5,8 @@
 /** @type {Record<string, string> | null} */
 const I18N = typeof YAN_EN === "object" && YAN_EN ? YAN_EN : null;
 const LANG = I18N ? "en" : "zh";
+/** @param {string} key */
+const i18nHit = key => (I18N && Object.hasOwn(I18N, key) ? I18N[key] : "");
 // 译文里填变量：{0} 照填；{0|question|questions} 按 {0} 是不是 1 挑单复数
 /** @param {string} template @param {(i: string) => string} get */
 const fillIn = (template, get) =>
@@ -17,10 +19,10 @@ const fillIn = (template, get) =>
  * @returns {string}
  */
 function t(text, ...values) {
-  if (typeof text === "string") return (I18N && I18N[text]) || text;
+  if (typeof text === "string") return i18nHit(text) || text;
   const cooked = () => text.reduce((out, part, i) => out + String(values[i - 1]) + part);
   if (!I18N) return cooked();
-  const hit = I18N[text.reduce((key, part, i) => `${key}{${i - 1}}${part}`)];
+  const hit = i18nHit(text.reduce((key, part, i) => `${key}{${i - 1}}${part}`));
   return hit ? fillIn(hit, i => String(values[Number(i)])) : cooked();
 }
 // 现成的一句话（多是桥接回的报错，在桥接那头已拼好）：整句查表，查不到再按带 {0} 的句式认。
@@ -36,7 +38,8 @@ let patterns = null;
 function tr(text, loose = false) {
   text = String(text ?? "");
   if (!I18N || !text) return text;
-  if (I18N[text]) return I18N[text];
+  const exact = i18nHit(text);
+  if (exact) return exact;
   // 字面长的句式在前：几条都对得上时取最具体的那条
   patterns ||= Object.keys(I18N)
     .filter(key => /\{\d+\}/.test(key))
@@ -91,7 +94,7 @@ function tr(text, loose = false) {
   if (pieces.length) {
     pieces.push(text.slice(start));
     const parts = pieces.map(part => {
-      const hit = I18N[part] || I18N[` · ${part}`]?.replace(/^ · /, "");
+      const hit = i18nHit(part) || i18nHit(` · ${part}`).replace(/^ · /, "");
       return hit || tr(part, true);
     });
     const joined = parts.join(" · ");
@@ -111,13 +114,15 @@ function translateStatic(root = document.body) {
     const raw = node.nodeValue || "",
       text = raw.trim();
     // 印章保留原字，不随界面语言变化
-    if (text && I18N[text] && !node.parentElement?.closest(".seal")) node.nodeValue = raw.replace(text, () => I18N[text]);
+    const hit = text ? i18nHit(text) : "";
+    if (hit && !node.parentElement?.closest(".seal")) node.nodeValue = raw.replace(text, () => hit);
   }
   for (const el of root.querySelectorAll("[title],[placeholder],[aria-label],[data-tip]"))
     for (const name of ["title", "placeholder", "aria-label", "data-tip"]) {
-      const value = el.getAttribute(name);
-      if (value && I18N[value]) el.setAttribute(name, I18N[value]);
+      const value = el.getAttribute(name),
+        hit = value ? i18nHit(value) : "";
+      if (hit) el.setAttribute(name, hit);
     }
-  const title = document.title;
-  if (I18N[title]) document.title = I18N[title];
+  const hit = i18nHit(document.title);
+  if (hit) document.title = hit;
 }
