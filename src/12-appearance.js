@@ -270,7 +270,7 @@ function applyAppearance() {
   if (!accent || accent === "#9b5540") document.documentElement.style.removeProperty("--accent");
   else document.documentElement.style.setProperty("--accent", accent);
   // 字体栈统一定义在 styles/00-base.css 的 :root[data-font="..."]，这里只写属性
-  html.dataset.font = FONT_NAMES.has(font) ? font : "mixed";
+  html.dataset.font = FONT_NAMES.has(font) ? font : "kai";
   rethemeHtmlApps();
 }
 const FONT_NAMES = new Set(["mixed", "sans", "serif", "kai", "fangsong", "latin"]);
