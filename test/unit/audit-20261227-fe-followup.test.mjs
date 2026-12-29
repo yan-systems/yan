@@ -533,3 +533,51 @@ test("11-compute：run_js 对非字符串 code 返回空代码提示而不抛错
     assert.equal(step.code, "");
   }
 });
+
+test("20-helper：renderHelperPanel 在内容未长高时不抢滚至底部，长高后照常跟随", () => {
+  const stage = { scrollTop: 326, scrollHeight: 800, clientHeight: 400 };
+  const host = { children: [{ dataset: { run: "r1" }, firstElementChild: {}, children: [{}, {}], lastElementChild: {} }], innerHTML: "" };
+  const title = { textContent: "甲" };
+  const nav = { dataset: { key: "1/1" }, innerHTML: "" };
+  const modal = { dataset: {} };
+  const els = {
+    "#helperScroll": stage,
+    "#helperPanelBody": host,
+    "#helperTitle": title,
+    "#helperNav": nav,
+    "#helperModal": modal,
+    "#helperPanelSub": { textContent: "" }
+  };
+  let nextHeight = 800;
+  const f = load([
+    "renderHelperPanel",
+    `setup: (els, getNextHeight) => {
+      document.querySelector = s => els[s] || null;
+      helperPanelOpen = () => true;
+      const run = { id: "r1", title: "甲", status: "running", sub: { id: "s1", status: "streaming", steps: [], content: "a", reasoning: "" } };
+      openHelperRuns = () => [run];
+      helperLatestRuns = () => [run];
+      helperKeyOpen = "s1";
+      delegateSubState = () => ({ status: "running" });
+      helperRunsMeta = () => "1s";
+      rollText = () => {};
+      isShown = () => false;
+      paintHelperAsk = () => {};
+      paintHelperTrail = () => {
+        els["#helperScroll"].scrollHeight = getNextHeight();
+      };
+      helperFollow = true;
+      helperScrollTop = 300;
+      helperScrollRange = 400;
+    }`
+  ]);
+  f.setup(els, () => nextHeight);
+  // 模拟一次 350ms 计秒刷新：内容未长高，滚在距底 74px 处不能被拽回底部
+  nextHeight = 800;
+  f.renderHelperPanel(false);
+  assert.equal(stage.scrollTop, 326);
+  // 新内容抵达导致 scrollHeight 增长：恢复贴底跟随
+  nextHeight = 860;
+  f.renderHelperPanel(false);
+  assert.equal(stage.scrollTop, 860);
+});
