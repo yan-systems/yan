@@ -43,7 +43,7 @@
 
 ## 怎么验证
 
-- 仓内可重复的检查：`npm run unit`、`npm run test`（端到端，需 Edge 或 Chrome）、`node test/prompt-size.mjs`（系统提示与工具说明的规模，量得出）。
+- 仓内可重复的检查：`npm run unit`、`npm test`（端到端，需 Edge 或 Chrome）、`node test/prompt-size.mjs`（系统提示与工具说明的规模，量得出）。
 - 真实世界的检验：日常长活，以及言参与自身开发与开源贡献（见 README「开源贡献」）——合入的 PR、评审与 CI 记录都可核对。
 - 面向研究对照时看什么：人工干预的频度、违反约束与返工的次数、终局是否达标与质量，以及短任务上会不会拖累。评测须钉住模型与提示词版本，并说明提示词语言这一变量。
 

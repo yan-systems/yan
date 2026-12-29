@@ -27,9 +27,6 @@ function decodeTextBytes(bytes) {
     return new TextDecoder("gb18030").decode(bytes);
   }
 }
-// 扩展名不在表里、浏览器也没报类型的（.vue、.kt、Dockerfile、.env……）：看开头 64KB，解得通、且不像二进制的当文字。
-// 只判「没有 NUL」不够：不少二进制本来就没有 NUL，GB18030 又几乎什么字节都解得出来——解出来的字还得干净。
-// 控制字符（\t \n \r \f 与 ESC 除外）与替换字符过 2% 的算二进制；ESC 留着，带色码的日志也算文字
 // 解出来的字像不像文字：控制字符（\t \n \r \f 与 ESC 除外）与替换字符过 2% 的算二进制。
 // ESC 留着，带色码的日志也算文字；预览那边「扩展名认不出」也照这一处判（见 20-viewer 的 looksLikeText）
 function textLooksBinary(text) {
@@ -40,6 +37,8 @@ function textLooksBinary(text) {
   }
   return bad > text.length * 0.02;
 }
+// 扩展名不在表里、浏览器也没报类型的（.vue、.kt、Dockerfile、.env……）：看开头 64KB，解得通、且不像二进制的当文字。
+// 只判「没有 NUL」不够：不少二进制本来就没有 NUL，GB18030 又几乎什么字节都解得出来——解出来的字还得干净。
 async function sniffText(file) {
   const head = new Uint8Array(await file.slice(0, 65536).arrayBuffer());
   if (head.includes(0)) return false;
