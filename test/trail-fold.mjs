@@ -181,9 +181,32 @@ await evalJs(`document.querySelector(".message.assistant .tool-run > summary").c
 
 // 翻到行迹中间：顶栏右侧、对话列右缘处浮出「收起行迹」；左边的书眉照旧是题名
 const foldShown = () => evalJs(`document.querySelector("#trailFold").classList.contains("shown")`);
-// 先等读件折叠结束再定位，避免动效或滚动锚定把测试滚到行迹中间。
-await waitFor(`(run => !run.open && !run._motionAnimation)(document.querySelector(".message.assistant .tool-run"))`, 5000);
-await evalJs(`(h => { h.scrollTo({ top: 0, behavior: "instant" }); })(document.querySelector("#chatScroll")); true`);
+// .tool-run 走 CSS details::details-content 0.42s 过渡（不用 _motionAnimation）：缓动末段高度已接近 1px 内，
+// 须连同动画结束和连续两帧 scrollHeight 稳定一起等齐，再同步滚动高度并滚回顶部，
+// 避免 scrollTo(0) 撞上末帧零点几像素的变化被当成重排而保留 followBottom
+await waitFor(
+  `(run => !run.open && !run._motionAnimation && !(run.getAnimations?.({ subtree: true }) || []).some(a => a.playState === "running") && Math.abs(run.getBoundingClientRect().height - run.querySelector(":scope > summary").getBoundingClientRect().height) <= 1)(document.querySelector(".message.assistant .tool-run"))`,
+  5000
+);
+await evalJs(
+  `new Promise(resolve => {
+    const h = document.querySelector("#chatScroll");
+    let prev = h.scrollHeight,
+      stable = 0;
+    const wait = () => {
+      const now = h.scrollHeight;
+      stable = now === prev ? stable + 1 : 0;
+      prev = now;
+      if (stable >= 2) {
+        h.dispatchEvent(new Event("scroll"));
+        h.scrollTo({ top: 0, behavior: "instant" });
+        return resolve(true);
+      }
+      requestAnimationFrame(wait);
+    };
+    requestAnimationFrame(wait);
+  })`
+);
 await waitFor(
   `(() => {
     const host = document.querySelector("#chatScroll").getBoundingClientRect(),
