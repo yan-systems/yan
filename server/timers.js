@@ -122,11 +122,16 @@ module.exports = function createTimers({ home, known, route = jsonRoute, start =
   function persistClaims() {
     clearTimeout(claimRetry);
     claimRetry = null;
+    const openByScope = new Map();
     for (const [file, { scope, id }] of completed) {
       try {
-        const saved = readJsonFile(path.join(scope, "约.json")),
-          open = validBook(saved) ? new Set(saved.timers.map(firedId)) : null,
-          claimed = `${file}.taken`;
+        let open = openByScope.get(scope);
+        if (open === undefined) {
+          const saved = readJsonFile(path.join(scope, "约.json"));
+          open = validBook(saved) ? new Set(saved.timers.map(firedId)) : null;
+          openByScope.set(scope, open);
+        }
+        const claimed = `${file}.taken`;
         fs.renameSync(file, claimed);
         if (open && !open.has(id)) forgetClaim(claimed);
       } catch (error) {

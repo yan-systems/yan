@@ -294,18 +294,27 @@ async function downloadOne(url, file, signal, digest, fetchImpl) {
     await response.body?.cancel().catch(() => {});
     throw Error("更新包超过大小上限");
   }
-  let bytes = 0;
+  let bytes = 0,
+    head = Buffer.alloc(0);
+  const hash = createHash("sha256");
   const meter = new Transform({
     transform(chunk, _encoding, callback) {
       bytes += chunk.length;
       if (bytes > MAX_ZIP) return callback(Error("更新包超过大小上限"));
+      if (head.length < 4) {
+        const take = chunk.subarray(0, 4 - head.length);
+        head = head.length ? Buffer.concat([head, take]) : take;
+      }
+      hash.update(chunk);
       callback(null, chunk);
     }
   });
   try {
     await pipeline(Readable.fromWeb(response.body), meter, fs.createWriteStream(temp));
-    const written = await verifyPackage(temp, { expected, digest });
-    if (!written) throw Error("更新包是空的");
+    if (!bytes) throw Error("更新包是空的");
+    if (head.length < 4 || !head.equals(ZIP_HEAD)) throw Error("下载到的不是 ZIP 包");
+    if (expected > 0 && bytes !== expected) throw Error("更新包没有下载完整");
+    if (digest && hash.digest("hex") !== digest) throw Error("更新包与发布时的校验值不符");
     replaceFileSync(temp, file);
     rememberDigest(file, digest);
   } catch (error) {
@@ -329,13 +338,26 @@ async function spawnDetached(command, args, options) {
 // 把要装的包拷进执行器自己的目录，核这份拷贝：此后解包读的就是它，不再回去读存储根里那份。
 // 只把原路径写进参数的话，从核完到执行器打开它之间，那份包还能被换掉（见复审）
 async function stagePackage(zip, digest, dir) {
-  const staged = path.join(dir, "update.zip");
-  fs.copyFileSync(zip, staged);
-  if (/^[0-9a-f]{64}$/.test(String(digest || "")) && (await sha256Of(staged)) !== digest) {
+  const staged = path.join(dir, "update.zip"),
+    want = /^[0-9a-f]{64}$/.test(String(digest || "")) ? String(digest) : "",
+    hash = want ? createHash("sha256") : null;
+  const verifier = hash
+    ? new Transform({
+        transform(chunk, _encoding, callback) {
+          hash.update(chunk);
+          callback(null, chunk);
+        }
+      })
+    : null;
+  try {
+    if (verifier) await pipeline(fs.createReadStream(zip), verifier, fs.createWriteStream(staged));
+    else await pipeline(fs.createReadStream(zip), fs.createWriteStream(staged));
+    if (hash && hash.digest("hex") !== want) throw Error("更新包在安装前被改动");
+    return staged;
+  } catch (error) {
     fs.rmSync(staged, { force: true });
-    throw Error("更新包在安装前被改动");
+    throw error;
   }
-  return staged;
 }
 // 启动执行器：复制一份临时 Node（不占用将被替换的 node.exe），把执行器与参数写到同一临时目录。
 // 更新包也先拷进这份私有目录，核过摘要再交给执行器解包：核的是哪一份，装的就是哪一份。

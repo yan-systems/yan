@@ -105,7 +105,8 @@ module.exports = function createArchive({
   // 草稿占了多少：目录数与字节数，卷宗页上给用户一个数
   async function measureScratch(root) {
     const base = path.join(root, SCRATCH_DIR);
-    const limit = 5000;
+    const limit = 5000,
+      pendingFiles = [];
     let bytes = 0,
       files = 0,
       count = 0,
@@ -121,14 +122,22 @@ module.exports = function createArchive({
           if (visited < limit) await walk(full);
         } else {
           files += 1;
-          bytes += await fs.promises
-            .stat(full)
-            .then(s => s.size)
-            .catch(() => 0);
+          pendingFiles.push(full);
         }
       }
     };
     await walk(base, true);
+    for (let i = 0; i < pendingFiles.length; i += 16) {
+      const sizes = await Promise.all(
+        pendingFiles.slice(i, i + 16).map(full =>
+          fs.promises
+            .stat(full)
+            .then(s => s.size)
+            .catch(() => 0)
+        )
+      );
+      for (const size of sizes) bytes += size;
+    }
     return { count, files, bytes, truncated: visited >= limit };
   }
   const handleArchiveList = jsonRoute(async body => {
@@ -495,3 +504,4 @@ module.exports = function createArchive({
     "GET /api/archive/file": handleArchiveFile
   };
 };
+module.exports.linkNoOverwrite = linkNoOverwrite;

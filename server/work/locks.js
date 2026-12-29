@@ -53,8 +53,8 @@ module.exports = function createLocks() {
   // 归一到最近存在的父目录由 paths.canonicalPath 一处负责；这里只为锁键取用，归一不了就退回字面路径
   const canonical = file => canonicalPath(file).catch(() => file);
   // 写一个文件：该路径的独占锁；返回一次性的释放函数。没人握着、也没人排队的锁随手清掉
-  async function lockFile(file, signal) {
-    const key = lockKey(await canonical(file));
+  async function lockFile(file, signal, { canonical: isCanonical = false } = {}) {
+    const key = lockKey(isCanonical ? file : await canonical(file));
     let lock = pathLocks.get(key);
     if (!lock) pathLocks.set(key, (lock = new Mutex()));
     const forget = () => {
