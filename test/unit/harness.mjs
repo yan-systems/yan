@@ -95,6 +95,16 @@ const stubs = {
   console
 };
 
+const BASE_SCOPE = {
+  ...stubs,
+  sessionStorage: null,
+  localStorage: stubs.localStorage,
+  navigator: stubs.navigator
+};
+const SCOPE_KEYS = Object.keys(BASE_SCOPE);
+// 源码与参数名表只编一次：每次 load() 仍拿到全新闭包互不串状态，省掉数百次重编 2 MB 源码
+const FACTORY = new Function(...SCOPE_KEYS, `"use strict";\n${promptTools}\n${body}\nreturn __pick => eval("({ " + __pick + " })");`);
+
 /**
  * 取出指定名字的函数（与顶层常量）。每次调用都是一份新的闭包，测试之间互不串状态
  * @param {string[]} names
@@ -109,12 +119,11 @@ export function load(names, { session, storage, events, locks } = {}) {
     ? { ...stubs.window, addEventListener: (type, fn) => void events.push([type, fn]), removeEventListener: noop }
     : stubs.window;
   const scope = {
-    ...stubs,
+    ...BASE_SCOPE,
     window: win,
     sessionStorage: session || memorySession(),
     localStorage: storage || stubs.localStorage,
     navigator: locks ? { ...stubs.navigator, locks } : stubs.navigator
   };
-  const factory = new Function(...Object.keys(scope), `"use strict";\n${promptTools}\n${body}\nreturn { ${names.join(", ")} };`);
-  return factory(...Object.values(scope));
+  return FACTORY(...SCOPE_KEYS.map(key => scope[key]))(names.join(", "));
 }

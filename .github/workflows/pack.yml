@@ -51,10 +51,14 @@ jobs:
       - uses: actions/setup-node@v5
         with:
           node-version: 24
+      - id: versions
+        shell: bash
+        run: |
+          node -e "const s=require('fs').readFileSync('pack/pack.mjs','utf8');console.log('node='+s.match(/NODE\s*=\s*\x22([^\x22]+)\x22/)[1])" >> "$GITHUB_OUTPUT"
       - uses: actions/cache@v4
         with:
           path: dist/.cache
-          key: pack-node-${{ matrix.target }}-${{ hashFiles('pack/pack.mjs') }}
+          key: pack-node-${{ matrix.target }}-${{ steps.versions.outputs.node }}
       - run: npm run pack
       - run: node pack/smoke.mjs
       - uses: actions/upload-artifact@v4

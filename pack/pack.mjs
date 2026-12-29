@@ -152,6 +152,7 @@ function* walk(dir, base = dir) {
     else if (entry.isFile()) yield full;
   }
 }
+const PRECOMPRESSED = /\.(woff2|png|jpg|jpeg|webp|ico|zip|gz)$/i;
 function writeZip(dir, zipFile, top) {
   const fd = fs.openSync(zipFile, "w"),
     central = [];
@@ -163,12 +164,19 @@ function writeZip(dir, zipFile, top) {
     };
     for (const file of walk(dir)) {
       const name = Buffer.from(`${top}/${path.relative(dir, file).split(path.sep).join("/")}`, "utf8"),
-        data = fs.readFileSync(file),
-        packed = zlib.deflateRawSync(data, { level: 6 }),
-        stored = packed.length >= data.length,
+        input = fs.openSync(file, "r");
+      let data, mtime;
+      try {
+        mtime = fs.fstatSync(input).mtime;
+        data = fs.readFileSync(input);
+      } finally {
+        fs.closeSync(input);
+      }
+      const packed = PRECOMPRESSED.test(file) ? null : zlib.deflateRawSync(data, { level: 6 }),
+        stored = !packed || packed.length >= data.length,
         body = stored ? data : packed,
         crc = crc32(data),
-        { time, date } = dosTime(fs.statSync(file).mtime);
+        { time, date } = dosTime(mtime);
       const local = Buffer.alloc(30);
       local.writeUInt32LE(0x04034b50, 0);
       local.writeUInt16LE(20, 4);
@@ -182,9 +190,7 @@ function writeZip(dir, zipFile, top) {
       local.writeUInt16LE(name.length, 26);
       local.writeUInt16LE(0, 28);
       const at = offset;
-      write(local);
-      write(name);
-      write(body);
+      write(Buffer.concat([local, name, body]));
       const entry = Buffer.alloc(46);
       entry.writeUInt32LE(0x02014b50, 0);
       entry.writeUInt16LE(20, 4);

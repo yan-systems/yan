@@ -178,7 +178,7 @@ if (unknown.length) {
   process.exit(2);
 }
 if (only.length && manual.length) console.error("sandbox-replay 要拿真实对话另行手跑：node test/sandbox-replay.mjs --diff");
-const bridgeSecurity = matched.includes("bridge-security.mjs") && inShard(0);
+const bridgeSecurity = matched.includes("bridge-security.mjs") && inShard(1);
 // 显式给了名字，却一个能跑的用例都没选中（骨架、假服务、手跑脚本）：不能静默落成「0 过 0 败、退出码 0」
 if (only.length && !runnable.length && !bridgeSecurity) {
   console.error(`给定的名字没有可运行的用例：${only.join(" ")}`);
