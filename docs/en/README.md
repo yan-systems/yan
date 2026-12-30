@@ -6,6 +6,7 @@ The details of Yan live here, one topic per page. In-app usage notes are under *
 
 | Page | What it covers |
 | --- | --- |
+| [Features](features.md) | How Yan handles long-running tasks, conversations and interactive work, with examples of project-specific setups |
 | [Getting started](start.md) | Quick start, the Windows and macOS portable packages, packaging, use inside VS Code, opening `web/index.html` directly, environment variables, the local bridge |
 | [Storage and backup](storage.md) | What the storage folder holds (settings snapshots included), sharing one copy across browsers, moving it, backup export and import |
 | [Chat](chat.md) | Sessions and input (groups, context, quotes, side threads), generation and versions (follow-ups, continuing, branches), rendering (in-page visuals, themes) |

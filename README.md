@@ -1,133 +1,114 @@
 <div align="center">
 
-<img src="web/icon.svg" alt="一笔言" width="96" height="96">
+<img src="web/icon.svg" alt="一笔言" width="84" height="84">
 
 <h1>言 · Yan</h1>
 
 <strong>面向长程协作的个人智能体</strong>
 
-<p>清简为骨，纸墨为意。</p>
-
-<a href="LICENSE"><img src="assets/readme/license.svg" alt="Apache-2.0"></a>
-<a href="https://github.com/yan-systems/yan/releases/latest"><img src="assets/readme/platform.svg" alt="Windows · macOS"></a>
-<a href="docs/models.md"><img src="assets/readme/local.svg" alt="自选模型"></a>
-<img src="https://raw.githubusercontent.com/yan-systems/yan/readme-contributions/assets/readme/downloads.svg" alt="累计下载与 Clone 次数" height="22"><br>
-<a href="https://github.com/topics/ai-agent"><img src="assets/readme/tag-agent.svg" alt="agent: AI Agent · Agentic"></a>
-<a href="https://github.com/topics/local-first"><img src="assets/readme/tag-architecture.svg" alt="architecture: Local-first"></a>
-<a href="https://github.com/topics/mcp"><img src="assets/readme/tag-tools.svg" alt="tools: MCP · Skills"></a>
-<a href="https://github.com/topics/openai-compatible"><img src="assets/readme/tag-api.svg" alt="API: OpenAI-compatible"></a>
-<a href="https://github.com/topics/rsi"><img src="assets/readme/tag-rsi.svg" alt="research: RSI"></a>
-
-[下载](https://github.com/yan-systems/yan/releases/latest) · [文档](docs/README.md) · [English](README.en.md)
+[下载 Windows / macOS 便携包](https://github.com/yan-systems/yan/releases/latest) · [使用文档](docs/README.md) · [English](README.en.md)
 
 </div>
 
-## <picture><source media="(prefers-reduced-motion: reduce)" srcset="assets/readme/seal-yan.svg"><img src="assets/readme/seal-yan.gif" width="56" height="56" align="middle" alt=""></picture> 言
+言是一款运行在个人电脑上的通用智能体，将对话、浏览器与本地文件整合在同一工作空间，支持资料检索、数据分析、内容创作与软件开发。
 
-言将对话、研究、开发与任务执行置于同一环境。模型由用户选择，任务在本地目录中持续推进，执行过程与交付成果可查。对谈中绑定目录，即可带着已有上下文进入执行。
+日常**对谈**无需建立项目，文档与作品可直接保存至卷宗。为对话指定工作目录后，言即转入**执事**，保留已有的讨论，在原有项目中编辑文件、执行指令并验证结果。
 
-模型的能力是概率性的，跨天的长活却要一副确定性的底：**图**记下要立住哪几条结论、各凭什么，**守**在动手前拦下违约，**独立审查**只凭你的原话裁决拿不准的一步，**检查点**让一答可以退回。言把这些放在普通对话里，让长程任务在压缩、等待与唤醒之后，仍接得上你最初那一问。
+**长程任务的进度与依据随项目保存。** 在同一工作目录下另开对话，言仍可依据原有的任务图继续工作。哪些结论已经成立、哪些前提发生了变化、哪些事项尚待定夺，均可在图中查阅。
 
 <p align="center">
   <img src="assets/yan-home.png" alt="言的实际界面" width="100%">
 </p>
 
-## <picture><source media="(prefers-reduced-motion: reduce)" srcset="assets/readme/seal-core.svg"><img src="assets/readme/seal-core.gif" width="56" height="56" align="middle" alt=""></picture> 核心体验
+## <img src="assets/readme/seal-core.svg" width="40" height="40" align="middle" alt=""> 长程协作
 
-<table>
-<tr>
-<td width="45%" valign="middle"><h3>长程任务</h3><p>以「图」组织目标、依赖与验收凭据，以「差遣」并行推进子任务，以「候」响应时间与事件。执行、等待、唤醒与复核相接，让复杂任务不受单次对话限制。</p><a href="docs/work.md">了解更多</a></td>
-<td width="55%" valign="middle"><img src="assets/readme/01-long-task.svg" alt="长程任务" width="100%"></td>
-</tr>
-<tr>
-<td width="55%" valign="middle"><img src="assets/readme/02-browser.svg" alt="浏览器自动化" width="100%"></td>
-<td width="45%" valign="middle"><h3>浏览器自动化</h3><p>「游目」将 Agent 操作的浏览器置于用户眼前。网页检索、交互与操作贯通，用户可随时接管，也可通过圈点与引用直接参与任务。</p><a href="docs/stage.md">了解更多</a></td>
-</tr>
-<tr>
-<td width="45%" valign="middle"><h3>多模态智能体</h3><p>对话内联呈现交互图表与可视化内容，并以文件成品承载交付。借助本机执行环境与相应工具，可生成图像、音频、视频等数字内容。</p><a href="docs/chat.md">了解更多</a></td>
-<td width="55%" valign="middle"><img src="assets/readme/03-multimodal.svg" alt="多模态智能体" width="100%"></td>
-</tr>
-<tr>
-<td width="55%" valign="middle"><img src="assets/readme/04-personalized.svg" alt="个性化智能体" width="100%"></td>
-<td width="45%" valign="middle"><h3>个性化智能体</h3><p>记忆沉淀长期上下文，MCP 接入外部服务，Skill 复用工作方法；结合模型、工具与权限预设，构建适合不同领域与任务的专属 Agent。</p><a href="docs/memory.md">了解更多</a></td>
-</tr>
-</table>
+### [任务图与结论复核](docs/features.md#任务图与结论复核)
 
-## <picture><source media="(prefers-reduced-motion: reduce)" srcset="assets/readme/seal-yan.svg"><img src="assets/readme/seal-yan.gif" width="56" height="56" align="middle" alt=""></picture> 产品能力
+任务图以**结论**为基本单位。每项结论都有验收条件，可注明所依赖的前提与支持该结论的凭据。界面呈现的项目进度与模型接续工作时读取的任务状态，来自同一份记录。
 
-| 对话与创作 | 检索与研究 |
-| --- | --- |
-| 多轮对话、分支与版本、旁注、补言、附件阅读、交互图表。 | 网络检索、网页阅读、浏览器操作及圈点引用。 |
-| **代码与文件** | **文档与交付** |
-| 文件读写、目录检索、终端执行、差异查看与回退。 | 卷宗管理，文档、表格、演示文稿及 PDF 预览。 |
-| **记忆与个性化** | **模型与工具** |
-| 跨会话记忆、目录记忆、预设与会话分组。 | 自主选择模型，接入 MCP、Skills 与本机工具。 |
+任务进行期间，言核对已登记的文件、目录、指令输出与测试结果。发现凭据变化时，言将相关结论标为「待复核」，并沿依赖关系标出受影响的上层结论。
 
-## <picture><source media="(prefers-reduced-motion: reduce)" srcset="assets/readme/seal-safety.svg"><img src="assets/readme/seal-safety.gif" width="56" height="56" align="middle" alt=""></picture> 安全与控制
+### [并行分工与异步协作](docs/features.md#并行分工与异步协作)
 
-按场景选择问而后行、审而后行或径行。权限档位、沙箱规则、独立审查与任务守则形成不同层次的控制。
+言可差遣多名帮手并行工作。帮手各有独立的上下文与执行记录，共用工作目录，遵循同一套项目约束。主模型可在执行期间调整分工，也可将后续工作交由原来的帮手继续处理。
 
-- **规则与沙箱**：按权限档位限制指令与文件操作，对明确风险拦截或转为请示。
-- **独立模型审查**：可配置专司审查模型，结合用户原始指令判断规则标疑的操作。
-- **任务守则（Hook）**：在副作用发生前匹配指令、文件、网址或工具，进行测试、拦截或请示。
-- **追溯与回退**：操作与变更留下行迹，可审阅差异与回退一答的文件改动。
+等待期间无需持续调用模型。定时提醒、后台指令的执行结果与帮手的回报，均可触发后续作答。帮手也能独立等待后台任务，核验结果后再向主模型汇报。
 
-实际保护范围取决于权限档位与配置。[权限与沙箱](docs/sandbox.md)。
+### [执行约束与回退](docs/features.md#执行约束与回退)
 
-## 研究设计
+**权限与审查**　对话可选「问而后行」「审而后行」或「径行」。在「审而后行」中启用独立审查后，审查模型依据用户原话、项目目标与约束评估规则标记的操作，不接收主模型的解释或工具输出。
 
-言同时是一个关于长程协作与递归自我改进（RSI）的个人研究项目：模型是概率性的，跨天的长活需要一副确定性的工程骨架来兜住漂移。言把这副骨架落成几样可检查的机制——图与凭据回归、任务守则（守）、独立模型审查、异步睡醒的候与差遣、检查点与行迹；它们是可选的组合，程序只给形式约束，成不成立由模型自己判。言参与自身的开发与评审，也在真实开源项目中提交贡献（见下），机制在日常长活里接受检验。
+**项目约束**　「守」规定特定操作的执行条件。例如，发布前须通过测试并取得用户批准。这类规则对主模型与帮手同样有效。
 
-研究问题、设计取舍与验证口径（包括中文提示词在跨模型对比里是一个变量）见 [研究设计](docs/research.md)。
+**检查点**　执事模式下，言在每次作答中首次执行可能产生改动的操作前记录工作目录的状态。用户可核对文件差异，确认恢复范围后退回至该检查点，无需 Git。
 
-## <picture><source media="(prefers-reduced-motion: reduce)" srcset="assets/readme/seal-design.svg"><img src="assets/readme/seal-design.gif" width="56" height="56" align="middle" alt=""></picture> 纸墨设计
+## <img src="assets/readme/seal-yan.svg" width="40" height="40" align="middle" alt=""> 对谈与创作
 
-<div align="center">
-<img src="assets/readme/ink-appearance.svg" alt="" width="52" height="52">　<img src="assets/readme/ink-presets.svg" alt="" width="52" height="52">　<img src="assets/readme/ink-scroll.svg" alt="" width="52" height="52">　<img src="assets/readme/ink-theme.svg" alt="" width="52" height="52">
-</div>
+### [非线性对话](docs/features.md#非线性对话)
 
-清简纸墨贯穿界面与交互：以笔意作图标，以朱印示反馈，以墨历记使用，明暗随天光流转。用量如墨淌下，一年是一页墨点，用得越多，墨色越深。
+**旁注**依附于原文，沿用当时的上下文。围绕选段展开的追问与查证只保存在旁注中，不进入主线。**补言**则将新增信息送入正在进行的作答，允许用户中途调整任务方向。
 
-## <picture><source media="(prefers-reduced-motion: reduce)" srcset="assets/readme/seal-ecosystem.svg"><img src="assets/readme/seal-ecosystem.gif" width="56" height="56" align="middle" alt=""></picture> 模型自主与开放生态
+修改旧问或重新生成答复时，原有问答及后续讨论一并保留为独立版本。长对话中，模型可依据撮要继续工作，原文仍按问答次序保留，供随时回阅。
 
-自主选择模型接口，按需配置审查等专司；通过 MCP 与 Skills 扩展工作能力。对话与配置保存在本机，发给模型或外部工具的内容由相应服务处理。接口支持硅基流动、OpenAI 兼容、Anthropic 与 ChatGPT 订阅。
+### [共享工作空间](docs/features.md#共享工作空间)
+
+「游目」将言操作的浏览器置于对话一侧。用户可随时接管浏览器，亦可圈点网页，将选中内容连同出处引入对话。
+
+工作区支持文件预览、原稿编辑与改动对照。同一目录下切换对话时，目录树、文件页签与终端保留原状，改动记录则随对话切换。
+
+### [交互作品与交付](docs/features.md#交互作品与交付)
+
+交互图表与网页可直接嵌入答复。对于不依赖外部资源的作品，言可将源码和所用的内置图表库封装为独立的 HTML 文件。接收者无需安装言，离线亦可操作。
+
+对话可导出为可编辑的 Markdown 文档，文中保留源码，并附有指向配套 HTML 文件的链接。
+
+## [构建专用智能体](docs/features.md#构建专用智能体)
+
+一套预设可指定工作要求、模型、指令权限、内置工具与外部服务。将预设与工作目录关联至对话分组，组内新建的对话便可沿用同一套配置。
+
+个人记忆与项目记忆按适用范围分别保存。写作偏好可用于多段对话，译名约定、测试方法等项目资料则随目录保留。需要追溯某项决定时，言可检索旧谈，回查原始问答。
+
+## <img src="assets/readme/seal-design.svg" width="40" height="40" align="middle" alt=""> 纸墨设计
+
+以正文为主，旁注附于原文，成品列于答末。检索、差遣与文件改动依次记入行迹，作答结束后收为一行，展开即可逐项查阅。
+
+纸色随四时微变。墨历一日一点，用量愈多，墨色愈深。
+
+## <img src="assets/readme/seal-start.svg" width="40" height="40" align="middle" alt=""> 开始使用
+
+[下载最新便携包](https://github.com/yan-systems/yan/releases/latest)，解压后即可启动。两份便携包均自带 Node.js。
+
+| 平台 | 便携包 | 启动方式 |
+| --- | --- | --- |
+| Windows x64 | `yan-<版本>-win-x64.zip` | 双击 `言.exe` |
+| macOS（Apple 芯片） | `yan-<版本>-mac-arm64.zip` | 双击 `start.command` |
+
+**从源码运行**　安装 Node.js 22.2 或更高版本，在项目目录运行 `npm start`，无需 `npm install`。也可双击 `start.cmd`（Windows）或 `start.command`（macOS）。首次启动提示及其他运行方式见[启动与运行](docs/start.md)。
+
+**模型与扩展**　浏览器打开 `http://127.0.0.1:8787` 后，在「设置 → 模型」中[接入模型](docs/models.md#接入模型)。支持硅基流动、OpenAI 兼容接口、Anthropic 与 ChatGPT 订阅，可按需配置 [MCP 服务](docs/mcp.md)与[技能](docs/skills.md)。
+
+**[本机环境](docs/env.md)**　Windows 可按需下载数据处理、办公文档、图像、音视频与开发工具；macOS 使用本机已有的工具。
+
+**[存储与迁移](docs/storage.md)**　对话、附件、卷宗与设置集中保存在本机，可迁移至其他目录。更新程序或更换浏览器后仍可沿用。发送给模型或外部工具的内容由相应服务处理。
 
 ### 合作伙伴
 
 <a href="https://siliconflow.cn" title="硅基流动 SiliconFlow"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/powered-by-siliconflow-dark.png"><img src="assets/powered-by-siliconflow-light.png" alt="Powered by SiliconFlow" height="44"></picture></a>
 
-言与 [硅基流动 SiliconFlow](https://siliconflow.cn) 合作：在「设置 → 模型」的接口里选「硅基流动」，填上自己的 API Key 即可。图文步骤见硅基流动官方文档里的[《在言中使用硅基流动》](https://docs.siliconflow.cn/docs/usercases/use-siliconcloud-in-yan)。
+言与 [硅基流动 SiliconFlow](https://siliconflow.cn) 合作，接入步骤见官方文档[《在言中使用硅基流动》](https://docs.siliconflow.cn/docs/usercases/use-siliconcloud-in-yan)。
 
-## <picture><source media="(prefers-reduced-motion: reduce)" srcset="assets/readme/seal-start.svg"><img src="assets/readme/seal-start.gif" width="56" height="56" align="middle" alt=""></picture> 开始使用
+## 研究与实践
 
-**Windows**：到 [Releases](https://github.com/yan-systems/yan/releases/latest) 下载 `yan-<版本>-win-x64.zip`，解开后双击 `言.exe`。头一回若提示「已保护你的电脑」，点「更多信息 → 仍要运行」（`言.exe` 未签名）。
+言也是一项关于长程协作与递归自我改进（RSI）的个人研究。研究关注任务跨度与前提变化对模型行为的影响，以及任务图、凭据复核等机制能否减少遗漏与返工。
 
-**macOS（Apple 芯片）**：到 [Releases](https://github.com/yan-systems/yan/releases/latest) 下载 `yan-<版本>-mac-arm64.zip`，解压后双击「言」文件夹里的 `start.command`。包里自带 Node；若首次打开被系统拦下，见[启动与运行](docs/start.md#macos-便携包)。
+言参与自身的开发与评审，也用于其他开源项目的维护。
 
-**从源码**：装好 Node.js 22.2 或更高版本，双击 `start.cmd`（macOS 用 `start.command`），或运行：
-
-```powershell
-npm start
-```
-
-浏览器打开 `http://127.0.0.1:8787`，在「设置 → 模型」接入一个模型，即可落笔。`start.cmd` 打开的窗口是本机桥接，用时须开着。VS Code 内使用、环境变量、macOS 上的差别，见 [启动与运行](docs/start.md)。
-
-## 文档
-
-界面里的用法在「设置 → 文档」；各处的细节与做法见 [docs](docs/README.md)，研究取向与设计取舍见 [研究设计](docs/research.md)。
+[研究设计与验证方法](docs/research.md) · [上游贡献记录](https://github.com/yan-systems/yan/blob/readme-contributions/assets/readme/contributions.md)
 
 ## 参与开发
 
-欢迎提 issue 与 PR。动手前请读 [参与言的开发](CONTRIBUTING.md)：流程、本地怎么跑、项目的几条取舍。
+欢迎提交 [Issue](https://github.com/yan-systems/yan/issues) 与 PR。开发环境、设计取舍与协作流程见[参与言的开发](CONTRIBUTING.md)。
 
 ## 许可与致谢
 
-本项目以 Apache-2.0 发布，全文见 `LICENSE`。随项目本地分发的开源库：marked（MIT）、DOMPurify（Apache-2.0）、highlight.js（BSD-3-Clause）、KaTeX（MIT）、Mermaid（MIT）、Apache ECharts（Apache-2.0）、PDF.js（Apache-2.0），许可全文见 `vendor/`。
-
-## <picture><source media="(prefers-reduced-motion: reduce)" srcset="assets/readme/seal-contributions.svg"><img src="assets/readme/seal-contributions.gif" width="56" height="56" align="middle" alt=""></picture> 开源贡献
-
-言在真实的开源协作中持续成长：以下为言参与的贡献，也是这套长程机制在真实仓库里的日常检验，每一条合入的 PR 都带着可核对的评审与 CI 记录。
-
-<p align="center">
-  <img src="https://raw.githubusercontent.com/yan-systems/yan/readme-contributions/assets/readme/contributions.svg" alt="开源贡献" width="100%">
-</p>
+言以 [Apache-2.0](LICENSE) 许可发布。随项目分发的开源库有 marked、DOMPurify、highlight.js、KaTeX、Mermaid、Apache ECharts 与 PDF.js，许可全文见 [vendor](vendor/README.md)。
