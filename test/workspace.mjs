@@ -1456,6 +1456,17 @@ check(
   await evalJs("document.querySelector('[data-work-mode=\"list\"]').click(); true");
   await waitFor("!!document.querySelector('#workStrips [data-work-dir$=\"/新建子夹\"]')");
 
+  // 从已有子夹新建，缺的两层随文件一起建好，不用手动点开树。
+  await contextClick('#workStrips [data-work-dir$="/新建子夹"]');
+  await evalJs(`document.querySelector('.chip-pop[data-kind="work-ctx"] [data-menu="newfile"]').click(); true`);
+  await waitFor('document.activeElement?.classList.contains("work-rename")');
+  await evalJs('document.activeElement.value = "docs/设计/说明.md"; true');
+  await keyPress("Enter", "Enter", 13);
+  await waitFor(
+    `!!document.querySelector('#workStrips [data-work-file$="/新建子夹/docs/设计/说明.md"]') && document.querySelector('.work-tab.on')?.textContent.includes('说明.md')`
+  );
+  check("按相对路径新建空件，树逐层展开并打开新文件", readFileSync(`${ROOT}/新建子夹/docs/设计/说明.md`, "utf8") === "");
+
   // 右键空白处弹出精简菜单。直接以列表容器为目标：树里的条目随用例增减，靠「底部留白」的
   // 坐标认空白并不可靠——内容一长，那一点就落到某一行上
   await evalJs(

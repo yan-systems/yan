@@ -121,7 +121,7 @@ function workCreatePart(dir, depth) {
     indent = Math.min(depth, 30) * 14,
     icon = kind === "dir" ? caseFigure() : fileFigure(""),
     label = kind === "dir" ? t("新建文件夹") : t("新建文件"),
-    placeholder = kind === "dir" ? t("文件夹名称") : t("文件名（如 notes.md、.gitignore）"),
+    placeholder = kind === "dir" ? t("文件夹名称") : t("文件名或相对路径（如 docs/说明.md）"),
     html = `<div class="work-row renaming" data-work-create="${kind}" style="--work-indent:${indent}px"><span class="work-chevron"></span><span>${icon}</span><input class="work-rename" type="text" value="" placeholder="${escapeHtml(placeholder)}" aria-label="${escapeHtml(label)}" spellcheck="false" autocomplete="off"></div>`;
   return { key: `create:${kind}:${dir}`, sig: `create:${kind}:${dir}`, html: () => html };
 }

@@ -104,6 +104,54 @@ function setup(root) {
   };
 }
 
+test("只有新建文件接受逐层相对路径，写成后才展开父夹并固定新签", async () => {
+  const root = "C:/Work",
+    { context, work, active, rename } = setup(root),
+    input = context.$("#workStrips .work-rename"),
+    calls = [],
+    notices = [];
+  context.toast = message => notices.push(message);
+  context.bridge = async (api, body) => {
+    calls.push({ api, ...body });
+    if (api === "/api/work/write") {
+      assert.equal(work.expanded.size, 0);
+      return { path: "Docs/设计/说明.md" };
+    }
+    return {};
+  };
+  await rename(`${root}/a`, "docs/b");
+  context.workStartCreate(root, "dir");
+  input.value = "docs/设计";
+  await context.workCommitInline();
+  context.workStartCreate(root, "file");
+  const invalid = ["/a", "C:/a", "C:a", "\\\\host\\a", "a//b", "a/", "a/../b", "a/./b", "a/ /b", "a/\0b"];
+  for (const name of invalid) {
+    input.value = name;
+    await context.workCommitInline();
+  }
+  assert.equal(notices.length, invalid.length + 2);
+  assert.equal(calls.length, 0);
+  input.value = "docs\\设计/说明.md";
+  await context.workCommitInline();
+  assert.deepEqual(calls[0], {
+    api: "/api/work/write",
+    workdir: root,
+    path: "docs/设计/说明.md",
+    content: "",
+    create: true,
+    workspace: true
+  });
+  assert.deepEqual(
+    calls
+      .slice(1)
+      .map(call => call.root)
+      .sort(),
+    [root, `${root}/Docs`, `${root}/Docs/设计`]
+  );
+  assert.equal(active().path, `${root}/Docs/设计/说明.md`);
+  assert.equal(active().pinned, true);
+});
+
 for (const [label, root, alias, same] of [
   ["Windows 盘符", "C:/Work", String.raw`c:\work\.\NOTE.txt`, true],
   ["Windows UNC", "//Host/Share/Work", String.raw`\\host\share\work\NOTE.txt`, true],
