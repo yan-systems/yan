@@ -1,0 +1,18 @@
+name = "relay-internal"
+main = "worker.mjs"
+compatibility_date = "2026-06-01"
+workers_dev = false
+preview_urls = false
+
+[vars]
+SITE = "https://relay.example.invalid"
+# 默认不开房。只有明确设置为字符串 "1" 至 "64" 才开放空 POST 建房。
+ROOMS_PER_30M = "0"
+
+[[durable_objects.bindings]]
+name = "STATIONS"
+class_name = "Station"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Station"]

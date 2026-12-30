@@ -1,0 +1,10 @@
+name = "relay-gateway"
+pages_build_output_dir = "./pages"
+compatibility_date = "2026-06-01"
+
+[vars]
+SITE = "https://relay.example.invalid"
+
+[[services]]
+binding = "STATION"
+service = "relay-internal"
