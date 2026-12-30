@@ -105,6 +105,7 @@
   margin-top: auto;
 }
 .work-explorer {
+  container-type: inline-size;
   position: relative;
   flex: 0 0 auto;
   --work-pane-open: 1;
@@ -137,19 +138,17 @@
   visibility: hidden;
   pointer-events: none;
 }
-/* 拖窄后操作整排另起一行，给路径（尤其是省略的层）留出可点的地方。 */
 .work-bar {
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
   gap: 4px;
   flex: none;
-  min-height: var(--stage-row-height);
+  height: var(--stage-row-height);
   padding: 0 6px 0 8px;
   border-bottom: 1px solid var(--line);
 }
 .work-bar .library-crumbs {
-  flex: 1 0 56px;
+  flex: 1;
   min-width: 0;
   overflow-x: auto;
   white-space: nowrap;
@@ -203,6 +202,23 @@
   height: 12px;
   margin: 0 2px;
   background: var(--line);
+}
+/* 五个操作和路径放不下时，在原来的栏高内分两排，不让展开目录挤动文件行。 */
+@container (width < 204px) {
+  .work-page:not(.work-find-mode) .work-bar {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: 1fr 20px;
+    gap: 0;
+    padding-inline: 4px;
+  }
+  .work-bar .library-crumbs button {
+    padding-block: 0;
+    line-height: 16px;
+  }
+  .work-page:not(.work-find-mode) .work-bar-acts button {
+    height: 20px;
+  }
 }
 .work-tree {
   flex: 1;

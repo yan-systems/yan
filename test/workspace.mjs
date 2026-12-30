@@ -424,6 +424,27 @@ check("只剩藏在父夹里的展开记号时不露全部收起", !(await evalJ
 await openDir("工作区");
 await waitFor(`!!document.querySelector('[data-work-file$="/深.md"]')`);
 check("有展开的目录才可全部收起", await evalJs(canCollapse));
+// 把目录栏拖到下限：不能撑高顶栏，也不能靠裁掉操作来对齐。
+const compactBar = await evalJs(`(() => {
+  const pane = document.querySelector(".work-explorer"), bar = pane.querySelector(".work-bar");
+  pane.style.setProperty("--work-tree-width", "112px");
+  try {
+    const r = bar.getBoundingClientRect(), crumbs = bar.querySelector("#workCrumbs").getBoundingClientRect();
+    const buttons = [...bar.querySelectorAll(".work-bar-acts button")].map(el => {
+      const b = el.getBoundingClientRect();
+      return b.top >= crumbs.bottom && b.bottom <= r.bottom && b.left >= r.left && b.right <= r.right &&
+        el.contains(document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2));
+    });
+    return { height: r.height, row: parseFloat(getComputedStyle(bar).getPropertyValue("--stage-row-height")), path: crumbs.width, buttons };
+  } finally {
+    pane.style.removeProperty("--work-tree-width");
+  }
+})()`);
+check(
+  "最窄目录栏仍与页签等高，路径和五个操作互不遮挡",
+  compactBar.height === compactBar.row && compactBar.path > 0 && compactBar.buttons.length === 5 && compactBar.buttons.every(Boolean),
+  JSON.stringify(compactBar)
+);
 await evalJs(`document.querySelector(".work-bar [data-work-collapse]").click(); true`);
 check(
   "全部收起不动页签",
