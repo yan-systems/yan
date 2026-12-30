@@ -30,15 +30,15 @@ test("点过停止但进程先自己退了：报退出码，不写成已停止",
   const f = fixture({ running: false, exitCode: 0 });
   f.setup();
   await f.workRunCommand("echo done");
-  assert.match(f.work.terminalText, /退出码：0/);
-  assert.doesNotMatch(f.work.terminalText, /已停止/);
+  assert.match(f.work.terminalRuns.at(-1).status, /退出码：0/);
+  assert.doesNotMatch(f.work.terminalRuns.at(-1).status, /已停止/);
 });
 
 test("桥接确认停下来了：报已停止", async () => {
   const f = fixture({ running: false, exitCode: 1, stopped: true });
   f.setup();
   await f.workRunCommand("echo stop");
-  assert.match(f.work.terminalText, /已停止/);
+  assert.match(f.work.terminalRuns.at(-1).status, /已停止/);
 });
 
 test("终端报错按界面语言翻译，不直接吐出桥接的中文原文", async () => {
@@ -62,8 +62,8 @@ test("终端报错按界面语言翻译，不直接吐出桥接的中文原文",
     ]);
     f.setup();
     await f.workRunCommand("cd sub");
-    assert.match(f.work.terminalText, /Terminal command identifier expired/);
-    assert.doesNotMatch(f.work.terminalText, /[一-鿿]/);
+    assert.match(f.work.terminalRuns.at(-1).text, /Terminal command identifier expired/);
+    assert.doesNotMatch(f.work.terminalRuns.at(-1).text, /[一-鿿]/);
   } finally {
     delete globalThis.YAN_EN;
   }

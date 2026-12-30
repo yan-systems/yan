@@ -5,7 +5,7 @@ const { send, evalJs, waitFor, close } = await connect();
 
 const ROOT = `${ARCHIVE}/终端键位`;
 mkdirSync(ROOT, { recursive: true });
-writeFileSync(`${ROOT}/a.txt`, "一页字\n");
+writeFileSync(`${ROOT}/a.txt`, Array.from({ length: 300 }, (_, i) => `line ${i + 1}`).join("\n"));
 await fetch(PAGE + "api/chats/save", {
   method: "POST",
   headers: { "Content-Type": "application/json" },
@@ -86,8 +86,22 @@ await waitFor(
   `!document.querySelector("#workCommand input").readOnly && document.querySelector("#workTerminalOutput").textContent.includes("退出码：0")`,
   30000
 ).catch(() => {});
-const ordered = await evalJs(`document.querySelector("#workTerminalOutput").textContent`);
+const ordered = await evalJs(`document.querySelector(".work-run-text").textContent`);
 const at = ["ERR1", "OUT2", "ERR3"].map(mark => ordered.indexOf(mark));
 check("终端按到达先后显示两路输出", at.every(index => index >= 0) && at[0] < at[1] && at[1] < at[2], JSON.stringify({ at }));
 
+await evalJs(`document.querySelector("#workTerminalOutput summary").click(); true`);
+await run('echo "a.txt:148:1"');
+await waitFor(`!!document.querySelector("[data-run-file]") && !document.querySelector("#workCommand input").readOnly`, 20000);
+check(
+  "追加一条不展开旧段，回填不执行",
+  await evalJs(`(() => {
+  const runs = document.querySelectorAll("#workTerminalOutput details");
+  runs[1].querySelector("[data-run-fill]").click();
+  return runs.length === 2 && !runs[0].open && runs[1].open && document.querySelector("#workCommand input").value === 'echo "a.txt:148:1"' && !document.querySelector("#workCommand input").readOnly;
+})()`)
+);
+await evalJs(`document.querySelector("[data-run-file]").click(); true`);
+await waitFor(`window.getSelection().toString() === "line 148" && document.querySelector("#fileViewerStage").scrollTop > 0`);
+check("终端的文件位置复用原签，选中报错行", await evalJs(`document.querySelectorAll("#workTabs [data-work-tab]").length === 1`));
 await close();

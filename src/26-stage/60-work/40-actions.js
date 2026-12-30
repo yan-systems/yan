@@ -1,12 +1,13 @@
 // 言 · 工作区 · 交互与终端：页签动作、新建/改名/删改重基准、右键菜单、终端与事件绑定
 // 切走再切回也算导航，不能只凭回包时恰好还在原签就摊开对照。
 let workTabNavigation = 0;
-function workActivate(index, trigger = null) {
+function workActivate(index, trigger = null, line = 0) {
   const tab = work.tabs[index];
   if (!tab || !work.open) return;
   if (tab !== work.tabs[work.active]) workTabNavigation++;
   workRememberPosition();
   work.active = index;
+  if (line && ["html", "markdown"].includes(fileKind(tab.path).view)) tab.raw = true;
   workPaint();
   if (tab.diff) {
     const message = latestChangeReply(currentConversation());
@@ -14,19 +15,23 @@ function workActivate(index, trigger = null) {
     const html = workDiffHtml(message, tab.path);
     showInFileViewer(t`${tab.path} · 这一答的改动`, html, trigger, t("览"), "stage");
     $("#fileViewerStage")._workDiffHtml = html;
-  } else if (workDrafts.has(tab.path)) workRenderEditor(tab, trigger);
-  else {
+  } else if (workDrafts.has(tab.path)) {
+    workRenderEditor(tab, trigger);
+    if (line) workSelectLine(line);
+  } else {
     // 刷新可能让同一张签读到另一份同名文件；重读也要换代。
-    workOpened.set(tab, {});
-    return openFileViewer({ file: tab.path }, "", trigger, "stage", tab.raw).then(() => {
-      if (work.open && work.tabs[work.active] === tab && workViewingTarget().same) {
+    const opening = {};
+    workOpened.set(tab, opening);
+    return openFileViewer({ file: tab.path }, "", trigger, "stage", tab.raw).then(ok => {
+      if (ok && work.open && work.tabs[work.active] === tab && workOpened.get(tab) === opening && workViewingTarget().same) {
         workRestorePosition(workPositions.get(tab.path));
+        if (line) workSelectLine(line);
       }
     });
   }
 }
 // 单击只占一张临时页签；双击固定后，才为下一次查看留出新的临时页签。
-function workOpenPath(path, trigger = null, pin = false, diff = work.mode === "changes") {
+function workOpenPath(path, trigger = null, pin = false, diff = work.mode === "changes", line = 0) {
   if (!work.open || !path) return;
   const key = workPathKey(path);
   let index = work.tabs.findIndex(tab => tab.diff === diff && workPathKey(tab.path) === key);
@@ -42,7 +47,7 @@ function workOpenPath(path, trigger = null, pin = false, diff = work.mode === "c
     work.tabs[index].pinned = true;
     if (index === work.active) return workPaint();
   }
-  return workActivate(index, trigger);
+  return workActivate(index, trigger, line);
 }
 function workPinTab(index) {
   const tab = work.tabs[index];
@@ -583,6 +588,76 @@ function workTerminalPromptText() {
   if (!cwd) return ">";
   return bootstrap.work?.platform === "win32" ? "PS " + cwd.replace(/\//g, "\\") + ">" : cwd + " $";
 }
+// 只把行首或栈帧中明确带行号的本地文本路径做成按钮，不探测磁盘、不接网址与共享路径。
+function workTerminalLinks(text, cwd) {
+  const location = /^(\s*(?:at\s+(?:[^()\r\n]*\()?)?)((?:[A-Za-z]:[\\/])?[^\s:<>"'|()?*]+):(\d+)(?::\d+)?(?=[\s:)]|$)/;
+  return text
+    .split("\n")
+    .map(row => {
+      const match = location.exec(row);
+      if (!match || !Number(match[3])) return escapeHtml(row);
+      const [all, prefix, file, line] = match,
+        name = slashed(file),
+        win = /^[a-z]:/i.test(cwd);
+      if (/^\/\//.test(name) || cwd.startsWith("//") || (win ? name.startsWith("/") : /:|\\/.test(file))) return escapeHtml(row);
+      const path = workCleanDir(/^(?:[a-z]:|\/)/i.test(name) ? name : joinFile(cwd, name));
+      if (!["text", "markdown", "html"].includes(fileKind(path).view)) return escapeHtml(row);
+      return (
+        escapeHtml(prefix) +
+        `<button type="button" data-run-file="${escapeHtml(path)}" data-line="${line}" title="${escapeHtml(path)}">${escapeHtml(all.slice(prefix.length))}</button>` +
+        escapeHtml(row.slice(all.length))
+      );
+    })
+    .join("\n");
+}
+function workSelectLine(line) {
+  const stage = $("#fileViewerStage"),
+    input = /** @type {HTMLTextAreaElement|null} */ (stage.querySelector("textarea.work-file-editor")),
+    node = stage.querySelector(".file-viewer-code")?.firstChild,
+    text = input?.value ?? node?.textContent;
+  if (!text) return;
+  let start = 0;
+  for (let i = 1; i < line; i++) {
+    start = text.indexOf("\n", start) + 1;
+    if (!start) return;
+  }
+  const at = text.indexOf("\n", start),
+    end = at < 0 ? text.length : at;
+  if (input) {
+    input.focus();
+    input.setSelectionRange(start, end);
+  } else if (node?.nodeType === Node.TEXT_NODE) {
+    const range = document.createRange();
+    range.setStart(node, start);
+    range.setEnd(node, end);
+    window.getSelection()?.removeAllRanges();
+    window.getSelection()?.addRange(range);
+    stage.scrollTop += range.getBoundingClientRect().top - stage.getBoundingClientRect().top - stage.clientHeight / 3;
+  }
+}
+function workRunHtml(run) {
+  const action = (key, icon, label) =>
+    `<button type="button" data-run-${key} title="${label}" aria-label="${label}">${brushIcon(icon)}</button>`;
+  return `<details open data-run="${run.id}"><summary><span>${escapeHtml(run.prompt)} ${escapeHtml(run.command)}</span><span class="work-terminal-actions">${action("copy", "copy", t("复制输出"))}${action("fill", "back", t("填入指令"))}</span></summary><div class="work-run-text"></div><div class="work-run-status"></div></details>`;
+}
+function workRunClick(target) {
+  const button = target.closest("button");
+  if (!button) return;
+  const run = work.terminalRuns.find(item => item.id === button.closest("details")?.dataset.run);
+  if (!run) return;
+  if (button.dataset.runFile) {
+    work.terminalWide = false;
+    void workOpenPath(button.dataset.runFile, button, false, false, Number(button.dataset.line));
+  } else if (button.hasAttribute("data-run-copy")) void copyAndSay(run.text);
+  else if (button.hasAttribute("data-run-fill") && !work.command) {
+    const input = /** @type {HTMLInputElement} */ ($("#workCommand input"));
+    work.terminalHistoryAt = work.terminalHistory.lastIndexOf(run.command);
+    work.terminalDraft = input.value;
+    input.value = run.command;
+    input.focus();
+    input.setSelectionRange(input.value.length, input.value.length);
+  }
+}
 function workTerminalPaint() {
   $(".work-rail [data-work-terminal]").setAttribute("aria-pressed", String(work.terminal));
   const terminal = $("#workTerminal"),
@@ -597,10 +672,21 @@ function workTerminalPaint() {
   const output = $("#workTerminalOutput"),
     body = $("#workTerminalBody"),
     follow = body.scrollHeight - body.scrollTop - body.clientHeight < 32;
-  if (output.textContent !== work.terminalText) {
-    output.textContent = work.terminalText;
-    if (follow) body.scrollTop = body.scrollHeight;
-  }
+  syncList(
+    output,
+    work.terminalRuns.map(run => ({
+      key: run.id,
+      raw: run.text,
+      sig: run.status,
+      html: () => workRunHtml(run),
+      paint: el => {
+        el.querySelector(".work-run-text").innerHTML = workTerminalLinks(run.text, run.cwd);
+        el.querySelector(".work-run-status").textContent = run.status;
+        el.querySelector("[data-run-copy]").disabled = !run.text;
+      }
+    }))
+  );
+  if (follow) body.scrollTop = body.scrollHeight;
   const prompt = $("#workTerminalPrompt");
   prompt.textContent = work.command ? "…" : workTerminalPromptText();
   prompt.title = workTerminalCwd();
@@ -609,11 +695,25 @@ function workTerminalPaint() {
   input.disabled = !work.root;
   $("#workCommand button").disabled = !!work.command || !work.root;
   $("[data-work-stop]").disabled = !work.command || work.command.stopping;
-  $("[data-work-clear]").disabled = !work.terminalText;
+  $("[data-work-clear]").disabled = !work.terminalRuns.length;
   $("[data-work-terminal-wide]").setAttribute("aria-pressed", String(work.terminalWide));
 }
-function workTerminalAppend(text) {
-  work.terminalText = (work.terminalText + text).slice(-60000);
+// 清屏不终止在跑的命令，后续只补回新到的输出。整段淘汰旧记录，最后一段过长才裁头。
+function workTerminalAppend(run, text) {
+  const runs = work.terminalRuns;
+  if (runs.at(-1) !== run) {
+    run.text = "";
+    runs.push(run);
+  }
+  run.text = (run.text + text).slice(-60000);
+  let left = 60000;
+  for (let i = runs.length - 1; i >= 0; i--) {
+    left -= runs[i].text.length + runs[i].command.length + runs[i].prompt.length;
+    if (left < 0 || runs.length - i > 100) {
+      runs.splice(0, Math.min(i + 1, runs.length - 1));
+      break;
+    }
+  }
   if (work.open && $("#workTerminal")) workTerminalPaint();
 }
 function workTerminalCancel() {
@@ -656,11 +756,11 @@ async function workRunCommand(command) {
   if (work.terminalHistory.at(-1) !== command) work.terminalHistory = [...work.terminalHistory, command].slice(-100);
   work.terminalHistoryAt = work.terminalHistory.length;
   work.terminalDraft = "";
-  const prompt = workTerminalPromptText(),
+  const run = { id: uid(), cwd, command, prompt: workTerminalPromptText(), text: "", status: "" },
     state = { controller: new AbortController(), job: null, stopping: false };
   work.command = state;
   const signal = state.controller.signal;
-  workTerminalAppend((work.terminalText && !work.terminalText.endsWith("\n") ? "\n" : "") + prompt + " " + command + "\n");
+  workTerminalAppend(run, "");
   if (work.open) $("#workTerminalBody").scrollTop = $("#workTerminalBody").scrollHeight;
   try {
     const cd = workTerminalCd(command);
@@ -686,7 +786,7 @@ async function workRunCommand(command) {
     }
     for (;;) {
       // 桥接在终端模式交的是按到达先后合成的同一条流；stdout 为空时才退回 stderr（旧桥接）。
-      workTerminalAppend(result.stdout || result.stderr || "");
+      workTerminalAppend(run, result.stdout || result.stderr || "");
       // 进程退了不等于输出交齐：桥接一次只交一段，还有后续就接着领（见 backgroundReport 的 more）。
       if (!result.running && !result.more) break;
       if (!state.job) throw Error(t("终端指令编号已失效"));
@@ -699,11 +799,12 @@ async function workRunCommand(command) {
     }
     // 自然退出、确认停止与结果未知分开报：点停止时若进程已自己退了，回执里没有 stopped，不能一律写成「已停止」。
     const status = result.timedOut ? t("执行超时") : result.stopped ? t("已停止") : t`退出码：${result.exitCode}`;
-    workTerminalAppend((work.terminalText.endsWith("\n") ? "" : "\n") + "[" + status + "]\n");
+    run.status = "[" + status + "]";
+    workTerminalAppend(run, "");
   } catch (error) {
     if (work.command !== state) return;
     if (state.job) void bridge("/api/work/check", { ...state.job, stop: true }, AbortSignal.timeout(8000)).catch(() => {});
-    workTerminalAppend((state.stopping ? t("停止请求已发出，结果未知") : errorDetail(error, 200)) + "\n");
+    workTerminalAppend(run, (state.stopping ? t("停止请求已发出，结果未知") : errorDetail(error, 200)) + "\n");
   } finally {
     if (work.command === state) {
       work.command = null;
@@ -747,9 +848,10 @@ function bindWork() {
       if (work.terminal) $("#workCommand input").focus();
       return;
     }
+    if (target.closest("#workTerminalOutput")) return workRunClick(target);
     if (target.closest("[data-work-stop]")) return workTerminalStop();
     if (target.closest("[data-work-clear]")) {
-      work.terminalText = "";
+      work.terminalRuns = [];
       return workTerminalPaint();
     }
     if (target.closest("[data-work-terminal-wide]")) {
@@ -898,7 +1000,7 @@ function bindWork() {
         workTerminalRecall(event.key === "ArrowUp" ? -1 : 1, input);
       } else if (event.ctrlKey && event.key.toLowerCase() === "l") {
         event.preventDefault();
-        work.terminalText = "";
+        work.terminalRuns = [];
         workTerminalPaint();
       }
       return;

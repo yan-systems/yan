@@ -551,6 +551,30 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+#workTerminalOutput summary {
+  cursor: pointer;
+  color: var(--ink-2);
+}
+#workTerminalOutput .work-terminal-actions {
+  float: right;
+  visibility: hidden;
+}
+#workTerminalOutput details:is(:hover, :focus-within) .work-terminal-actions {
+  visibility: visible;
+}
+#workTerminalOutput [data-run-file] {
+  font: inherit;
+  color: inherit;
+  padding: 0;
+  text-decoration: underline dotted;
+  text-underline-offset: 3px;
+}
+#workTerminalOutput [data-run-file]:hover {
+  color: var(--accent);
+}
+.work-run-status {
+  color: var(--ink-2);
+}
 #workTerminalOutput:empty {
   display: none;
 }

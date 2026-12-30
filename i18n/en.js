@@ -3,6 +3,8 @@
 // 用语直白：言 → Chat、行 → Agent、卷宗 → Files、帮手 → subagent、余墨 → tokens left、旁注 → side thread、游目 → Browser
 var YAN_EN = {
   "有技能作业还在跑，等它结束再换": "A skill operation is still running. Wait for it to finish before moving storage",
+  填入指令: "Insert command",
+  复制输出: "Copy output",
   清空终端: "Clear terminal",
   展开终端: "Expand terminal",
   调整终端高度: "Resize terminal",

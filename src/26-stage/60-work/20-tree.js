@@ -146,7 +146,7 @@ function workResetWorkspace() {
   work.searchRows = [];
   work.searchStatus = "";
   workTerminalCancel();
-  work.terminalText = "";
+  work.terminalRuns = [];
   work.terminalDir = "";
   work.terminalHistory = [];
   work.terminalHistoryAt = 0;
