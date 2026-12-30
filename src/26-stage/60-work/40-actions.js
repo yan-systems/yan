@@ -714,6 +714,20 @@ async function workRunCommand(command) {
     }
   }
 }
+function workCrumbMenu(anchor) {
+  const rev = work.rootRev,
+    items = workCrumbTrail().more.map(({ name, at }) => ({
+      id: at,
+      label: name,
+      run: () => {
+        if (work.open && work.mode === "list" && work.rootRev === rev) workEnterDir(at);
+      }
+    }));
+  const pop = openMenu(anchor, items, { align: "left", kind: "work-crumbs", className: "stage-pop stage-pick stage-pick-list" });
+  if (!pop) return;
+  for (const button of pop.querySelectorAll("button")) button.title = button.dataset.menu;
+  pop.querySelector("button")?.focus({ preventScroll: true });
+}
 function bindWork() {
   $("#stageWorkBtn").addEventListener("click", () => {
     if (!work.open) return workEnter();
@@ -738,6 +752,15 @@ function bindWork() {
     const newKind = /** @type {HTMLElement|null} */ (target.closest("[data-work-new]"));
     if (newKind) return workStartCreate(workTargetCreateDir(), /** @type {"file"|"dir"} */ (newKind.dataset.workNew));
     if (target.closest("[data-work-refresh]")) return void workRefresh(true);
+    if (target.closest("[data-work-collapse]")) {
+      work.expanded.clear();
+      return workPaint();
+    }
+    const more = target.closest("[data-work-more]");
+    if (more) {
+      event.stopPropagation();
+      return workCrumbMenu(more);
+    }
     const mode = /** @type {HTMLElement|null} */ (target.closest("[data-work-mode]"));
     if (mode) return void workSwitch(/** @type {any} */ (mode.dataset.workMode));
     if (target.closest("[data-work-pick]")) return void workPick();

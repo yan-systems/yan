@@ -137,17 +137,19 @@
   visibility: hidden;
   pointer-events: none;
 }
+/* 拖窄后操作整排另起一行，给路径（尤其是省略的层）留出可点的地方。 */
 .work-bar {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 4px;
   flex: none;
-  height: var(--stage-row-height);
+  min-height: var(--stage-row-height);
   padding: 0 6px 0 8px;
   border-bottom: 1px solid var(--line);
 }
 .work-bar .library-crumbs {
-  flex: 1;
+  flex: 1 0 56px;
   min-width: 0;
   overflow-x: auto;
   white-space: nowrap;
@@ -161,7 +163,7 @@
 .work-bar-acts {
   display: flex;
   align-items: center;
-  flex: none;
+  min-width: 0;
   gap: 1px;
 }
 .work-bar-acts button {

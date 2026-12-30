@@ -4,6 +4,17 @@
 function workChangedFiles() {
   return changeStats(latestChangeReply(currentConversation())).files.map(({ path, created }) => ({ path, created }));
 }
+// 每次画树只归并一次，展开的各层共用。只认原步骤能还原的绝对路，不拿展示根补旧记录。
+function workTreeMarks() {
+  if (work.mode !== "list") return null;
+  const marks = new Map();
+  for (const file of workChangedFiles()) {
+    if (!changeAbsPath(file.path, "")) continue;
+    const key = workPathKey(file.path);
+    if (file.created || !marks.has(key)) marks.set(key, file.created ? "add" : "mod");
+  }
+  return marks.size ? marks : null;
+}
 /** @param {Message} message @param {string} path */
 function workDiffHtml(message, path) {
   const html = changeDiffHtml(message, path),
@@ -79,7 +90,7 @@ function workViewsHtml() {
   return `<div class="stage-views" role="group" aria-label="${t("工作区")}">${buttons}<button type="button" data-work-terminal aria-pressed="${work.terminal}" title="${t("终端")}" aria-label="${t("终端")}">${brushIcon("code")}</button></div>`;
 }
 function workShellHtml() {
-  return `<div class="work-inner"><div class="work-rail">${workViewsHtml()}</div><div class="work-explorer"><div class="work-bar"><div id="workCrumbs" class="library-crumbs"></div><div class="work-bar-acts" role="group" aria-label="${t("目录操作")}"><button type="button" data-work-new="file" title="${t("新建文件")}" aria-label="${t("新建文件")}">${brushIcon("newfile")}</button><button type="button" data-work-new="dir" title="${t("新建文件夹")}" aria-label="${t("新建文件夹")}">${brushIcon("newdir")}</button><button type="button" data-work-refresh title="${t("刷新目录")}" aria-label="${t("刷新目录")}">${brushIcon("reload")}</button><span class="work-bar-sep" aria-hidden="true"></span><button type="button" data-work-pick title="${t("选择文件夹…")}" aria-label="${t("选择文件夹…")}">${brushIcon("folder")}</button></div></div><form id="workFind" class="hidden"><input type="search" aria-label="${t("搜索文件内容")}" placeholder="${t("搜索文件内容")}" maxlength="200"><button type="submit" title="${t("搜索")}" aria-label="${t("搜索")}">${brushIcon("search")}</button></form><div id="workStrips" class="work-tree"></div><i id="workCtxAt" class="stage-pick-at" aria-hidden="true"></i></div><div class="work-resize" role="separator" aria-orientation="vertical" aria-label="${t("调整目录栏宽度")}" tabindex="0"></div><section class="work-editor"><div class="work-tabbar"><div id="workTabs" class="work-tabs" role="tablist"></div><div id="workDocMode" class="work-docmode stage-views"></div></div><div id="workContent" class="work-content">${workEmptyBody(t("选择文件以查看"))}</div>${workTerminalHtml()}</section></div>`;
+  return `<div class="work-inner"><div class="work-rail">${workViewsHtml()}</div><div class="work-explorer"><div class="work-bar"><div id="workCrumbs" class="library-crumbs"></div><div class="work-bar-acts" role="group" aria-label="${t("目录操作")}"><button type="button" data-work-new="file" title="${t("新建文件")}" aria-label="${t("新建文件")}">${brushIcon("newfile")}</button><button type="button" data-work-new="dir" title="${t("新建文件夹")}" aria-label="${t("新建文件夹")}">${brushIcon("newdir")}</button><button type="button" data-work-refresh title="${t("刷新目录")}" aria-label="${t("刷新目录")}">${brushIcon("reload")}</button><button type="button" class="hidden" data-work-collapse title="${t("全部收起")}" aria-label="${t("全部收起")}">${brushIcon("workcollapse")}</button><span class="work-bar-sep" aria-hidden="true"></span><button type="button" data-work-pick title="${t("选择文件夹…")}" aria-label="${t("选择文件夹…")}">${brushIcon("folder")}</button></div></div><form id="workFind" class="hidden"><input type="search" aria-label="${t("搜索文件内容")}" placeholder="${t("搜索文件内容")}" maxlength="200"><button type="submit" title="${t("搜索")}" aria-label="${t("搜索")}">${brushIcon("search")}</button></form><div id="workStrips" class="work-tree"></div><i id="workCtxAt" class="stage-pick-at" aria-hidden="true"></i></div><div class="work-resize" role="separator" aria-orientation="vertical" aria-label="${t("调整目录栏宽度")}" tabindex="0"></div><section class="work-editor"><div class="work-tabbar"><div id="workTabs" class="work-tabs" role="tablist"></div><div id="workDocMode" class="work-docmode stage-views"></div></div><div id="workContent" class="work-content">${workEmptyBody(t("选择文件以查看"))}</div>${workTerminalHtml()}</section></div>`;
 }
 function workTerminalHtml() {
   const button = (action, label, icon) =>
@@ -89,19 +100,23 @@ function workTerminalHtml() {
 function workEmptyBody(text) {
   return `<div class="stage-empty work-empty">${brushIcon("folder", "work-leaf")}<span>${escapeHtml(text)}</span></div>`;
 }
-function workCrumbsHtml() {
+// 省下的层和栏上的层出自同一条路；UNC 的主机与共享名一起留在栏上，不拿共享根作跳转目标。
+function workCrumbTrail() {
   const parts = workParts(work.root),
-    crumbs = [];
+    crumbs = parts.map((name, i) => ({ name, at: workAt(work.root, parts, i + 1) })),
+    keep = work.root.startsWith("//") ? 2 : 1,
+    more = parts.length > 4 ? crumbs.splice(keep, parts.length - keep - 2, { name: "…", at: "" }) : [];
+  if (parts.length && work.root.startsWith("/") && !work.root.startsWith("//")) crumbs.unshift({ name: "/", at: "/" });
+  return { crumbs, more };
+}
+function workCrumbsHtml() {
   if (work.mode === "changes") return t("改动");
   if (work.mode === "search") return t("搜索");
-  if (!parts.length) {
+  const { crumbs } = workCrumbTrail();
+  if (!crumbs.length) {
     if (!work.root) return "";
     return `<button type="button" class="here" data-work-pick title="${escapeHtml(work.root)}">${escapeHtml(work.root)}</button>`;
   }
-  if (work.root.startsWith("/") && !work.root.startsWith("//")) crumbs.push({ name: "/", at: "/" });
-  if (parts.length > 4) crumbs.push({ name: parts[0], at: workAt(work.root, parts, 1) }, { name: "…", at: "" });
-  for (let i = parts.length > 4 ? parts.length - 2 : 0; i < parts.length; i++)
-    crumbs.push({ name: parts[i], at: workAt(work.root, parts, i + 1) });
   return crumbs
     .map((crumb, i) => {
       const sep = i ? `<span class="sep" aria-hidden="true">›</span>` : "";
@@ -109,7 +124,8 @@ function workCrumbsHtml() {
         return `${sep}<button type="button" class="here" data-work-pick title="${escapeHtml(crumb.at)}" aria-label="${t("选择文件夹…")}">${escapeHtml(crumb.name)}</button>`;
       if (crumb.at === "/" || /^[a-z]:$/i.test(crumb.at) || (crumb.at.startsWith("//") && workParts(crumb.at).length <= 2))
         return `${sep}<span>${escapeHtml(crumb.name)}</span>`;
-      if (!crumb.at) return `${sep}<span class="sep" aria-hidden="true">…</span>`;
+      if (!crumb.at)
+        return `${sep}<button type="button" data-work-more title="${t("省略的目录")}" aria-label="${t("省略的目录")}">…</button>`;
       return `${sep}<button type="button" data-work-dir="${escapeHtml(crumb.at)}" title="${escapeHtml(crumb.at)}">${escapeHtml(crumb.name)}</button>`;
     })
     .join("");
@@ -125,14 +141,14 @@ function workCreatePart(dir, depth) {
     html = `<div class="work-row renaming" data-work-create="${kind}" style="--work-indent:${indent}px"><span class="work-chevron"></span><span>${icon}</span><input class="work-rename" type="text" value="" placeholder="${escapeHtml(placeholder)}" aria-label="${escapeHtml(label)}" spellcheck="false" autocomplete="off"></div>`;
   return { key: `create:${kind}:${dir}`, sig: `create:${kind}:${dir}`, html: () => html };
 }
-/** 夹里的提示和文件同行对齐，不能留下 syncList 看不到的裸文本。 @param {string} path @param {number} depth @returns {Part[]} */
-function workBranchParts(path, depth) {
+/** 夹里的提示和文件同行对齐，不能留下 syncList 看不到的裸文本。 @param {string} path @param {number} depth @param {Map<string,string>|null} marks @returns {Part[]} */
+function workBranchParts(path, depth, marks) {
   const branch = work.branches.get(path);
   if (!branch) return [];
   const note = branch.loading && !branch.ready ? t("正在翻…") : branch.error;
   if (note) return [{ key: "status", sig: note, html: () => `<span>${escapeHtml(note)}</span>` }];
   const createPart = workCreatePart(path, depth + 1),
-    parts = [...(createPart ? [createPart] : []), ...workRowParts(workDirectoryRows(path, branch.dirs, branch.entries), depth + 1)];
+    parts = [...(createPart ? [createPart] : []), ...workRowParts(workDirectoryRows(path, branch.dirs, branch.entries), depth + 1, marks)];
   if (!parts.length) {
     const empty = t("此层尚空");
     parts.push({ key: "status", sig: empty, html: () => `<span>${escapeHtml(empty)}</span>` });
@@ -160,12 +176,12 @@ function workDirHeadHtml(row, depth = 0) {
       : `<strong>${name}</strong>`;
   return `<div class="work-row${renaming ? " renaming" : ""}" role="button" tabindex="${renaming ? "-1" : "0"}" data-work-dir="${path}" aria-expanded="${expanded}" style="--work-indent:${indent}px" title="${escapeHtml(details)}"><span class="work-chevron">›</span><span>${caseFigure()}</span>${nameHtml}</div>`;
 }
-function workRowHtml(row, depth = 0) {
+function workRowHtml(row, depth = 0, marks = workTreeMarks()) {
   const { name, path, details, indent, renaming } = workRowMeta(row, depth);
   if (row.dir) {
     const expanded = work.expanded.has(row.path),
       children = expanded
-        ? workBranchParts(row.path, depth)
+        ? workBranchParts(row.path, depth, marks)
             .map(part => part.html())
             .join("")
         : "";
@@ -174,10 +190,10 @@ function workRowHtml(row, depth = 0) {
   const nameHtml = renaming
     ? `<input class="work-rename" type="text" value="${name}" aria-label="${escapeHtml(t("重命名"))}" spellcheck="false" autocomplete="off">`
     : `<span class="work-name"><strong>${name}</strong>${row.where ? `<small>${escapeHtml(row.where)}</small>` : ""}${work.mode !== "list" && row.note ? `<small>${escapeHtml(row.note)}</small>` : ""}</span>`;
-  return `<div class="work-row${renaming ? " renaming" : ""}" role="button" tabindex="${renaming ? "-1" : "0"}" data-work-file="${path}" style="--work-indent:${indent}px" title="${escapeHtml(details)}"><span class="work-chevron"></span><span>${fileFigure(row.name, "", row.state)}</span>${nameHtml}</div>`;
+  return `<div class="work-row${renaming ? " renaming" : ""}" role="button" tabindex="${renaming ? "-1" : "0"}" data-work-file="${path}" style="--work-indent:${indent}px" title="${escapeHtml(details)}"><span class="work-chevron"></span><span>${fileFigure(row.name, "", row.state || marks?.get(workPathKey(row.path)))}</span>${nameHtml}</div>`;
 }
-/** @param {WorkRow[]} rows @param {number} [depth] @returns {Part[]} */
-function workRowParts(rows, depth = 0) {
+/** @param {WorkRow[]} rows @param {number} [depth] @param {Map<string,string>|null} [marks] @returns {Part[]} */
+function workRowParts(rows, depth = 0, marks = workTreeMarks()) {
   return rows.map((row, index) => {
     const renaming = work.mode === "list" && work.renaming === row.path;
     if (row.dir) {
@@ -188,7 +204,7 @@ function workRowParts(rows, depth = 0) {
         key: `dir:${row.path}`,
         sig,
         always: true,
-        html: () => workRowHtml(row, depth),
+        html: () => workRowHtml(row, depth, marks),
         paint: (el, created) => {
           if (created) return;
           const expanded = work.expanded.has(row.path);
@@ -216,21 +232,24 @@ function workRowParts(rows, depth = 0) {
             box.className = "work-children";
             el.append(box);
           }
-          syncList(box, workBranchParts(row.path, depth));
+          syncList(box, workBranchParts(row.path, depth, marks));
         }
       };
     }
-    const html = workRowHtml(row, depth);
+    const html = workRowHtml(row, depth, marks);
     return {
       key: work.mode === "search" ? `search:${index}:${row.path}` : `file:${row.path}`,
-      sig: renaming ? `rename:${row.path}` : html,
+      sig: html,
       html: () => html,
       paint: (el, created) => {
         if (created) return;
         // 同一行内容真变了（大小、状态）也只在原地改细节，保住整行节点，双击才不会被吃掉。
         const fresh = elementFrom(html),
           wasRenaming = el.classList.contains("renaming"),
-          nowRenaming = fresh.classList.contains("renaming");
+          nowRenaming = fresh.classList.contains("renaming"),
+          icon = el.children[1],
+          nextIcon = fresh.children[1];
+        if (icon && nextIcon && icon.innerHTML !== nextIcon.innerHTML) icon.innerHTML = nextIcon.innerHTML;
         if (wasRenaming !== nowRenaming) {
           el.className = fresh.className;
           el.setAttribute("tabindex", fresh.getAttribute("tabindex") || "0");
@@ -238,13 +257,10 @@ function workRowParts(rows, depth = 0) {
           return;
         }
         if (nowRenaming) return;
-        const icon = el.children[1],
-          nextIcon = fresh.children[1],
-          nameBox = el.children[2],
+        const nameBox = el.children[2],
           nextName = fresh.children[2];
         el.setAttribute("title", fresh.getAttribute("title") || "");
         el.setAttribute("style", fresh.getAttribute("style") || "");
-        if (icon && nextIcon && icon.innerHTML !== nextIcon.innerHTML) icon.innerHTML = nextIcon.innerHTML;
         if (nameBox && nextName && nameBox.innerHTML !== nextName.innerHTML) nameBox.innerHTML = nextName.innerHTML;
       }
     };
@@ -386,6 +402,11 @@ function workPaint() {
   if (refreshBtn) refreshBtn.disabled = !work.root;
   const rows = workRows(),
     createPart = workCreatePart(work.root, 0);
+  // 收起父夹仍记得子夹的展开态；只看第一层有没有真正展开的夹。
+  $("#stageWork [data-work-collapse]").classList.toggle(
+    "hidden",
+    work.mode !== "list" || !rows.some(row => row.dir && work.expanded.has(row.path))
+  );
   let empty = t("此层尚空");
   if (work.mode === "search") empty = work.searchStatus;
   else if (work.error) empty = t`目录不可用：${work.error}`;
