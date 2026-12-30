@@ -93,6 +93,7 @@ writeFileSync(
 writeFileSync(`${ROOT}/子夹/深.md`, "# 深一层\n");
 // 言的运行数据（目录记忆、图）落在 .yan/：工作区照列，想读的时候点开就是，不必另开一条路
 mkdirSync(`${ROOT}/.yan`, { recursive: true });
+writeFileSync(`${ROOT}/记忆.md`, "# 同名的另一份\n");
 writeFileSync(`${ROOT}/.yan/记忆.md`, "# 记忆\n\n这一条要看得见。\n");
 
 const wordNS = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
@@ -332,6 +333,52 @@ check("双击固定临时页签", await evalJs(`!document.querySelector("#workTa
 await evalJs(`document.querySelector('[data-work-file$="/一页.txt"]').click(); true`);
 await waitFor(`document.querySelector("#fileViewerStage pre")?.textContent.includes("只有一页字")`);
 check("文件页签同时保留", await evalJs(`document.querySelectorAll("#workTabs [data-work-tab]").length===2`));
+// 保留第一张笔记；同名签进出时，先开的那张也得就地补上、撤下目录。
+{
+  const pin = path =>
+      evalJs(
+        `document.querySelector('[data-work-file$="/${path}"]').dispatchEvent(new MouseEvent("click", {bubbles:true, detail:2})); true`
+      ),
+    tab = index => `document.querySelector('#workTabs [data-work-tab="${index}"]')`,
+    menu = async (index, action) => {
+      await evalJs(`${tab(index)}.dispatchEvent(new MouseEvent("contextmenu", {bubbles:true, cancelable:true, button:2})); true`);
+      await evalJs(`document.querySelector('.chip-pop[data-kind="work-ctx"] [data-menu="${action}"]:not(:disabled)').click(); true`);
+    };
+  await menu(0, "close-others");
+  await pin(".yan/记忆.md");
+  await pin("工作区/记忆.md");
+  check(
+    "只给重名签补目录",
+    await evalJs(
+      `!${tab(0)}.textContent.includes("工作区") && ${tab(1)}.textContent.includes(".yan") && ${tab(2)}.textContent.includes("工作区")`
+    )
+  );
+  await menu(1, "close-right");
+  check(
+    "右键关右侧只留左边和所指签，重名消失就撤目录",
+    await evalJs(
+      `${tab(0)}.textContent.includes("笔记.md") && ${tab(1)}.textContent.includes("记忆.md") && !${tab(1)}.textContent.includes(".yan") && !${tab(2)}`
+    )
+  );
+  await pin("工作区/记忆.md");
+  await waitFor(`document.querySelector("#fileViewerStage h1")?.textContent === "同名的另一份"`);
+  const middle = await evalJs(
+    `(() => { ${tab(1)}.scrollIntoView({block:"nearest",inline:"nearest",behavior:"instant"}); const r = ${tab(1)}.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`
+  );
+  await send("Input.dispatchMouseEvent", { type: "mousePressed", ...middle, button: "middle", buttons: 4, clickCount: 1 });
+  await send("Input.dispatchMouseEvent", { type: "mouseReleased", ...middle, button: "middle", buttons: 0, clickCount: 1 });
+  check(
+    "中键关非当前签，原件仍在眼前",
+    await evalJs(
+      `!${tab(2)} && ${tab(1)}.title.includes("/工作区/记忆.md") && ${tab(1)}.getAttribute("aria-selected") === "true" && document.querySelector("#fileViewerStage h1")?.textContent === "同名的另一份"`
+    )
+  );
+  await menu(0, "close-others");
+  await waitFor(`document.querySelector("#fileViewerStage h1")?.textContent === "笔记"`);
+  check("右键关闭其他页签保留所指签而非当前签", await evalJs(`!${tab(1)} && ${tab(0)}.title.includes("/笔记.md")`));
+  await pin("工作区/一页.txt");
+  await waitFor(`document.querySelector("#fileViewerStage pre")?.textContent.includes("只有一页字")`);
+}
 await evalJs(`document.querySelector('#workTabs [data-work-tab="0"]').click(); true`);
 await waitFor(`document.querySelector("#fileViewerStage h1")?.textContent === "笔记"`);
 await evalJs(`document.querySelector("#stageWorkBtn").click(); true`);

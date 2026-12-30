@@ -50,6 +50,8 @@ var YAN_EN = {
   未保存: "Unsaved",
   "保存失败：{0}": "Failed to save: {0}",
   "双击或 Shift+Enter 固定页签": "Double-click or press Shift+Enter to keep the tab open",
+  关闭其他页签: "Close Other Tabs",
+  关闭右侧页签: "Close Tabs to the Right",
   终端: "Terminal",
   输入指令: "Enter command",
   搜索范围有限: "Search results are limited",

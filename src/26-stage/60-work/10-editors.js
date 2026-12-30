@@ -878,15 +878,20 @@ async function workToggleEditor(path = "") {
 /** @param {any} tab @returns {Promise<boolean>} 可以离开吗 */
 async function workLeaveDraft(tab) {
   if (!tab || !workDirty(tab.path)) return true;
+  const path = tab.path,
+    draft = workDrafts.get(path),
+    dir = workTabDirs()[work.tabs.indexOf(tab)],
+    name = slashed(path).split("/").pop();
   const answer = await askConfirm({
     title: t("先存下改动？"),
-    body: t`「${tab.path.split("/").pop()}」有未保存的改动，弃了就没了。`,
+    body: t`「${dir ? joinFile(dir, name) : name}」有未保存的改动，弃了就没了。`,
     ok: t("保存"),
     danger: false,
     cancel: t("放弃"),
     cancelDanger: true,
     cancelValue: "discard"
   });
+  if (!work.tabs.includes(tab) || tab.path !== path || workDrafts.get(path) !== draft) return false;
   if (answer === "discard") return true;
   if (answer !== true) return false;
   await workSaveEditor(tab);

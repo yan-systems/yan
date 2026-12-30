@@ -52,30 +52,38 @@ function workPinTab(index) {
 }
 function workCloseTab(index) {
   const tab = work.tabs[index];
-  if (!tab) return;
-  const draft = tab.diff ? null : workDrafts.get(tab.path);
-  if (draft?.saving) return;
-  if (draft && workDirty(tab.path)) {
-    void workLeaveDraft(tab).then(canLeave => {
-      const current = work.tabs.indexOf(tab);
-      if (!canLeave || current < 0 || workDrafts.get(tab.path) !== draft || draft.saving) return;
-      workDrafts.delete(tab.path);
-      workCloseTab(current);
-    });
-    return;
+  if (tab) return workCloseTabs([tab]);
+}
+// 认开菜单时的签，不按会移动的下标关。遇到未存稿才停下来问，连续的净签只重画、换预览一次。
+/** @param {typeof work.tabs} tabs @param {typeof work.tabs[number] | null} keep */
+async function workCloseTabs(tabs, keep = null) {
+  const closing = new Set();
+  function flush() {
+    if (!closing.size) return;
+    const gone = workTabsAfterRemoval(work.tabs, work.active, tab => closing.has(tab));
+    closing.clear();
+    work.tabs = gone.tabs;
+    work.active = gone.removed ? -1 : gone.index;
+    if (gone.removed && gone.index >= 0) return void workActivate(gone.index);
+    if (!work.tabs.length) workCloseViewer();
+    workPaint();
   }
-  if (draft) workDrafts.delete(tab.path);
-  const active = index === work.active;
-  work.tabs.splice(index, 1);
-  if (index < work.active) work.active--;
-  if (active) {
-    if (work.tabs.length) workActivate(Math.min(index, work.tabs.length - 1));
-    else {
-      work.active = -1;
-      workCloseViewer();
+  const live = tab => work.open && work.tabs.includes(tab) && (!keep || work.tabs.includes(keep));
+  for (const tab of tabs) {
+    if (tab === keep || !live(tab)) break;
+    const path = tab.path,
+      draft = tab.diff ? null : workDrafts.get(path);
+    if (draft?.saving) break;
+    if (draft && workDirty(path)) {
+      flush();
+      const text = draft.text;
+      if (!(await workLeaveDraft(tab))) return;
+      if (!live(tab) || tab.path !== path || workDrafts.get(path) !== draft || draft.saving || draft.text !== text) return;
     }
+    if (draft) workDrafts.delete(path);
+    closing.add(tab);
   }
-  workPaint();
+  flush();
 }
 function workSwitch(mode) {
   if (work.mode === mode && !work.collapsed) {
@@ -500,10 +508,36 @@ function workQuotePath(path, dir) {
   persistDraft();
   $("#chatInput")?.focus();
 }
+// 签名、朱点、叉与留白都指向这一张签；预览正文里的同名标记不算。
+function workTabAt(target) {
+  const cell = target.closest("#workTabs > .work-tab");
+  if (!cell || cell.parentElement !== $("#workTabs")) return null;
+  const index = Number(cell.querySelector("[data-work-tab]")?.getAttribute("data-work-tab"));
+  return work.tabs[index] ? { cell, index } : null;
+}
 function workContextMenu(event) {
-  if (!work.open || work.collapsed || !work.root) return;
+  if (!work.open) return;
   const target = /** @type {HTMLElement} */ (event.target);
-  if (!target.closest("#workStrips")) return;
+  const hit = workTabAt(target);
+  if (hit) {
+    event.preventDefault();
+    closeChipPop();
+    const { cell, index } = hit,
+      keep = work.tabs[index],
+      others = work.tabs.filter(tab => tab !== keep),
+      right = work.tabs.slice(index + 1);
+    openMenu(
+      cell,
+      [
+        { id: "close-others", label: t("关闭其他页签"), disabled: !others.length, run: () => void workCloseTabs(others, keep) },
+        { id: "close-right", label: t("关闭右侧页签"), disabled: !right.length, run: () => void workCloseTabs(right, keep) }
+      ],
+      { align: "left", kind: "work-ctx", className: "stage-pop stage-ctx" }
+    );
+    $("#workTabs").addEventListener("scroll", closeChipPop, { once: true, passive: true });
+    return;
+  }
+  if (work.collapsed || !work.root || !target.closest("#workStrips")) return;
   const row = /** @type {HTMLElement|null} */ (target.closest("#workStrips .work-row"));
   if (target.closest(".work-rename") || row?.classList.contains("renaming")) return;
   const dirPath = row?.dataset.workDir || "",
@@ -840,6 +874,17 @@ function bindWork() {
       input.value = "";
       void workRunCommand(command);
     }
+  });
+  // 按下中键先阻止浏览器自动滚动；在同一签上松开才关闭，不切到它。
+  box.addEventListener("mousedown", event => {
+    if (event.button === 1 && workTabAt(event.target)) event.preventDefault();
+  });
+  box.addEventListener("auxclick", event => {
+    if (event.button !== 1) return;
+    const hit = workTabAt(event.target);
+    if (!hit) return;
+    event.preventDefault();
+    void workCloseTab(hit.index);
   });
   box.addEventListener("contextmenu", workContextMenu);
   box.addEventListener("focusout", event => {
