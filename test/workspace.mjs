@@ -543,6 +543,14 @@ check(
     `/这一答的改动/.test(document.querySelector("#fileViewerName").textContent) && !!document.querySelector("#fileViewerStage .split-diff") && document.querySelector("#fileViewerStage .work-diff-head").children.length===2 && document.querySelector("#fileViewer").classList.contains("in-stage")`
   )
 );
+await evalJs(
+  `(() => {const r=document.createRange(), s=getSelection();r.selectNodeContents(document.querySelector('#fileViewerStage .split-diff > span:nth-child(2)'));s.removeAllRanges();s.addRange(r);return true})()`
+);
+await waitFor(`!!document.querySelector('#quoteTip:not(.hidden)')`);
+await evalJs(`document.querySelector('#quoteTip [data-tip=quote]').click();true`);
+const fromDiff = await evalJs(`__yanState().drafts['work-changes']?.quote?.model`);
+check("对照的选区带上文件与所在一侧", fromDiff === `工作区文件：${ROOT}/新建.md\n改动后：\n# 新建`, fromDiff);
+await evalJs(`document.querySelector('#composerQuoteClose').click();true`);
 await evalJs(`document.querySelector("#fileViewerClose").click(); true`);
 await waitFor(`document.querySelector("#fileViewer").classList.contains("hidden")`);
 await evalJs(`document.querySelector('#stageWork [data-work-mode="list"]').click(); true`);

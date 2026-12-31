@@ -373,9 +373,9 @@ function renderOldTail() {
   }
 }
 // 草稿的内容：话、案上的件、引文。与上一次对齐时一样，就是这一页没动过它
-/** @param {string} text @param {Array<{ id?: string, name?: string }>} attachments @param {{ text?: string }|null} [quote] */
+/** @param {string} text @param {Array<{ id?: string, name?: string }>} attachments @param {{ text?: string, model?: string }|null} [quote] */
 function draftSignature(text, attachments, quote) {
-  return JSON.stringify([text, attachments.map(file => file.id || file.name || ""), quote?.text || ""]);
+  return JSON.stringify([text, attachments.map(file => file.id || file.name || ""), quote?.text || "", quote?.model || ""]);
 }
 /** 记下眼前这一份为「没动过」的基准 @param {{ value?: string }|null} input */
 function markDraftSynced(input) {

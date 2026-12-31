@@ -132,8 +132,13 @@ function selectionAnchor() {
     part = parts.findIndex(body => body.contains(host));
   return part >= 0 ? { ...anchor, occurrence: occurrenceBefore(parts[part], range, text), part } : { ...anchor, quoteOnly: true };
 }
+// 两处共用一枚浮签、同一种拖放；建旁注仍只认消息正文。
+function quoteAnchor() {
+  return workSelectionAnchor() || selectionAnchor();
+}
 function setupQuoteTip() {
-  const tip = $("#quoteTip");
+  const tip = $("#quoteTip"),
+    home = tip.parentElement;
   let current = null,
     timer = null;
   const hide = () => {
@@ -146,10 +151,13 @@ function setupQuoteTip() {
     placeFloating(tip, rect, { side: "above", align: "center", gap: 8, edge: 8 });
   };
   const check = () => {
-    const picked = selectionAnchor();
+    const picked = quoteAnchor();
     if (!picked) return hide();
     const { rect, ...anchor } = picked;
     current = anchor;
+    // 「阔」时游目盖过正文的层叠上下文，浮签跟着选区所在的那一面走。
+    const parent = "model" in anchor ? $("#stagePanel") : home;
+    if (tip.parentElement !== parent) parent.append(tip);
     tip.querySelectorAll('[data-tip="note"], .quote-tip-sep').forEach(el => el.classList.toggle("hidden", !!anchor.quoteOnly));
     place(rect);
   };
@@ -158,12 +166,22 @@ function setupQuoteTip() {
     timer = setTimeout(check, 120);
   });
   // 滚动不算放弃这处划选：选区没变就不会再有 selectionchange，这里收了便再也回不来（生成中跟随到底时浮条一闪即逝）。只跟着挪，翻出视口才藏，翻回来还在
+  $("#stageWork").addEventListener(
+    "scroll",
+    () => {
+      if (!current?.model) return;
+      const picked = workSelectionAnchor();
+      if (picked) place(picked.rect);
+      else tip.classList.add("hidden");
+    },
+    { capture: true, passive: true }
+  );
   const scroller = $("#chatScroll");
   scroller.addEventListener(
     "scroll",
     () => {
       const selection = getSelection();
-      if (!current || !selection?.rangeCount) return;
+      if (!current || current.model || !selection?.rangeCount) return;
       const rect = selection.getRangeAt(0).getBoundingClientRect(),
         box = scroller.getBoundingClientRect();
       if (rect.bottom <= box.top || rect.top >= box.bottom) tip.classList.add("hidden");
@@ -175,6 +193,7 @@ function setupQuoteTip() {
   tip.addEventListener("click", event => {
     const button = event.target.closest("[data-tip]");
     if (!button || !current) return hide();
+    if (current.model && workSelectionAnchor()?.model !== current.model) return hide();
     const { quoteOnly, ...picked } = current;
     getSelection()?.removeAllRanges();
     hide();
@@ -188,7 +207,8 @@ function placeQuoteOnDesk(picked) {
   pendingQuote = picked;
   renderQuote();
   persistDraft();
-  const input = $("#chatInput");
+  if (picked.model && $("#stagePanel").classList.contains("wide")) stageSetWide(false);
+  const input = currentConversation() ? $("#chatInput") : $("#welcomeInput");
   input.focus();
   input.setSelectionRange(input.value.length, input.value.length);
 }
