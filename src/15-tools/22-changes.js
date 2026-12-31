@@ -536,7 +536,8 @@ async function replyDeliverables(conversation, content) {
   /** @type {string[]} */
   const hrefs = [];
   marked.walkTokens(marked.lexer(String(content || "")), token => {
-    if (token.type === "link" || token.type === "image") hrefs.push(token.href);
+    // 指位置不交付文件；另有普通链接时仍照列。
+    if (token.type === "image" || (token.type === "link" && !refLines(token.href))) hrefs.push(token.href);
   });
   const anchor = messageAnchor(conversation),
     root = workRoot(conversation),

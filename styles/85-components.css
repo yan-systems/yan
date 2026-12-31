@@ -550,6 +550,9 @@ button.source-local {
   font-size: 14px;
   line-height: 1.85;
 }
+.file-viewer-code::highlight(yan-file-lines) {
+  background-color: color-mix(in srgb, var(--accent) 20%, transparent);
+}
 .file-viewer-code {
   margin: 0;
   white-space: pre-wrap;

@@ -612,28 +612,18 @@ function workTerminalLinks(text, cwd) {
 }
 function workSelectLine(line) {
   const stage = $("#fileViewerStage"),
-    input = /** @type {HTMLTextAreaElement|null} */ (stage.querySelector("textarea.work-file-editor")),
-    node = stage.querySelector(".file-viewer-code")?.firstChild,
-    text = input?.value ?? node?.textContent;
-  if (!text) return;
-  let start = 0;
-  for (let i = 1; i < line; i++) {
-    start = text.indexOf("\n", start) + 1;
-    if (!start) return;
-  }
-  const at = text.indexOf("\n", start),
-    end = at < 0 ? text.length : at;
+    input = /** @type {HTMLTextAreaElement|null} */ (stage.querySelector("textarea.work-file-editor"));
   if (input) {
+    const offsets = viewerLineOffsets(input.value, line);
+    if (!offsets) return;
     input.focus();
-    input.setSelectionRange(start, end);
-  } else if (node?.nodeType === Node.TEXT_NODE) {
-    const range = document.createRange();
-    range.setStart(node, start);
-    range.setEnd(node, end);
-    window.getSelection()?.removeAllRanges();
-    window.getSelection()?.addRange(range);
-    stage.scrollTop += range.getBoundingClientRect().top - stage.getBoundingClientRect().top - stage.clientHeight / 3;
+    input.setSelectionRange(...offsets);
+    return;
   }
+  const range = viewerLineRange(stage, line);
+  if (!range) return;
+  window.getSelection()?.removeAllRanges();
+  window.getSelection()?.addRange(range);
 }
 function workRunHtml(run) {
   const action = (key, icon, label) =>
