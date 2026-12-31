@@ -106,7 +106,7 @@ function workSwitch(mode) {
       if (work.search) void workSearch(work.search);
     }
     input.focus();
-  } else if (!same) void workRefresh();
+  } else if (!same) return workRefresh();
 }
 function workFocusRename(selectBase = false) {
   const input = /** @type {HTMLInputElement|null} */ ($("#workStrips .work-rename"));
@@ -450,6 +450,61 @@ async function workDeletePath(targetPath, isDir) {
     toast(t`删除失败：${errorDetail(error, 120)}`);
   }
 }
+// 只按人的点名找，不跟着切签卷动目录。认树里列出的原名，尤其是 Windows 的大小写。
+let workTreeLookup = 0;
+function workTreeItem(path) {
+  const rev = work.rootRev,
+    rel = relInside(work.root, workCleanDir(path));
+  if (!rel || work.changeEntries.get(path)?.kind === "missing") return false;
+  return {
+    id: "show-in-tree",
+    label: t("在目录树中显示"),
+    run: () => {
+      if (work.open && rev === work.rootRev) void workShowInTree(rel);
+    }
+  };
+}
+async function workShowInTree(rel) {
+  const ticket = ++workTreeLookup,
+    switching = work.mode !== "list" || work.collapsed ? workSwitch("list") : null,
+    rev = work.rev,
+    focus = document.activeElement,
+    current = () =>
+      ticket === workTreeLookup &&
+      rev === work.rev &&
+      work.open &&
+      !work.collapsed &&
+      work.mode === "list" &&
+      document.activeElement === focus,
+    missing = () => toast(t("目录树中未找到此文件"));
+  if (switching) await switching;
+  if (!current()) return;
+  const parts = rel.split("/"),
+    file = parts.pop();
+  let dir = work.root,
+    dirs = work.dirs;
+  for (const part of parts) {
+    const key = workPathKey(joinFile(dir, part)),
+      entry = dirs.find(item => workPathKey(joinFile(dir, item.path)) === key);
+    if (!entry) return missing();
+    dir = joinFile(dir, entry.path);
+    if (!work.expanded.has(dir) || !work.branches.get(dir)?.ready) {
+      work.expanded.add(dir);
+      await workLoadBranch(dir);
+      if (!current() || !work.expanded.has(dir)) return;
+    }
+    dirs = work.branches.get(dir)?.dirs || [];
+  }
+  const key = workPathKey(joinFile(dir, file)),
+    row = /** @type {HTMLElement|undefined} */ (
+      [...document.querySelectorAll("#workStrips [data-work-file]")].find(el => workPathKey(el.getAttribute("data-work-file")) === key)
+    );
+  if (!row) return missing();
+  row.classList.add("revealed");
+  row.addEventListener("blur", () => row.classList.remove("revealed"), { once: true });
+  row.focus({ preventScroll: true });
+  row.scrollIntoView({ block: "nearest", inline: "nearest" });
+}
 async function workRevealPath(path) {
   if (!path) return;
   try {
@@ -529,6 +584,7 @@ function workContextMenu(event) {
     openMenu(
       cell,
       [
+        workTreeItem(keep.path),
         { id: "close-others", label: t("关闭其他页签"), disabled: !others.length, run: () => void workCloseTabs(others, keep) },
         { id: "close-right", label: t("关闭右侧页签"), disabled: !right.length, run: () => void workCloseTabs(right, keep) }
       ],
@@ -581,6 +637,7 @@ function workContextMenu(event) {
     items = [
       exists && { id: "open", label: t("打开"), run: () => workOpenPath(filePath, row, true) },
       exists && { id: "native", label: t("以本机程序打开"), run: () => void workOpenNative(filePath) },
+      !canTreeEdit && exists && workTreeItem(filePath),
       exists && { id: "reveal", label: t("在文件管理器中显示"), note: "Shift+Alt+R", run: () => void workRevealPath(filePath) },
       exists && { id: "terminal", label: t("在终端中打开所在目录"), run: () => workOpenTerminalAt(parentDir(filePath) || work.root) },
       exists && '<i class="stage-pop-rule"></i>',

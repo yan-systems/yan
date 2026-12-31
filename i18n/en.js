@@ -1242,6 +1242,8 @@ var YAN_EN = {
   "创建失败：{0}": "Create failed: {0}",
   名称不能包含斜杠或空字符: "Name can't contain slashes or null characters",
   "在 {0} 中搜索": "Search in {0}",
+  在目录树中显示: "Show in file tree",
+  目录树中未找到此文件: "File not found in the tree",
   在文件管理器中显示: "Reveal in File Explorer",
   在终端中打开: "Open in Terminal",
   在终端中打开所在目录: "Open containing folder in Terminal",
