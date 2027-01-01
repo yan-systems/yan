@@ -25,7 +25,8 @@ const work = {
   /** @type {AbortController|null} */
   searchController: null,
   terminal: false,
-  terminalText: "",
+  /** @type {{id:string, cwd:string, command:string, prompt:string, text:string, status:string}[]} */
+  terminalRuns: [],
   terminalDir: "",
   terminalWide: false,
   /** @type {string[]} */
