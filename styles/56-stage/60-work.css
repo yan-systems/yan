@@ -262,7 +262,8 @@
   color: var(--ink);
   font: var(--fs-small) var(--body);
 }
-.work-row:focus-visible {
+.work-row:focus-visible,
+.work-row.revealed:focus {
   outline: 1px solid var(--accent);
   outline-offset: -1px;
 }

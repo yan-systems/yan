@@ -346,6 +346,16 @@ check("文件页签同时保留", await evalJs(`document.querySelectorAll("#work
       await evalJs(`${tab(index)}.dispatchEvent(new MouseEvent("contextmenu", {bubbles:true, cancelable:true, button:2})); true`);
       await evalJs(`document.querySelector('.chip-pop[data-kind="work-ctx"] [data-menu="${action}"]:not(:disabled)').click(); true`);
     };
+  await openDir("工作区");
+  await evalJs(`document.querySelector('[data-work-mode="list"]').click(); true`);
+  await menu(0, "show-in-tree");
+  await waitFor(`document.activeElement?.dataset.workFile?.endsWith("/工作区/笔记.md")`);
+  check(
+    "收起后可从非当前签找到目录里的原件，不切签也不重开预览",
+    await evalJs(
+      `document.querySelector('.work-tab.on [data-work-tab]') === ${tab(1)} && document.querySelector("#fileViewerStage pre")?.textContent.includes("只有一页字") && document.activeElement.getBoundingClientRect().top >= document.querySelector("#workStrips").getBoundingClientRect().top && document.activeElement.getBoundingClientRect().bottom <= document.querySelector("#workStrips").getBoundingClientRect().bottom`
+    )
+  );
   await menu(0, "close-others");
   await pin(".yan/记忆.md");
   await pin("工作区/记忆.md");
@@ -639,6 +649,25 @@ await evalJs(
 await waitFor(
   `!document.querySelector("#fileViewer").classList.contains("hidden") && /这一答的改动/.test(document.querySelector("#fileViewerName").textContent)`
 );
+{
+  const menu = async name =>
+    evalJs(
+      `document.querySelector('#workStrips [data-work-file$="/${name}"]').dispatchEvent(new MouseEvent("contextmenu",{bubbles:true, cancelable:true, button:2})); true`
+    );
+  await menu("旧件.md");
+  check(
+    "缺件不提供目录定位",
+    await evalJs(`!!document.querySelector('.chip-pop[data-kind="work-ctx"]') && !document.querySelector('[data-menu="show-in-tree"]')`)
+  );
+  await menu("新建.md");
+  await evalJs(`document.querySelector('[data-menu="show-in-tree"]').click(); true`);
+  await waitFor(
+    `document.activeElement?.dataset.workFile?.endsWith("/新建.md") && document.querySelector('[data-work-mode="list"]').getAttribute("aria-pressed")==="true"`
+  );
+  check("从改动找到原件，仍看并排对照", await evalJs(`!!document.querySelector("#fileViewerStage .split-diff")`));
+  await evalJs(`document.querySelector('[data-work-mode="changes"]').click(); true`);
+  await waitFor(`document.querySelectorAll("#workStrips .work-row").length === 3`);
+}
 check(
   "改动里的相对路也能看这一答的改动，不是打开原件",
   await evalJs(
@@ -1563,6 +1592,23 @@ check(
   await evalJs('document.querySelector("#workStrips [data-work-file]").click(); true');
   await waitFor('document.querySelector("#fileViewerStage")?.textContent.includes("folder-needle")');
   check("点夹内搜索的命中能打开文件", await evalJs('document.querySelector(".work-tab.on")?.textContent.includes("in-folder.txt")'));
+  await contextClick('#workStrips [data-work-file$="/新建子夹/in-folder.txt"]');
+  check(
+    "搜索结果可分别在树里或系统中定位",
+    await evalJs(`!!document.querySelector('[data-menu="reveal"]') && !!document.querySelector('[data-menu="show-in-tree"]')`)
+  );
+  await evalJs(`document.querySelector('[data-menu="show-in-tree"]').click(); true`);
+  await waitFor(
+    `document.activeElement?.dataset.workFile?.endsWith("/新建子夹/in-folder.txt") && document.querySelector('[data-work-mode="list"]').getAttribute("aria-pressed")==="true"`
+  );
+  check(
+    "搜索定位展开父夹并保留原签",
+    await evalJs(
+      `document.querySelector('#workStrips [data-work-dir$="/新建子夹"]').getAttribute("aria-expanded")==="true" && document.activeElement.getAttribute("aria-current")==="true"`
+    )
+  );
+  await evalJs(`document.querySelector('[data-work-mode="search"]').click(); true`);
+  await waitFor(`!!document.querySelector('#workStrips [data-work-file$="/新建子夹/in-folder.txt"]')`);
   await evalJs("document.querySelector('[data-work-mode=\"list\"]').click(); true");
   await waitFor("!!document.querySelector('#workStrips [data-work-dir$=\"/新建子夹\"]')");
 
