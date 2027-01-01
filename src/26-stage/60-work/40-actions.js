@@ -14,6 +14,11 @@ function workActivate(index, trigger = null, line = 0) {
     if (!message) return;
     const html = workDiffHtml(message, tab.path);
     showInFileViewer(t`${tab.path} · 这一答的改动`, html, trigger, t("览"), "stage");
+    Object.assign($("#fileViewerStage"), {
+      _workDiffTab: tab,
+      scrollTop: tab.diffPosition?.top || 0,
+      scrollLeft: tab.diffPosition?.left || 0
+    });
     $("#fileViewerStage")._workDiffHtml = html;
   } else if (workDrafts.has(tab.path)) {
     workRenderEditor(tab, trigger);
@@ -57,30 +62,38 @@ function workPinTab(index) {
 }
 function workCloseTab(index) {
   const tab = work.tabs[index];
-  if (!tab) return;
-  const draft = tab.diff ? null : workDrafts.get(tab.path);
-  if (draft?.saving) return;
-  if (draft && workDirty(tab.path)) {
-    void workLeaveDraft(tab).then(canLeave => {
-      const current = work.tabs.indexOf(tab);
-      if (!canLeave || current < 0 || workDrafts.get(tab.path) !== draft || draft.saving) return;
-      workDrafts.delete(tab.path);
-      workCloseTab(current);
-    });
-    return;
+  if (tab) return workCloseTabs([tab]);
+}
+// 认开菜单时的签，不按会移动的下标关。遇到未存稿才停下来问，连续的净签只重画、换预览一次。
+/** @param {typeof work.tabs} tabs @param {typeof work.tabs[number] | null} keep */
+async function workCloseTabs(tabs, keep = null) {
+  const closing = new Set();
+  function flush() {
+    if (!closing.size) return;
+    const gone = workTabsAfterRemoval(work.tabs, work.active, tab => closing.has(tab));
+    closing.clear();
+    work.tabs = gone.tabs;
+    work.active = gone.removed ? -1 : gone.index;
+    if (gone.removed && gone.index >= 0) return void workActivate(gone.index);
+    if (!work.tabs.length) workCloseViewer();
+    workPaint();
   }
-  if (draft) workDrafts.delete(tab.path);
-  const active = index === work.active;
-  work.tabs.splice(index, 1);
-  if (index < work.active) work.active--;
-  if (active) {
-    if (work.tabs.length) workActivate(Math.min(index, work.tabs.length - 1));
-    else {
-      work.active = -1;
-      workCloseViewer();
+  const live = tab => work.open && work.tabs.includes(tab) && (!keep || work.tabs.includes(keep));
+  for (const tab of tabs) {
+    if (tab === keep || !live(tab)) break;
+    const path = tab.path,
+      draft = tab.diff ? null : workDrafts.get(path);
+    if (draft?.saving) break;
+    if (draft && workDirty(path)) {
+      flush();
+      const text = draft.text;
+      if (!(await workLeaveDraft(tab))) return;
+      if (!live(tab) || tab.path !== path || workDrafts.get(path) !== draft || draft.saving || draft.text !== text) return;
     }
+    if (draft) workDrafts.delete(path);
+    closing.add(tab);
   }
-  workPaint();
+  flush();
 }
 function workSwitch(mode) {
   if (work.mode === mode && !work.collapsed) {
@@ -295,15 +308,21 @@ async function workCommitInline() {
   const ticket = ++work.inlineTicket,
     ownsInline = () => work.inlineTicket === ticket;
   const input = /** @type {HTMLInputElement|null} */ ($("#workStrips .work-rename")),
-    rawName = input ? input.value.trim() : "";
+    creating = work.creating,
+    renaming = work.renaming,
+    newFile = creating?.kind === "file",
+    value = input?.value.trim() || "",
+    rawName = newFile ? value.replace(/\\/g, "/") : value;
   if (!rawName) return workCancelInline();
-  if (rawName === "." || rawName === ".." || /[\\/\0]/.test(rawName)) {
-    toast(t("名称不能包含斜杠或空字符"));
+  // 只给新建文件拆层，先验原段，不能把空段、上级目录等折叠掉。
+  const invalid = newFile
+    ? rawName.split("/").some(part => !part || part !== part.trim() || /[:\0]|\.$/.test(part))
+    : rawName === "." || rawName === ".." || /[\\/\0]/.test(rawName);
+  if (invalid) {
+    toast(newFile ? t("请填写文件名或有效的相对路径") : t("名称不能包含斜杠或空字符"));
     workFocusRename(false);
     return;
   }
-  const creating = work.creating,
-    renaming = work.renaming;
   if (renaming) {
     const oldName = renaming.split("/").pop() || "";
     if (rawName === oldName) return workCancelInline(renaming);
@@ -368,14 +387,22 @@ async function workCommitInline() {
       const row = document.querySelector(`#workStrips .work-row[data-work-dir="${CSS.escape(nextDir)}"]`);
       row?.focus({ preventScroll: true });
     } else {
-      const nextFile = joinFile(creating.dir, rawName),
-        rel = relInside(scope, nextFile) || rawName;
-      await bridge("/api/work/write", { workdir: scope, path: rel, content: "", create: true }, AbortSignal.timeout(8000));
+      const rel = relInside(scope, joinFile(creating.dir, rawName));
+      if (!rel) throw Error(t("请填写文件名或有效的相对路径"));
+      const res = await bridge(
+        "/api/work/write",
+        { workdir: scope, path: rel, content: "", create: true, workspace: true },
+        AbortSignal.timeout(8000)
+      );
       if (!workCreationStillCurrent(creating, scope, rootRev)) return;
+      const nextFile = joinFile(scope, res.path || rel);
       work.creating = null;
+      // 刷新只读已展开的层；把通往新文件的每一层交给同一趟刷新。
+      for (let dir = parentDir(nextFile); dir && dir !== scope; dir = parentDir(dir)) work.expanded.add(dir);
       await workRefresh();
       if (work.rootRev !== rootRev || !ownsInline()) return;
       workOpenPath(nextFile, null, true, false);
+      document.querySelector(`#workStrips [data-work-file="${CSS.escape(nextFile)}"]`)?.scrollIntoView({ block: "nearest" });
     }
   } catch (error) {
     if (work.rootRev !== rootRev || !ownsInline()) return;
@@ -505,10 +532,36 @@ function workQuotePath(path, dir) {
   persistDraft();
   $("#chatInput")?.focus();
 }
+// 签名、朱点、叉与留白都指向这一张签；预览正文里的同名标记不算。
+function workTabAt(target) {
+  const cell = target.closest("#workTabs > .work-tab");
+  if (!cell || cell.parentElement !== $("#workTabs")) return null;
+  const index = Number(cell.querySelector("[data-work-tab]")?.getAttribute("data-work-tab"));
+  return work.tabs[index] ? { cell, index } : null;
+}
 function workContextMenu(event) {
-  if (!work.open || work.collapsed || !work.root) return;
+  if (!work.open) return;
   const target = /** @type {HTMLElement} */ (event.target);
-  if (!target.closest("#workStrips")) return;
+  const hit = workTabAt(target);
+  if (hit) {
+    event.preventDefault();
+    closeChipPop();
+    const { cell, index } = hit,
+      keep = work.tabs[index],
+      others = work.tabs.filter(tab => tab !== keep),
+      right = work.tabs.slice(index + 1);
+    openMenu(
+      cell,
+      [
+        { id: "close-others", label: t("关闭其他页签"), disabled: !others.length, run: () => void workCloseTabs(others, keep) },
+        { id: "close-right", label: t("关闭右侧页签"), disabled: !right.length, run: () => void workCloseTabs(right, keep) }
+      ],
+      { align: "left", kind: "work-ctx", className: "stage-pop stage-ctx" }
+    );
+    $("#workTabs").addEventListener("scroll", closeChipPop, { once: true, passive: true });
+    return;
+  }
+  if (work.collapsed || !work.root || !target.closest("#workStrips")) return;
   const row = /** @type {HTMLElement|null} */ (target.closest("#workStrips .work-row"));
   if (target.closest(".work-rename") || row?.classList.contains("renaming")) return;
   const dirPath = row?.dataset.workDir || "",
@@ -805,6 +858,20 @@ async function workRunCommand(command) {
     }
   }
 }
+function workCrumbMenu(anchor) {
+  const rev = work.rootRev,
+    items = workCrumbTrail().more.map(({ name, at }) => ({
+      id: at,
+      label: name,
+      run: () => {
+        if (work.open && work.mode === "list" && work.rootRev === rev) workEnterDir(at);
+      }
+    }));
+  const pop = openMenu(anchor, items, { align: "left", kind: "work-crumbs", className: "stage-pop stage-pick stage-pick-list" });
+  if (!pop) return;
+  for (const button of pop.querySelectorAll("button")) button.title = button.dataset.menu;
+  pop.querySelector("button")?.focus({ preventScroll: true });
+}
 function bindWork() {
   $("#stageWorkBtn").addEventListener("click", () => {
     if (!work.open) return workEnter();
@@ -829,6 +896,15 @@ function bindWork() {
     const newKind = /** @type {HTMLElement|null} */ (target.closest("[data-work-new]"));
     if (newKind) return workStartCreate(workTargetCreateDir(), /** @type {"file"|"dir"} */ (newKind.dataset.workNew));
     if (target.closest("[data-work-refresh]")) return void workRefresh(true);
+    if (target.closest("[data-work-collapse]")) {
+      work.expanded.clear();
+      return workPaint();
+    }
+    const more = target.closest("[data-work-more]");
+    if (more) {
+      event.stopPropagation();
+      return workCrumbMenu(more);
+    }
     const mode = /** @type {HTMLElement|null} */ (target.closest("[data-work-mode]"));
     if (mode) return void workSwitch(/** @type {any} */ (mode.dataset.workMode));
     if (target.closest("[data-work-pick]")) return void workPick();
@@ -932,6 +1008,17 @@ function bindWork() {
       input.value = "";
       void workRunCommand(command);
     }
+  });
+  // 按下中键先阻止浏览器自动滚动；在同一签上松开才关闭，不切到它。
+  box.addEventListener("mousedown", event => {
+    if (event.button === 1 && workTabAt(event.target)) event.preventDefault();
+  });
+  box.addEventListener("auxclick", event => {
+    if (event.button !== 1) return;
+    const hit = workTabAt(event.target);
+    if (!hit) return;
+    event.preventDefault();
+    void workCloseTab(hit.index);
   });
   box.addEventListener("contextmenu", workContextMenu);
   box.addEventListener("focusout", event => {

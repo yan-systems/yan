@@ -125,3 +125,34 @@ test("POSIX 根不可跳转，路径仍区分大小写", () => {
   assert.match(html, /data-work-dir="\/home"/);
   assert.match(html, /data-work-pick title="\/home\/project"/);
 });
+
+test("面包屑的省略层逐级回到原路，盘符、共享根和 POSIX 根不进菜单", () => {
+  const f = load([
+    "work",
+    "workCrumbsHtml",
+    `menu: () => {
+      let items;
+      openMenu = (_, list) => { items = list; };
+      workPaint = workRefresh = () => {};
+      workCrumbMenu(null);
+      return items;
+    }`
+  ]);
+  f.work.open = true;
+  for (const base of ["/Users", "D:", "//Nas/Share"]) {
+    f.work.root = `${base}/甲 & 乙/同名/同名/末级`;
+    const html = f.workCrumbsHtml();
+    assert.match(html, /<button [^>]*data-work-more/);
+    assert.ok(html.includes(`data-work-dir="${base}/甲 &amp; 乙/同名/同名"`));
+    const items = f.menu();
+    assert.deepEqual(
+      items.map(item => item.label),
+      ["甲 & 乙", "同名"]
+    );
+    items[1].run();
+    assert.equal(f.work.root, `${base}/甲 & 乙/同名`);
+    assert.doesNotMatch(f.workCrumbsHtml(), /data-work-more/);
+    items[0].run();
+    assert.equal(f.work.root, `${base}/甲 & 乙/同名`, "换根后旧菜单失效");
+  }
+});

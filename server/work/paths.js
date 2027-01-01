@@ -99,11 +99,11 @@ function resolveTarget(workdir, raw, roam) {
   if (target === path.parse(target).root) throw Error("不可把整个磁盘当作目标");
   return target;
 }
-async function assertReachable(workdir, target) {
-  if (pathIsInside(workdir, target)) await assertNoEscapingLink(workdir, target);
+async function assertReachable(workdir, target, options = {}) {
+  if (pathIsInside(workdir, target)) await assertNoEscapingLink(workdir, target, options);
 }
-// 逐层检查符号链接与 Windows junction；允许链接仍指向工作目录内部，拒绝借链接跳到目录外。
-async function assertNoEscapingLink(workdir, target) {
+// 逐层检查符号链接与 Windows junction；通常允许指向根内，工作区新建则与目录树一样不穿链接。
+async function assertNoEscapingLink(workdir, target, { noLinks = false } = {}) {
   const realRoot = await fs.promises.realpath(workdir).catch(error => {
     throw Error(describeFsError(error, workdir));
   });
@@ -117,6 +117,7 @@ async function assertNoEscapingLink(workdir, target) {
     });
     if (!stat) break;
     if (!stat.isSymbolicLink()) continue;
+    if (noLinks) throw Error(`新建文件的路径不能经过链接：${relPath(workdir, current)}`);
     const real = await fs.promises.realpath(current).catch(error => {
       throw Object.assign(Error(`路径包含失效的链接：${relPath(workdir, current)}`), { code: error.code });
     });
