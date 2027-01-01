@@ -6,8 +6,8 @@ const crypto = require("node:crypto");
 const path = require("node:path");
 const { jsonRoute, requestSignal } = require("../http.js");
 const { fetchPublicResponse, readLimitedBytes } = require("../web.js");
-const { describeFsError, clampNumber, canonicalPath, pathIsInside } = require("./paths.js");
-const { stripIllegalNameChars, isReservedWinName } = require("../fs-names.js");
+const { describeFsError, clampNumber, canonicalPath, pathIsInside, SCRATCH_DIR, WORK_SKIP } = require("./paths.js");
+const { stripIllegalNameChars, hasIllegalNameChars, isReservedWinName } = require("../fs-names.js");
 const { decodeText, encodeText, countLines, splitLines, changeHunks, nearestPassage } = require("./text.js");
 const writeTextAtomic = require("./atomic.js");
 const { readOffice, patchOffice } = require("./office.js");
@@ -41,15 +41,28 @@ module.exports = function createFiles(work) {
     };
     try {
       await verify();
-      return { release, verify };
+      return { release, verify, original };
     } catch (error) {
       release();
       throw error;
     }
   }
+  // 工作区只接逐层向下的相对路径。先验整条再建夹，不能经手填路径钻进树上略过的目录。
+  function checkCreatePath(raw) {
+    const parts = String(raw ?? "").split("/"),
+      win = process.platform === "win32";
+    for (const [i, part] of parts.entries()) {
+      if (!part || part !== part.trim() || /[\\:\0]|\.$/.test(part) || (win && (hasIllegalNameChars(part) || isReservedWinName(part))))
+        throw Error("请填写文件名或有效的相对路径");
+      if (part === SCRATCH_DIR || (i < parts.length - 1 && WORK_SKIP.has(win ? part.toLowerCase() : part)))
+        throw Error("新建路径包含工作区不显示的目录");
+    }
+  }
   const writeHandler = async (body, req, res) => {
     // 页面停了就别再动文件：排队等锁时停下，锁到手也不写（见 locks.js）
-    const signal = requestSignal(res);
+    const signal = requestSignal(res),
+      workspaceCreate = body.workspace === true && body.create === true;
+    if (workspaceCreate) checkCreatePath(body.path);
     const workdir = resolveWorkdir(body.workdir),
       file = await targetOf(workdir, body, { write: true });
     if (file === workdir) throw Error("请给出文件名");
@@ -61,8 +74,11 @@ module.exports = function createFiles(work) {
     )
       throw Error("编辑保存须带原文件指纹及完整正文（不超过 20 万字）");
     if (Buffer.byteLength(content) > 32 * 1024 * 1024) throw Error("单个文件不超过 32 MB");
-    const { release, verify } = await lockTarget(workdir, body, file, signal);
+    const { release, verify, original } = await lockTarget(workdir, body, file, signal);
     try {
+      // 树按磁盘上的大小写展开。沿用写锁核过的路径，根本身是别名时也只回根下的部分。
+      const base = workspaceCreate ? await fs.promises.realpath(workdir) : workdir;
+      if (workspaceCreate && !pathIsInside(base, original)) throw Error("写入目标在等待期间已改变");
       const existing = await fs.promises.stat(file).catch(error => {
         if (error.code === "ENOENT") return null;
         throw error;
@@ -95,6 +111,11 @@ module.exports = function createFiles(work) {
       const commit = async buffer => {
         try {
           await verify();
+          // 工作区新建的是空件，直接排他落笔。查重后若有人抢先建好，不能用临时件替掉它。
+          if (workspaceCreate && !buffer.length) {
+            await fs.promises.writeFile(file, buffer, { flag: "wx", signal });
+            return null;
+          }
           await writeTextAtomic(
             file,
             buffer,
@@ -111,6 +132,7 @@ module.exports = function createFiles(work) {
           );
           return null;
         } catch (error) {
+          if (error.code === "EEXIST" && workspaceCreate) throw Error(`${path.basename(file)} 已存在`);
           if (error.code !== "YAN_STALE") throw Error(describeFsError(error, String(body.path)));
           const now = await fs.promises.readFile(file).catch(() => null);
           return { stale: true, path: shownPath(workdir, file), sig: now ? fingerprint(now) : "", missing: !now };
@@ -150,7 +172,7 @@ module.exports = function createFiles(work) {
         lines = countLines(content),
         counts = diff ? { added: diff.added, removed: diff.removed } : { added: existed ? 0 : lines, removed: 0 };
       return {
-        path: shownPath(workdir, file),
+        path: shownPath(base, workspaceCreate ? original : file),
         bytes: output.length,
         lines,
         existed,

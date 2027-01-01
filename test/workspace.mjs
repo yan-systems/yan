@@ -161,6 +161,8 @@ await waitFor(`!document.querySelector("#stagePin").classList.contains("hidden")
 await evalJs(`document.querySelector("#stagePin").click(); document.querySelector("#stageWorkBtn").click(); true`);
 await waitDir("工作区");
 check("言模式默认打开卷宗", await evalJs(`document.querySelector("#workCrumbs .here")?.textContent === "卷宗"`));
+const canCollapse = `!!document.querySelector(".work-bar [data-work-collapse]")?.getClientRects().length`;
+check("没有展开的目录时不露全部收起", !(await evalJs(canCollapse)));
 check("工作区入口在网页签左边", await evalJs(`document.querySelector("#stageWorkBtn").nextElementSibling.id === "stageTabs"`));
 await openDir("工作区");
 await waitDir("子夹");
@@ -453,6 +455,7 @@ await evalJs(
   `document.querySelector('[data-work-mode="search"]').click(); const f=document.querySelector("#workFind"); f.querySelector("input").value="只有一页字"; f.requestSubmit(); true`
 );
 await waitFor(`!!document.querySelector('#workStrips [data-work-file$="/一页.txt"]')`, 20000);
+check("搜索时不露全部收起", !(await evalJs(canCollapse)));
 check("搜索面不显示选夹按钮", await evalJs(`getComputedStyle(document.querySelector(".work-bar [data-work-pick]")).display === "none"`));
 check(
   "全文搜索保留已打开的文件",
@@ -472,6 +475,49 @@ check(
   "浏览器工具在工作区隐藏",
   await evalJs(`["#stageMenuBtn","#stagePen"].every(id=>getComputedStyle(document.querySelector(id)).display==="none")`)
 );
+// 手收父夹仍记得子夹；全部收起连子夹也收起，不动文件页签。
+await openDir("工作区");
+check("只剩藏在父夹里的展开记号时不露全部收起", !(await evalJs(canCollapse)));
+await openDir("工作区");
+await waitFor(`!!document.querySelector('[data-work-file$="/深.md"]')`);
+check("有展开的目录才可全部收起", await evalJs(canCollapse));
+// 把目录栏拖到下限：不能撑高顶栏，也不能靠裁掉操作来对齐。
+const compactBar = await evalJs(`(() => {
+  const pane = document.querySelector(".work-explorer"), bar = pane.querySelector(".work-bar");
+  pane.style.setProperty("--work-tree-width", "112px");
+  try {
+    const r = bar.getBoundingClientRect(), crumbs = bar.querySelector("#workCrumbs").getBoundingClientRect();
+    const buttons = [...bar.querySelectorAll(".work-bar-acts button")].map(el => {
+      const b = el.getBoundingClientRect();
+      return b.top >= crumbs.bottom && b.bottom <= r.bottom && b.left >= r.left && b.right <= r.right &&
+        el.contains(document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2));
+    });
+    return { height: r.height, row: parseFloat(getComputedStyle(bar).getPropertyValue("--stage-row-height")), path: crumbs.width, buttons };
+  } finally {
+    pane.style.removeProperty("--work-tree-width");
+  }
+})()`);
+check(
+  "最窄目录栏仍与页签等高，路径和五个操作互不遮挡",
+  compactBar.height === compactBar.row && compactBar.path > 0 && compactBar.buttons.length === 5 && compactBar.buttons.every(Boolean),
+  JSON.stringify(compactBar)
+);
+await evalJs(`document.querySelector(".work-bar [data-work-collapse]").click(); true`);
+check(
+  "全部收起不动页签",
+  await evalJs(
+    `!(${canCollapse}) && !document.querySelector("#workStrips .work-children") && document.querySelectorAll("#workTabs [data-work-tab]").length === 2`
+  )
+);
+await openDir("工作区");
+await waitDir("子夹");
+check("再展开父夹时子夹已收起", await evalJs(`${dirNamed("子夹")}.getAttribute("aria-expanded") === "false"`));
+// 卷宗在 test/.tmp/.yan 下；从省略的层里点回 .tmp，不改对话的绑定目录。
+await evalJs(`document.querySelector("#workCrumbs [data-work-more]").click(); true`);
+await evalJs(
+  `[...document.querySelectorAll('.chip-pop[data-kind="work-crumbs"] button')].find(el => el.title === ${JSON.stringify(TMP)}).click(); true`
+);
+check("省略号可选中间目录并保留绝对路径", await evalJs(`document.querySelector("#workCrumbs .here")?.title === ${JSON.stringify(TMP)}`));
 await evalJs(`document.querySelector("#stageWorkBtn").click(); true`);
 
 // 改动那一面：这一答改过的件，件图自己换色——石绿新建、泥金改、朱删（盘上已经没有的那件）
@@ -560,7 +606,16 @@ await sleep(300);
 await evalJs(`document.querySelector("#stageWorkBtn").click(); true`);
 await waitFor(`document.querySelector("#workCrumbs .here")?.title === ${JSON.stringify(ROOT)}`, 8000).catch(() => {});
 check("对话已绑目录时跟随它，而不是卷宗", await evalJs(`document.querySelector("#workCrumbs .here")?.title === ${JSON.stringify(ROOT)}`));
+const treeMarks = `[...document.querySelectorAll("#workStrips [data-work-file] .fi[data-state]")].map(el => [el.closest("[data-work-file]").dataset.workFile.split("/").pop(), el.dataset.state]).sort()`;
 await waitDir("空夹");
+check(
+  "未进改动面时目录里的件图已按新建和修改着色",
+  JSON.stringify(await evalJs(treeMarks)) ===
+    JSON.stringify([
+      [".gitignore", "mod"],
+      ["新建.md", "add"]
+    ])
+);
 await openDir("空夹");
 await evalJs(`document.querySelector('#stageWork [data-work-mode="changes"]').click(); true`);
 await waitFor(`document.querySelectorAll("#workStrips .work-row").length === 3`, 8000).catch(() => {});
@@ -1548,6 +1603,17 @@ check(
   await waitFor(`!!document.querySelector('#workStrips [data-work-file$="/新建子夹/in-folder.txt"]')`);
   await evalJs("document.querySelector('[data-work-mode=\"list\"]').click(); true");
   await waitFor("!!document.querySelector('#workStrips [data-work-dir$=\"/新建子夹\"]')");
+
+  // 从已有子夹新建，缺的两层随文件一起建好，不用手动点开树。
+  await contextClick('#workStrips [data-work-dir$="/新建子夹"]');
+  await evalJs(`document.querySelector('.chip-pop[data-kind="work-ctx"] [data-menu="newfile"]').click(); true`);
+  await waitFor('document.activeElement?.classList.contains("work-rename")');
+  await evalJs('document.activeElement.value = "docs/设计/说明.md"; true');
+  await keyPress("Enter", "Enter", 13);
+  await waitFor(
+    `!!document.querySelector('#workStrips [data-work-file$="/新建子夹/docs/设计/说明.md"]') && document.querySelector('.work-tab.on')?.textContent.includes('说明.md')`
+  );
+  check("按相对路径新建空件，树逐层展开并打开新文件", readFileSync(`${ROOT}/新建子夹/docs/设计/说明.md`, "utf8") === "");
 
   // 右键空白处弹出精简菜单。直接以列表容器为目标：树里的条目随用例增减，靠「底部留白」的
   // 坐标认空白并不可靠——内容一长，那一点就落到某一行上

@@ -270,6 +270,14 @@ const BRUSH_ICONS = {
     brushStroke([4, 3.8, 4, 10, 4, 16], 1.4, { tail: 0.12 }) +
     [4, 10, 16].map(y => brushStroke([4, y, 6, y, 8, y], 1.4, { tail: 0.12 })).join("") +
     [4, 10, 16].map(y => brushStroke([10, y, 13.5, y, 17, y], 1.7, { tail: 0.12 })).join(""),
+  // 全部收起：两道折角向上合拢
+  workcollapse: () =>
+    [7, 13]
+      .map(
+        y =>
+          brushStroke([4, y + 2, 7, y, 10, y - 2.5], 1.5, { tail: 0.6 }) + brushStroke([10, y - 2.5, 13, y, 16, y + 2], 1.6, { tail: 0.3 })
+      )
+      .join(""),
   workdiff: () =>
     brushStroke([2.5, 6, 5, 6, 7.5, 6], 1.55, { tail: 0.08 }) +
     brushStroke([5, 3.5, 5, 6, 5, 8.5], 1.55, { tail: 0.08 }) +

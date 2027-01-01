@@ -14,7 +14,7 @@ const work = {
   expanded: new Set(),
   /** @type {Map<string, any>} */
   branches: new Map(),
-  /** @type {{path:string,diff:boolean,raw:boolean,pinned:boolean}[]} */
+  /** @type {{path:string,diff:boolean,raw:boolean,pinned:boolean,diffPosition?:{top:number,left:number}}[]} */
   tabs: [],
   active: -1,
   collapsed: false,
@@ -25,7 +25,8 @@ const work = {
   /** @type {AbortController|null} */
   searchController: null,
   terminal: false,
-  terminalText: "",
+  /** @type {{id:string, cwd:string, command:string, prompt:string, text:string, status:string}[]} */
+  terminalRuns: [],
   terminalDir: "",
   terminalWide: false,
   /** @type {string[]} */
