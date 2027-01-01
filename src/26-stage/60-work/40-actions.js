@@ -14,6 +14,11 @@ function workActivate(index, trigger = null, line = 0) {
     if (!message) return;
     const html = workDiffHtml(message, tab.path);
     showInFileViewer(t`${tab.path} · 这一答的改动`, html, trigger, t("览"), "stage");
+    Object.assign($("#fileViewerStage"), {
+      _workDiffTab: tab,
+      scrollTop: tab.diffPosition?.top || 0,
+      scrollLeft: tab.diffPosition?.left || 0
+    });
     $("#fileViewerStage")._workDiffHtml = html;
   } else if (workDrafts.has(tab.path)) {
     workRenderEditor(tab, trigger);
