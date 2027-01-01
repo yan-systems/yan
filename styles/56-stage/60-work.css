@@ -105,6 +105,7 @@
   margin-top: auto;
 }
 .work-explorer {
+  container-type: inline-size;
   position: relative;
   flex: 0 0 auto;
   --work-pane-open: 1;
@@ -161,7 +162,7 @@
 .work-bar-acts {
   display: flex;
   align-items: center;
-  flex: none;
+  min-width: 0;
   gap: 1px;
 }
 .work-bar-acts button {
@@ -201,6 +202,23 @@
   height: 12px;
   margin: 0 2px;
   background: var(--line);
+}
+/* 五个操作和路径放不下时，在原来的栏高内分两排，不让展开目录挤动文件行。 */
+@container (width < 204px) {
+  .work-page:not(.work-find-mode) .work-bar {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: 1fr 20px;
+    gap: 0;
+    padding-inline: 4px;
+  }
+  .work-bar .library-crumbs button {
+    padding-block: 0;
+    line-height: 16px;
+  }
+  .work-page:not(.work-find-mode) .work-bar-acts button {
+    height: 20px;
+  }
 }
 .work-tree {
   flex: 1;
