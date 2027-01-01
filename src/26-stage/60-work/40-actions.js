@@ -303,15 +303,21 @@ async function workCommitInline() {
   const ticket = ++work.inlineTicket,
     ownsInline = () => work.inlineTicket === ticket;
   const input = /** @type {HTMLInputElement|null} */ ($("#workStrips .work-rename")),
-    rawName = input ? input.value.trim() : "";
+    creating = work.creating,
+    renaming = work.renaming,
+    newFile = creating?.kind === "file",
+    value = input?.value.trim() || "",
+    rawName = newFile ? value.replace(/\\/g, "/") : value;
   if (!rawName) return workCancelInline();
-  if (rawName === "." || rawName === ".." || /[\\/\0]/.test(rawName)) {
-    toast(t("名称不能包含斜杠或空字符"));
+  // 只给新建文件拆层，先验原段，不能把空段、上级目录等折叠掉。
+  const invalid = newFile
+    ? rawName.split("/").some(part => !part || part !== part.trim() || /[:\0]|\.$/.test(part))
+    : rawName === "." || rawName === ".." || /[\\/\0]/.test(rawName);
+  if (invalid) {
+    toast(newFile ? t("请填写文件名或有效的相对路径") : t("名称不能包含斜杠或空字符"));
     workFocusRename(false);
     return;
   }
-  const creating = work.creating,
-    renaming = work.renaming;
   if (renaming) {
     const oldName = renaming.split("/").pop() || "";
     if (rawName === oldName) return workCancelInline(renaming);
@@ -376,14 +382,22 @@ async function workCommitInline() {
       const row = document.querySelector(`#workStrips .work-row[data-work-dir="${CSS.escape(nextDir)}"]`);
       row?.focus({ preventScroll: true });
     } else {
-      const nextFile = joinFile(creating.dir, rawName),
-        rel = relInside(scope, nextFile) || rawName;
-      await bridge("/api/work/write", { workdir: scope, path: rel, content: "", create: true }, AbortSignal.timeout(8000));
+      const rel = relInside(scope, joinFile(creating.dir, rawName));
+      if (!rel) throw Error(t("请填写文件名或有效的相对路径"));
+      const res = await bridge(
+        "/api/work/write",
+        { workdir: scope, path: rel, content: "", create: true, workspace: true },
+        AbortSignal.timeout(8000)
+      );
       if (!workCreationStillCurrent(creating, scope, rootRev)) return;
+      const nextFile = joinFile(scope, res.path || rel);
       work.creating = null;
+      // 刷新只读已展开的层；把通往新文件的每一层交给同一趟刷新。
+      for (let dir = parentDir(nextFile); dir && dir !== scope; dir = parentDir(dir)) work.expanded.add(dir);
       await workRefresh();
       if (work.rootRev !== rootRev || !ownsInline()) return;
       workOpenPath(nextFile, null, true, false);
+      document.querySelector(`#workStrips [data-work-file="${CSS.escape(nextFile)}"]`)?.scrollIntoView({ block: "nearest" });
     }
   } catch (error) {
     if (work.rootRev !== rootRev || !ownsInline()) return;

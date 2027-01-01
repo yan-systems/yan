@@ -61,8 +61,9 @@ module.exports = function createWork({
   // 各文件接口的落点：严的沙箱里不认「全盘」，目录内的机密文件、.git 内部（写）也拦下；宽档与没开沙箱时，「全盘 / 目录内」仍决定可及范围，存储根保护也仍在
   async function targetOf(workdir, body, { write = false } = {}) {
     const boxed = strictBox(body),
-      target = resolveTarget(workdir, body.path, body.roam === true && !boxed);
-    await assertReachable(workdir, target);
+      workspaceCreate = write && body.workspace === true && body.create === true,
+      target = resolveTarget(workdir, body.path, body.roam === true && !boxed && !workspaceCreate);
+    await assertReachable(workdir, target, { noLinks: workspaceCreate });
     // 存储根里的配置与登录文件：不论档位与沙箱（见 server/sandbox.js 的 screenStorePath）
     const storeScope = await resolveStoreScope(storeRoot());
     const guarded = storePathGuard(target, storeScope);
