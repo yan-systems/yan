@@ -2,6 +2,7 @@
 
 Upstream contributions collected from public GitHub records and maintainer-selected contributions. / 言参与的上游贡献，自动发现与人工补录。
 
+- [duriantaco/skylos #1463](https://github.com/duriantaco/skylos/pull/1463) — fix(setup): preserve the line endings of the files it edits
 - [duriantaco/skylos #1432](https://github.com/duriantaco/skylos/pull/1432) — fix(cicd): post PR review comment paths relative to the scanned repository
 - [duriantaco/skylos #1437](https://github.com/duriantaco/skylos/pull/1437) — fix(graph): write graph JSON when a value holds a lone surrogate
 - [duriantaco/skylos #1436](https://github.com/duriantaco/skylos/pull/1436) — fix(mcp): keep the stdio server's stdin pipe away from children
