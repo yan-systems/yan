@@ -50,23 +50,6 @@ await evalJs(
 );
 const tip = await evalJs(`(t => ({ shown: !t.classList.contains("hidden"), text: t.textContent }))(document.querySelector("#usageTip"))`);
 check("指上今天那一点，浮出各类的数", tip.shown && /主答\s*\d/.test(tip.text) && tip.text.includes("—"), JSON.stringify(tip));
-// 最下面一行（周日）：浮签伸出卡外，不能被卡片滑开用的 overflow: clip 截掉——浮签不在卡里，整张都露着
-await evalJs(
-  `document.querySelector('#usageCard [data-usage-day][y="72"]').dispatchEvent(new PointerEvent("pointerover", { bubbles: true })); true`
-);
-const low = await evalJs(
-  `(t => { const r = t.getBoundingClientRect(), card = document.querySelector("#usageCard").getBoundingClientRect(); return { inCard: !!t.closest("details"), rows: t.querySelectorAll("span").length, past: r.bottom > card.bottom, height: Math.round(r.height) }; })(document.querySelector("#usageTip"))`
-);
-check("指最下一行，浮签五类整张露着、伸出卡外也不截", !low.inCard && low.rows === 5 && low.past && low.height > 100, JSON.stringify(low));
-// 浮签贴在那一点旁边、整张在设置面板里（右边放不下的翻到左边），不压着那一点
-const beside = await evalJs(
-  `(() => { const cells = [...document.querySelectorAll('#usageCard [data-usage-day]')].sort((a, b) => a.getBoundingClientRect().right - b.getBoundingClientRect().right), panel = document.querySelector("#usageCard").closest(".modal-panel").getBoundingClientRect(); return [cells[0], cells.at(-1)].map(cell => { cell.dispatchEvent(new PointerEvent("pointerover", { bubbles: true })); const r = document.querySelector("#usageTip").getBoundingClientRect(), at = cell.getBoundingClientRect(); return { inPanel: r.left >= panel.left && r.right <= panel.right && r.top >= panel.top && r.bottom <= panel.bottom, side: r.left >= at.right ? "右" : r.right <= at.left ? "左" : "压着", at: Math.round(at.right), tip: [Math.round(r.left), Math.round(r.right)], panel: Math.round(panel.right) }; }); })()`
-);
-check(
-  "浮签贴在点旁、不出设置面板：最左、最右一列都不压着那一点",
-  beside.every(b => b.inPanel && b.side !== "压着"),
-  JSON.stringify(beside)
-);
 
 // 旧记忆整理的原始账保留，但不再接受新记账，也不进入当前图例、浮签与墨点合计。
 const legacyDay = "2025-05-31";
@@ -125,5 +108,24 @@ const past = await evalJs(
 check("翻到往年：那一卷没有今天的朱圈", past.current === "2025" && !past.today, JSON.stringify(past));
 await evalJs(`document.querySelector('#usageCard [data-usage-kind="image"]').click(); true`);
 check("旧记忆整理不进入墨点总量", await evalJs(`document.querySelectorAll("#usageCard circle[fill-opacity]").length === 1`));
+
+// 今年开头可能还没到第一个周日，首尾也可能在同一列。用完整的往年日历验浮签位置。
+// 最下面一行（周日）：浮签伸出卡外，不能被卡片滑开用的 overflow: clip 截掉——浮签不在卡里，整张都露着
+await evalJs(
+  `document.querySelector('#usageCard [data-usage-day][y="72"]').dispatchEvent(new PointerEvent("pointerover", { bubbles: true })); true`
+);
+const low = await evalJs(
+  `(t => { const r = t.getBoundingClientRect(), card = document.querySelector("#usageCard").getBoundingClientRect(); return { inCard: !!t.closest("details"), rows: t.querySelectorAll("span").length, past: r.bottom > card.bottom, height: Math.round(r.height) }; })(document.querySelector("#usageTip"))`
+);
+check("指最下一行，浮签五类整张露着、伸出卡外也不截", !low.inCard && low.rows === 5 && low.past && low.height > 100, JSON.stringify(low));
+// 浮签贴在那一点旁边、整张在设置面板里（右边放不下的翻到左边），不压着那一点
+const beside = await evalJs(
+  `(() => { const cells = [...document.querySelectorAll('#usageCard [data-usage-day]')].sort((a, b) => a.getBoundingClientRect().right - b.getBoundingClientRect().right), panel = document.querySelector("#usageCard").closest(".modal-panel").getBoundingClientRect(); return [cells[0], cells.at(-1)].map(cell => { cell.dispatchEvent(new PointerEvent("pointerover", { bubbles: true })); const r = document.querySelector("#usageTip").getBoundingClientRect(), at = cell.getBoundingClientRect(); return { inPanel: r.left >= panel.left && r.right <= panel.right && r.top >= panel.top && r.bottom <= panel.bottom, side: r.left >= at.right ? "右" : r.right <= at.left ? "左" : "压着", at: Math.round(at.right), tip: [Math.round(r.left), Math.round(r.right)], panel: Math.round(panel.right) }; }); })()`
+);
+check(
+  "浮签贴在点旁、不出设置面板：最左、最右一列都不压着那一点",
+  beside.every(b => b.inPanel && b.side !== "压着"),
+  JSON.stringify(beside)
+);
 
 close();
