@@ -193,7 +193,12 @@ function workRenderTextEditor(tab, draft, trigger = null, note = "") {
     input.focus({ preventScroll: true });
     input.setSelectionRange(input.value.length, input.value.length);
   });
-  workRestorePosition(workPositions.get(tab.path));
+  const position = workPositions.get(tab.path),
+    saved = position?.text;
+  // 只在这次点开时交回焦点。先还选区，再还滚距：光标未必在眼前这一屏里。
+  if (trigger) input.focus({ preventScroll: true });
+  if (saved) input.setSelectionRange(saved.start, saved.end, saved.direction);
+  workRestorePosition(position, "text");
 }
 function workRenderTableEditor(tab, draft, trigger = null) {
   const split = fileExtension(tab.path) === "tsv" ? "\t" : ",",
@@ -213,9 +218,7 @@ function workRenderTableEditor(tab, draft, trigger = null) {
       width: row.length,
       key: JSON.stringify(row)
     }));
-  let colCount = cols,
-    activeRow = 0,
-    activeCol = 0;
+  let colCount = cols;
   // 按行缓存序列化结果：每次按键只重算改到的那一行，不再每键把 800 行全量 JSON.stringify 一遍
   const rowEntry = r => {
     const row = rows[r],
@@ -243,7 +246,7 @@ function workRenderTableEditor(tab, draft, trigger = null) {
   };
   const syncText = (force = false) => flushEntries(-1, force);
   const render = (focusAt = null) => {
-    const position = workCapturePosition(),
+    const position = focusAt ? workCapturePosition() : workPositions.get(tab.path),
       head = rows[0]
         .map(
           (cell, c) =>
@@ -272,8 +275,9 @@ function workRenderTableEditor(tab, draft, trigger = null) {
     table.addEventListener("focusin", event => {
       const cell = /** @type {HTMLElement|null} */ (/** @type {Element} */ (event.target).closest(".work-table-cell"));
       if (!cell) return;
-      activeRow = Number(cell.dataset.row);
-      activeCol = Number(cell.dataset.col);
+      // 点到页签按钮时格子已经失焦，记在这张表上，不靠切走那一刻的 activeElement。
+      table.dataset.currentRow = cell.dataset.row;
+      table.dataset.currentCol = cell.dataset.col;
     });
     table.addEventListener("paste", event => {
       const cell = /** @type {HTMLElement|null} */ (/** @type {Element} */ (event.target).closest(".work-table-cell"));
@@ -294,7 +298,9 @@ function workRenderTableEditor(tab, draft, trigger = null) {
     stage.querySelector(".work-table-actions")?.addEventListener("click", event => {
       const btn = /** @type {HTMLElement|null} */ (/** @type {Element} */ (event.target).closest("[data-table-action]"));
       if (!btn) return;
-      const action = btn.dataset.tableAction;
+      const action = btn.dataset.tableAction,
+        activeRow = Number(table.dataset.currentRow || 0),
+        activeCol = Number(table.dataset.currentCol || 0);
       if (action === "add-row") {
         rows.push(Array(colCount).fill(""));
         originals.push(null);
@@ -333,13 +339,18 @@ function workRenderTableEditor(tab, draft, trigger = null) {
         return render({ r: Math.min(activeRow, rows.length - 1), c: Math.min(at, colCount - 1) });
       }
     });
-    workRestorePosition(focusAt ? position : workPositions.get(tab.path));
-    if (focusAt) {
-      const target = /** @type {HTMLElement|null} */ (
-        table.querySelector(`.work-table-cell[data-row="${focusAt.r}"][data-col="${focusAt.c}"]`)
-      );
-      if (target) workMoveCellCaret(target);
+    const cell = focusAt || position?.grid;
+    if (cell?.r != null && cell.c != null) {
+      const target = /** @type {HTMLElement|null} */ (table.querySelector(`.work-table-cell[data-row="${cell.r}"][data-col="${cell.c}"]`));
+      if (target) {
+        if (focusAt || trigger) workMoveCellCaret(target);
+        else {
+          table.dataset.currentRow = target.dataset.row;
+          table.dataset.currentCol = target.dataset.col;
+        }
+      }
     }
+    workRestorePosition(position, "grid");
   };
   render();
 }
@@ -560,7 +571,7 @@ function workRenderMarkdownEditor(tab, draft, trigger = null) {
   blocks.forEach((b, i) => {
     if (b.tok.type === "table") bindMdTable(mdBlocks[i], b.tok);
   });
-  const openBlock = (block, { initialValue = /** @type {string|undefined} */ (undefined), appendMode = false } = {}) => {
+  const openBlock = (block, { initialValue = /** @type {string|undefined} */ (undefined), appendMode = false, focus = true } = {}) => {
     if (!block || block.querySelector(".work-md-inline")) return;
     const start = Number(block.dataset.mdStart),
       end = Number(block.dataset.mdEnd),
@@ -600,7 +611,7 @@ function workRenderMarkdownEditor(tab, draft, trigger = null) {
         setTimeout(() => {
           if (root.isConnected && !root.querySelector(".work-md-inline, .work-md-cell:focus")) {
             workRememberPosition();
-            workRenderMarkdownEditor(tab, draft, trigger);
+            workRenderMarkdownEditor(tab, draft);
           }
         }, 0);
         return;
@@ -614,12 +625,12 @@ function workRenderMarkdownEditor(tab, draft, trigger = null) {
         setTimeout(() => {
           if (root.isConnected && !root.querySelector(".work-md-inline, .work-md-cell:focus")) {
             workRememberPosition();
-            workRenderMarkdownEditor(tab, draft, trigger);
+            workRenderMarkdownEditor(tab, draft);
           }
         }, 0);
       }
     });
-    textarea.focus({ preventScroll: true });
+    if (focus) textarea.focus({ preventScroll: true });
     textarea.setSelectionRange(textarea.value.length, textarea.value.length);
   };
   root.addEventListener("click", event => {
@@ -646,7 +657,7 @@ function workRenderMarkdownEditor(tab, draft, trigger = null) {
     block.dataset.mdEnd = "0";
     block.tabIndex = -1;
     root.querySelector("[data-md-append]")?.before(block);
-    openBlock(block, { initialValue: "", appendMode: true });
+    openBlock(block, { initialValue: "", appendMode: true, focus: !!trigger });
   }
   workRestorePosition(workPositions.get(tab.path));
 }
@@ -788,21 +799,48 @@ function workCapturePosition() {
   if (!stage) return null;
   const sheet = stage.querySelector("[data-viewer-tab].active"),
     panel = stage.querySelector(".viewer-sheet:not(.hidden)") || stage.querySelector(".file-viewer-fit");
-  return { top: stage.scrollTop, left: stage.scrollLeft, sheet: sheet?.getAttribute("data-viewer-tab"), sheetLeft: panel?.scrollLeft || 0 };
+  const scroll = {
+      top: stage.scrollTop,
+      left: stage.scrollLeft,
+      sheet: sheet?.getAttribute("data-viewer-tab"),
+      sheetLeft: panel?.scrollLeft || 0
+    },
+    input = /** @type {HTMLTextAreaElement|null} */ (stage.querySelector(".work-file-editor")),
+    table = /** @type {HTMLTableElement|null} */ (stage.querySelector(".work-table-editor"));
+  return {
+    ...scroll,
+    text: input && { ...scroll, start: input.selectionStart, end: input.selectionEnd, direction: input.selectionDirection },
+    grid: table && { ...scroll, r: table.dataset.currentRow, c: table.dataset.currentCol },
+    preview: !input && !table ? scroll : null
+  };
 }
 function workRememberPosition() {
   const tab = work.tabs[work.active];
-  if (!tab || tab.diff || !workViewingTarget().same) return;
+  if (!tab) return;
+  if (tab.diff) {
+    // 临时签可能已经被顶替；对照只认画它的那张签，不与同路径的文件或下一答共用。
+    const stage = $("#fileViewerStage");
+    if (viewerHost === "stage" && stage?._workDiffTab === tab && stage._workDiffHtml != null)
+      tab.diffPosition = { top: stage.scrollTop, left: stage.scrollLeft };
+    return;
+  }
+  if (!workViewingTarget().same || viewerPendingLoad?.revision === viewerRevision || $("#fileViewerStage .change-diff")) return;
   const pos = workCapturePosition();
   if (!pos) return;
+  // 览、源、表各留自己的位置。首次换面借用上一面的滚距，不用短预览截过的滚距覆盖长稿。
+  const previous = workPositions.get(tab.path);
+  pos.text ??= previous?.text;
+  pos.grid ??= previous?.grid;
+  pos.preview ??= previous?.preview;
   workPositions.set(tab.path, pos);
   const draft = workDrafts.get(tab.path);
   if (draft?.office && $("#fileViewerStage [data-office-field]")) draft.office.position = pos;
 }
-function workRestorePosition(position) {
+function workRestorePosition(position, view = "preview") {
   if (!position) return;
   const stage = $("#fileViewerStage");
   if (!stage) return;
+  position = position[view] || position;
   if (position.sheet != null) stage.querySelector(`[data-viewer-tab="${CSS.escape(position.sheet)}"]`)?.click();
   const panel = stage.querySelector(".viewer-sheet:not(.hidden)") || stage.querySelector(".file-viewer-fit");
   if (panel) panel.scrollLeft = position.sheetLeft;
@@ -827,6 +865,7 @@ async function workToggleEditor(path = "") {
   }
   const scope = { workdir: work.root, path: tab.path, roam: false },
     rootRev = work.rootRev,
+    focus = document.activeElement,
     revision = viewerRevision;
   // 改名会原地改页签的 path，同一张签不等于同一份读取请求。借看别件也不一定换签。
   // 只为当时的路径、根与预览装编辑稿，否则旧 scope 会让新名字下的稿一直保存失败。
@@ -867,8 +906,10 @@ async function workToggleEditor(path = "") {
       workDrafts.set(tab.path, { scope, base: data.text, text: data.text, sig: data.sig, saving: false });
     }
     tab.pinned = true;
-    workActivate(work.active);
-    $("#fileViewerStage .work-file-editor")?.focus({ preventScroll: true });
+    // 取稿期间可能已经点进终端或对话框；迟到的回执可以装稿，不能把焦点夺回来。
+    const resume =
+      document.activeElement === focus && (focus === document.body || focus?.matches?.("[data-work-edit], [data-work-edit-borrowed]"));
+    workActivate(work.active, resume ? focus : null);
   } catch (error) {
     if (stillOpening()) toast(t`打开失败：${errorDetail(error, 120)}`);
   }
@@ -878,15 +919,20 @@ async function workToggleEditor(path = "") {
 /** @param {any} tab @returns {Promise<boolean>} 可以离开吗 */
 async function workLeaveDraft(tab) {
   if (!tab || !workDirty(tab.path)) return true;
+  const path = tab.path,
+    draft = workDrafts.get(path),
+    dir = workTabDirs()[work.tabs.indexOf(tab)],
+    name = slashed(path).split("/").pop();
   const answer = await askConfirm({
     title: t("先存下改动？"),
-    body: t`「${tab.path.split("/").pop()}」有未保存的改动，弃了就没了。`,
+    body: t`「${dir ? joinFile(dir, name) : name}」有未保存的改动，弃了就没了。`,
     ok: t("保存"),
     danger: false,
     cancel: t("放弃"),
     cancelDanger: true,
     cancelValue: "discard"
   });
+  if (!work.tabs.includes(tab) || tab.path !== path || workDrafts.get(path) !== draft) return false;
   if (answer === "discard") return true;
   if (answer !== true) return false;
   await workSaveEditor(tab);
@@ -952,6 +998,7 @@ async function workStaleExit(tab, draft, data = {}) {
   const at = work.tabs.indexOf(tab);
   if (at < 0 || !work.open || workDrafts.get(tab.path) !== draft) return;
   if (work.active !== at) workActivate(at);
+  else workRememberPosition();
   const diff = splitDiffHtml(disk.text, draft.text, { limit: 2000 });
   workShowEditorFrame(
     tab,
@@ -965,7 +1012,7 @@ async function workStaleAction(action) {
   const tab = work.tabs[work.active],
     draft = tab && workDrafts.get(tab.path);
   if (!tab || !draft || draft.office) return;
-  if (action === "edit") return workRenderEditor(tab);
+  if (action === "edit") return workRenderEditor(tab, document.activeElement);
   const answer = await askConfirm({
     title: t("放弃草稿，载入新版？"),
     body: t("磁盘上的新版将替换这一份编辑稿，草稿就没了。"),
