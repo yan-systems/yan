@@ -256,11 +256,32 @@ function workRowParts(rows, depth = 0) {
 function workSaveDotHtml(index) {
   return `<button type="button" class="work-dirty-dot" data-work-save="${index}" title="${t("保存")} · Ctrl/⌘+S" aria-label="${t("保存")}"></button>`;
 }
-/** @param {any} tab @param {number} index */
-function workTabHtml(tab, index) {
+// 同一件的原文与改动不算重名。按路径键数相同的尾段，显示时仍用各自的原写法。
+function workTabDirs() {
+  const keys = work.tabs.map(tab => workPathKey(tab.path)),
+    seen = new Set(),
+    shared = new Set();
+  for (const key of new Set(keys)) {
+    let tail = "";
+    for (const part of key.split("/").reverse()) {
+      tail = tail ? `${part}/${tail}` : part;
+      if (seen.has(tail)) shared.add(tail);
+      seen.add(tail);
+    }
+  }
+  return keys.map((key, index) => {
+    const parts = key.split("/");
+    let depth = 1;
+    while (depth < parts.length && shared.has(parts.slice(-depth).join("/"))) depth++;
+    if (depth === 1) return "";
+    return workCleanDir(work.tabs[index].path).split("/").slice(-depth, -1).join("/") || "/";
+  });
+}
+/** @param {any} tab @param {number} index @param {string} dir */
+function workTabHtml(tab, index, dir) {
   const dirty = !tab.diff && workDirty(tab.path),
     title = tab.path + (tab.pinned ? "" : " · " + t("双击或 Shift+Enter 固定页签")) + (dirty ? " · " + t("未保存") : "");
-  return `<div class="work-tab${tab.pinned ? "" : " work-tab-preview"}${index === work.active ? " on" : ""}"><button type="button" role="tab" data-work-tab="${index}" aria-selected="${index === work.active}" title="${escapeHtml(title)}">${tab.diff ? brushIcon("workdiff") : fileFigure(tab.path.split("/").pop())}<span>${escapeHtml(tab.path.split("/").pop())}</span></button>${dirty ? workSaveDotHtml(index) : ""}<button type="button" data-work-tab-close="${index}" aria-label="${t("关闭")}">×</button></div>`;
+  return `<div class="work-tab${tab.pinned ? "" : " work-tab-preview"}${index === work.active ? " on" : ""}"><button type="button" role="tab" data-work-tab="${index}" aria-selected="${index === work.active}" title="${escapeHtml(title)}">${tab.diff ? brushIcon("workdiff") : fileFigure(tab.path.split("/").pop())}<span>${escapeHtml(tab.path.split("/").pop())}</span><small>${escapeHtml(dir)}</small></button>${dirty ? workSaveDotHtml(index) : ""}<button type="button" data-work-tab-close="${index}" aria-label="${t("关闭")}">×</button></div>`;
 }
 // 工作区此刻「所看的那一份」：活动页签自己，还是从文档引用借看的另一份。借看不加页签、× / Esc 可退回原页签；
 // 要编辑就由截出来的那枚按钮显式把这份开成页签再进编辑。「所看的是不是这一页签」只在这一处判——工具条、关闭、
@@ -289,10 +310,12 @@ function workPaintTabs() {
   const tabs = $("#workTabs"),
     mode = $("#workDocMode");
   if (!tabs || !mode) return;
+  const dirs = workTabDirs();
   syncList(
     tabs,
     work.tabs.map((tab, index) => {
-      const html = workTabHtml(tab, index);
+      const dir = dirs[index],
+        html = workTabHtml(tab, index, dir);
       return {
         key: `${tab.diff ? "diff" : "file"}:${tab.path}`,
         sig: html,
@@ -307,6 +330,8 @@ function workPaintTabs() {
           el.classList.toggle("on", selected);
           if (button) {
             button.dataset.workTab = String(index);
+            const hint = button.querySelector("small");
+            if (hint && hint.textContent !== dir) hint.textContent = dir;
             button.setAttribute("aria-selected", String(selected));
             button.title = tab.path + (tab.pinned ? "" : " · " + t("双击或 Shift+Enter 固定页签")) + (dirty ? " · " + t("未保存") : "");
           }

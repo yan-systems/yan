@@ -378,12 +378,19 @@
   padding: 0 4px;
   font-size: var(--fs-small);
 }
-.work-tab > [data-work-tab] span {
+.work-tab > [data-work-tab] :is(span, small) {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.work-tab-preview > [data-work-tab] > span:last-child {
+.work-tab > [data-work-tab] small {
+  color: var(--ink-3);
+  font-size: var(--fs-note);
+}
+.work-tab > [data-work-tab] small:empty {
+  display: none;
+}
+.work-tab-preview > [data-work-tab] > span {
   font-style: italic;
   color: var(--ink-3);
 }
