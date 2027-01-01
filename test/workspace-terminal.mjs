@@ -104,4 +104,16 @@ check(
 await evalJs(`document.querySelector("[data-run-file]").click(); true`);
 await waitFor(`window.getSelection().toString() === "line 148" && document.querySelector("#fileViewerStage").scrollTop > 0`);
 check("终端的文件位置复用原签，选中报错行", await evalJs(`document.querySelectorAll("#workTabs [data-work-tab]").length === 1`));
+// 引旧段只带当时的目录和选区，不拿后来 cd 过的目录，也不把整条指令塞进去。
+await run("cd ..");
+await waitFor(
+  `!document.querySelector('#workCommand input').readOnly && document.querySelectorAll('#workTerminalOutput details').length===3`
+);
+await evalJs(
+  `(() => {const node = document.querySelector('[data-run-file]');node.scrollIntoView();const s=getSelection(),r=document.createRange();r.selectNodeContents(node);s.removeAllRanges();s.addRange(r);return true})()`
+);
+await waitFor(`!!document.querySelector('#quoteTip:not(.hidden)')`);
+await evalJs(`document.querySelector('#quoteTip [data-tip=quote]').click();true`);
+const fromOutput = await evalJs(`__yanState().drafts['terminal-keys']?.quote?.model`);
+check("引用终端的旧输出，目录跟着执行时走", fromOutput === `终端 · ${ROOT}\na.txt:148:1`, fromOutput);
 await close();

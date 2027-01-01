@@ -141,7 +141,7 @@ function composerRest({ text, attachments, quote = null }, snapshot) {
   return {
     text: typed.startsWith(snapshot.content) ? typed.slice(snapshot.content.length).trim() : typed,
     attachments: attachments.filter(file => !sent.has(file.id)),
-    quote: quote && quote.text === snapshot.quote?.text ? null : quote
+    quote: quote && quote.text === snapshot.quote?.text && quote.model === snapshot.quote?.model ? null : quote
   };
 }
 // 把案上的东西（话、附件、引文）收成一条用户消息，输入框与草稿随之清空。

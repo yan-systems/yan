@@ -678,7 +678,7 @@ function bindLibraryEvents() {
     draggedArchiveFile = "";
   /** @type {string | DraggedRef} */
   let draggedLocalFile = "";
-  /** @type {ReturnType<typeof selectionAnchor>} */
+  /** @type {ReturnType<typeof quoteAnchor>} */
   let draggedQuote = null;
   let quoteConversation = "";
   /** @type {Element|null} */
@@ -720,11 +720,11 @@ function bindLibraryEvents() {
     }
     if (draggedArchiveFile) return;
     const selected = getSelection()?.toString().trim(),
-      picked = selected && event.dataTransfer.getData("text/plain").trim() === selected ? selectionAnchor() : null;
+      picked = selected && event.dataTransfer.getData("text/plain").trim() === selected ? quoteAnchor() : null;
     if (picked) {
       draggedQuote = picked;
-      quoteConversation = currentId || "";
-      event.dataTransfer.setData(QUOTE_DRAG, picked.messageId);
+      quoteConversation = draftKey();
+      event.dataTransfer.setData(QUOTE_DRAG, picked.messageId || "work");
       event.dataTransfer.effectAllowed = "copy";
       return;
     }
@@ -768,8 +768,8 @@ function bindLibraryEvents() {
     if (!dragFromPage) return null;
     if (draggedAttachment && types(event).includes(ATTACHMENT_DRAG))
       return closest(event, "#openLibrary, #history [data-repo-toggle], #workdirChip.on");
-    if (draggedQuote && quoteConversation === currentId && types(event).includes(QUOTE_DRAG))
-      return closest(event, "#composerArea .composer");
+    if (draggedQuote && quoteConversation === draftKey() && types(event).includes(QUOTE_DRAG))
+      return closest(event, currentId ? "#composerArea .composer" : "#welcome .composer");
     if ((draggedArchiveFile && types(event).includes(ARCHIVE_DRAG)) || (draggedLocalFile && types(event).includes(LOCAL_FILE_DRAG)))
       return closest(event, "#history [data-conversation], #newChat, #composerArea .composer, #welcome .composer");
     return null;
