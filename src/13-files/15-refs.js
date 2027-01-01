@@ -106,16 +106,23 @@ function absJoin(dir, ref) {
     top = clean.match(/^(?:[a-z]:|\/\/[^/]+\/[^/]+)/i)?.[0] || "";
   return `${top}/${walkRelative("", `${clean.slice(top.length)}/${ref}`)}`;
 }
+// 只拆原路上的行号，不对解码后的文件名再猜一次（%23L2 是名字的一部分）。是不是本机文件仍由 refTarget 判。
+/** @param {string} raw */
+function refLines(raw) {
+  const match = /^[^?#]+#L([1-9]\d*)(?:-L([1-9]\d*))?$/.exec(String(raw || "").trim());
+  if (!match) return null;
+  const first = Number(match[1]),
+    last = Number(match[2] || match[1]);
+  return Number.isSafeInteger(last) && last >= first ? { first, last } : null;
+}
 // sandbox:/ 这类不是本机的路返回 null；Windows 上 /mnt/… 这样以 / 起头的也不是，Mac 上它就是绝对路
 /** @param {string} raw @param {RefAnchor} anchor @returns {RefTarget | null} */
 function refTarget(raw, anchor) {
   let text = String(raw || "")
     .trim()
     .replace(/[?#].*$/, "");
-  try {
-    text = decodeURIComponent(text);
-  } catch {}
-  const fromRoot = !!anchor.document && /^\/(?!\/)/.test(text);
+  // file: 先分出主机和路径再解转义，否则名字里的 %23 会被 URL 当成片段起点。
+  let fromRoot = false;
   if (/^file:/i.test(text)) {
     try {
       const parsed = new URL(text);
@@ -124,6 +131,11 @@ function refTarget(raw, anchor) {
     } catch {
       return null;
     }
+  } else {
+    try {
+      text = decodeURIComponent(text);
+    } catch {}
+    fromRoot = !!anchor.document && /^\/(?!\/)/.test(text);
   }
   text = text.replace(/\\/g, "/").replace(/^\/([a-z]:\/)/i, "$1");
   if (!fromRoot) {
@@ -191,6 +203,8 @@ async function relocateRef(name, anchor) {
 /** @param {string} raw @param {string} name @param {RefAnchor} anchor @returns {Promise<RefTarget | null>} */
 async function locateRef(raw, name, anchor) {
   const target = refTarget(raw, anchor);
+  // 行号只对本机路径有意义，不能拿共享路径等被拒的地址去套本机同名文件。
+  if (!target && refLines(raw)) return null;
   if (target) {
     const response = await fetch(refUrl(target), { method: "HEAD", signal: AbortSignal.timeout(8000) }).catch(() => null);
     if (response?.ok) return target;

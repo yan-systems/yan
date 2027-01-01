@@ -860,6 +860,7 @@ function bindLibraryEvents() {
   // 答复后又动了手，那段话退进行迹成了 .trail-note，帮手的回报是 .sub-report，同样认。
   // 在预览里点文档内的引用（README 指向另一份）不算从正文点开：留在预览此刻在的那一层，
   // 工作区里就还在工作区里换一份看，不把浮层整个挪到整页上去。
+  let refClick = 0;
   document.addEventListener("click", async event => {
     const link = event.target.closest(":is(.markdown, .trail-note, .sub-report) a[data-file]");
     if (!link) return;
@@ -867,13 +868,17 @@ function bindLibraryEvents() {
     // 点击那一刻的落点与记号：解析要等文件探查（见 15-refs 的 locateRef），等的工夫里人可能换了一份、
     // 关了预览、切了面。任何一次新的预览（开、关、换页签）都会推进 viewerRevision，回来先验还是不是
     // 发起时这一份；换过了就不抢屏，也不报旧提示
-    const host = link.closest("#fileViewer") && viewerHost === "stage" && isShown("#fileViewer") ? "stage" : "page",
+    const nested = link.closest("#fileViewer"),
+      host = nested && viewerHost === "stage" && isShown("#fileViewer") ? "stage" : "page",
       revision = viewerRevision,
+      click = ++refClick, // 连点时两份探查可能同代，只认最后点的那一份
       name = link.dataset.file,
-      target = await locateRef(link.dataset.path, name, refAnchor(link));
-    if (!link.isConnected || revision !== viewerRevision) return;
+      raw = link.dataset.path,
+      lines = nested ? null : refLines(raw),
+      target = await locateRef(raw, name, refAnchor(link));
+    if (!link.isConnected || click !== refClick || revision !== viewerRevision) return;
     if (!target) return toast(t`找不到「${name}」`);
-    void openFileViewer(target, name, link, host);
+    void openFileViewer(lines && target.file ? { ...target, lines } : target, name, link, host);
   });
   $("#messages").addEventListener("click", event => {
     const more = event.target.closest(".deliver-more");

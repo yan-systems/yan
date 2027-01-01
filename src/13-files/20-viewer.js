@@ -40,6 +40,7 @@ const WORK_HTML_SANDBOX =
 // 正常时它是另一个端口；万一拿到的是本站地址（尚未重启的旧桥接、或哪一处写回同源），退回只给脚本。
 const htmlPreviewSandbox = url => (new URL(url, location.href).origin === location.origin ? "allow-scripts" : WORK_HTML_SANDBOX);
 function revokeViewerUrls() {
+  globalThis.CSS?.highlights?.delete("yan-file-lines");
   for (const url of viewerObjectUrls) URL.revokeObjectURL(url);
   viewerObjectUrls = [];
   if (viewerHtmlPreview) closeWorkspaceHtmlPreview(viewerHtmlPreview);
@@ -171,7 +172,42 @@ function placeViewer(host) {
   viewer.setAttribute?.("role", host === "stage" ? "region" : "dialog");
   viewer.setAttribute?.("aria-modal", String(host !== "stage"));
 }
-/** @param {{file?:string, attachmentId?:string, skillDir?:string, skillPath?:string}} source 本机的一件 { file }，或 { attachmentId }，或技能里的一件
+// 终端与正文按同一份原文算行号。预览节点与编辑框里的换行都已归一为 LF，偏移直接供 Range / setSelectionRange 使用。
+/** @returns {[number, number] | null} */
+function viewerLineOffsets(text, first, last = first) {
+  if (!text) return null;
+  let start = 0;
+  for (let i = 1; i < first; i++) {
+    start = text.indexOf("\n", start) + 1;
+    if (!start) return null;
+  }
+  let end = text.indexOf("\n", start);
+  for (let i = first; i < last && end >= 0; i++) end = text.indexOf("\n", end + 1);
+  return [start, end < 0 ? text.length : end];
+}
+function viewerLineRange(stage, first, last = first) {
+  const node = stage.querySelector(".file-viewer-code")?.firstChild;
+  if (node?.nodeType !== Node.TEXT_NODE) return null;
+  const offsets = viewerLineOffsets(node.textContent, first, last);
+  if (!offsets) return null;
+  const range = document.createRange();
+  range.setStart(node, offsets[0]);
+  range.setEnd(node, offsets[1]);
+  stage.scrollTop += range.getBoundingClientRect().top - stage.getBoundingClientRect().top - stage.clientHeight / 3;
+  return range;
+}
+// 只染字，不动人的选区，也不唤出引用浮签。不支持淡染时仍能定位。
+function markViewerLines(stage, lines) {
+  const range = viewerLineRange(stage, lines.first, lines.last),
+    highlights = globalThis.CSS?.highlights;
+  if (!range || !highlights || typeof Highlight === "undefined") return;
+  const mark = new Highlight(range);
+  highlights.set("yan-file-lines", mark);
+  setTimeout(() => {
+    if (highlights.get("yan-file-lines") === mark) highlights.delete("yan-file-lines");
+  }, 2400);
+}
+/** @param {{file?:string, attachmentId?:string, skillDir?:string, skillPath?:string, lines?:{first:number, last:number}}} source 本机的一件 { file }，或 { attachmentId }，或技能里的一件
  * @param {"page"|"stage"} [host] 落在整页还是游目那一栏里
  * @param {boolean} [raw] @param {string|null} [draftText] HTML 草稿的未保存正文：只换正文，图片与脚本仍相对原件 */
 async function openFileViewer(source, name = "", trigger = null, host = "page", raw = false, draftText = null) {
@@ -187,7 +223,10 @@ async function openFileViewer(source, name = "", trigger = null, host = "page", 
         .split("/")
         .pop() ||
       t("附件"),
-    kind = fileKind(title).view || "none";
+    viewKind = fileKind(title).view || "none",
+    // 行号指原文而非排版后的段落或表格；网页指行也不启动网页预览。
+    asCode = ((raw || source.lines) && (viewKind === "markdown" || viewKind === "html")) || (source.lines && viewKind === "table"),
+    kind = asCode ? "code" : viewKind;
   viewerSource = source;
   viewerReturnFocus = focusReturn(trigger || document.activeElement);
   revokeViewerUrls();
@@ -212,7 +251,7 @@ async function openFileViewer(source, name = "", trigger = null, host = "page", 
   try {
     let html,
       diskStamp = "";
-    const liveHtml = !raw && kind === "html" && !!source.file;
+    const liveHtml = kind === "html" && !!source.file;
     // 有磁盘路径的本机网页都走这一条：浏览器以原件所在目录为基址取相对资源（图、样式、脚本、字体），
     // 不先把 HTML 取出、解析或截断，也不给网页桥接权限。根取这段对话的落脚处（工作区 / 卷宗）或文件所在的那一层；
     // 聊天里内嵌的交互 HTML、附件里的网页没有磁盘路径，仍交给页内的隔离运行时（见 fileViewerBody）。
@@ -235,7 +274,7 @@ async function openFileViewer(source, name = "", trigger = null, host = "page", 
       // 其余内容由父页取出、交给共用的隔离预览
       const reader = await viewerReader(source, draftText);
       if (revision !== viewerRevision) return;
-      html = await fileViewerBody(reader, title, raw && (kind === "markdown" || kind === "html") ? "code" : kind, revision);
+      html = await fileViewerBody(reader, title, kind, revision);
       if ("viewedStamp" in reader) diskStamp = reader.viewedStamp;
     }
     if (revision !== viewerRevision) return;
@@ -250,6 +289,7 @@ async function openFileViewer(source, name = "", trigger = null, host = "page", 
       note.classList.add("moved");
     }
     renderEnhancements(stage);
+    if (source.lines) markViewerLines(stage, source.lines);
     if (host === "stage" && source.file) {
       if (draftText == null && (diskStamp || liveHtml)) viewerDiskVersion = { revision, stamp: diskStamp, liveHtml };
       workSyncViewerText(source.file, stage);
@@ -258,7 +298,7 @@ async function openFileViewer(source, name = "", trigger = null, host = "page", 
   } catch (error) {
     if (revision !== viewerRevision) return;
     // 正文没取到时下一次刷新可重试；本机交互网页仍由它自己的刷新策略处理。
-    if (host === "stage" && source.file && draftText == null && (raw || kind !== "html"))
+    if (host === "stage" && source.file && draftText == null && kind !== "html")
       viewerDiskVersion = { revision, stamp: "", liveHtml: false };
     delete stage._workDiffHtml;
     stage.innerHTML = `<div class="file-viewer-empty">${t`未能预览：${escapeHtml(errorDetail(error, 120))}`}<br><button type="button" class="outline-btn" data-viewer-download>${t(`下载查看`)}</button></div>`;
@@ -473,7 +513,9 @@ async function fileViewerBody(reader, name, kind, revision = viewerRevision, pre
     // 截了要说一声：不然读的人当预览的末尾就是文件的末尾（原文件不动，下载、以本机程序打开都在）
     cut = text.length > VIEWER_TEXT_CHARS ? `<p class="file-viewer-note">${t("仅显示前 20 万字")}</p>` : "";
   if (kind === "markdown") return `<div class="file-viewer-text markdown">${renderMarkdown(text.slice(0, VIEWER_TEXT_CHARS))}${cut}</div>`;
-  return `<div class="file-viewer-text"><pre class="file-viewer-code">${escapeHtml(text.slice(0, VIEWER_TEXT_CHARS))}</pre>${cut}</div>`;
+  // HTML 会吞掉 <pre> 后紧跟的第一个换行；原文以空行起头时补回，行号才不偏一行。
+  const leading = /^[\r\n]/.test(text) ? "\n" : "";
+  return `<div class="file-viewer-text"><pre class="file-viewer-code">${leading}${escapeHtml(text.slice(0, VIEWER_TEXT_CHARS))}</pre>${cut}</div>`;
 }
 // 像不像一段字：与抽取器「闻」的是同一处判据（见 30-extract 的 textLooksBinary）——没有 NUL，控制字符与坏字不过 2%。
 // 压缩包、可执行文件开头一段就满是这些
